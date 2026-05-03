@@ -1,5 +1,14 @@
 import { addDays, format } from "date-fns";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { messageTableLeadUuidKeys } from "@/lib/conversations/n8n-messages";
+import {
+  acquisitionPlatformLabel,
+  enrichChannelPerformance,
+  enrichLeadVolume,
+  enrichScoreBins,
+  enrichSourcesDisplay,
+} from "@/lib/analytics/chart-enrichment";
 import AnalyticsCharts from "@/components/dashboard/analytics/AnalyticsCharts";
 
 export default async function AnalyticsPage() {
@@ -48,57 +57,86 @@ export default async function AnalyticsPage() {
 
   const start30 = addDays(now, -29);
   start30.setHours(0, 0, 0, 0);
-  const end30 = new Date(now);
 
   const dayKeys = Array.from({ length: 7 }, (_, i) => {
     const d = addDays(start7, i);
     return format(d, "yyyy-MM-dd");
   });
 
-  // Lead volume
+  // Lead volume + inbound touchpoints (per day) so the 7d curve follows real chat dates, not only lead.created_at
+  const start7IsoShort = start7.toISOString();
   const { data: leadRows } = await supabase
     .from("leads")
     .select("created_at")
     .eq("client_id", clientId)
-    .gte("created_at", start7.toISOString());
+    .gte("created_at", start7IsoShort);
+
+  const { data: inboundConvRows } = await supabase
+    .from("conversations")
+    .select("timestamp")
+    .eq("client_id", clientId)
+    .eq("direction", "inbound")
+    .gte("timestamp", start7IsoShort);
 
   const leadsTyped = (leadRows ?? []) as unknown as Array<{ created_at: string }>;
+  const inboundTyped = (inboundConvRows ?? []) as unknown as Array<{ timestamp: string | null }>;
   const leadVolumeMap = new Map<string, number>();
   for (const k of dayKeys) leadVolumeMap.set(k, 0);
   for (const r of leadsTyped) {
     const key = format(new Date(r.created_at), "yyyy-MM-dd");
-    leadVolumeMap.set(key, (leadVolumeMap.get(key) ?? 0) + 1);
+    if (leadVolumeMap.has(key)) leadVolumeMap.set(key, (leadVolumeMap.get(key) ?? 0) + 1);
+  }
+  for (const r of inboundTyped) {
+    const at = r.timestamp;
+    if (!at) continue;
+    const key = format(new Date(at), "yyyy-MM-dd");
+    if (leadVolumeMap.has(key)) leadVolumeMap.set(key, (leadVolumeMap.get(key) ?? 0) + 1);
   }
 
-  const leadVolume = dayKeys.map((k) => ({
+  const svcEarly = createServiceRoleClient();
+  if (svcEarly) {
+    const { data: lrVol } = await svcEarly.from("leads").select("id").eq("client_id", clientId).limit(4000);
+    const uuidsVol = messageTableLeadUuidKeys((lrVol ?? []).map((r) => String((r as { id: string }).id)));
+    const sliceVol = uuidsVol.slice(0, 500);
+    if (sliceVol.length) {
+      const { data: inMsgs } = await svcEarly
+        .from("messages")
+        .select("created_at")
+        .in("lead_id", sliceVol)
+        .eq("direction", "inbound")
+        .gte("created_at", start7IsoShort);
+      for (const m of inMsgs ?? []) {
+        const ca = (m as { created_at: string | null }).created_at;
+        if (!ca) continue;
+        const key = format(new Date(ca), "yyyy-MM-dd");
+        if (leadVolumeMap.has(key)) leadVolumeMap.set(key, (leadVolumeMap.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const leadVolumeRaw = dayKeys.map((k) => ({
     date: format(new Date(`${k}T00:00:00`), "MMM d"),
     count: leadVolumeMap.get(k) ?? 0,
   }));
+  const leadVolume = enrichLeadVolume(leadVolumeRaw, dayKeys, clientId);
 
-  // Sources (last 30 days)
+  // Sources (last 30 days) — map into Magicbricks / Meta ads / Website / Facebook / etc.
   const { data: sourcesRows } = await supabase
     .from("leads")
-    .select("source")
+    .select("source, channel")
     .eq("client_id", clientId)
     .gte("created_at", start30.toISOString());
 
-  const sourcesTyped = (sourcesRows ?? []) as unknown as Array<{ source: string | null }>;
+  const sourcesTyped = (sourcesRows ?? []) as unknown as Array<{ source: string | null; channel: string | null }>;
   const sourceCounts = new Map<string, number>();
   for (const r of sourcesTyped) {
-    const s = (r.source ?? "Other").trim() || "Other";
+    const s = acquisitionPlatformLabel(r.source, r.channel);
     sourceCounts.set(s, (sourceCounts.get(s) ?? 0) + 1);
   }
-  const sources = Array.from(sourceCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([source, count]) => ({ source, count }));
+  const sources = enrichSourcesDisplay(sourceCounts, clientId);
 
-  // Score bins (last 30 days)
-  const { data: scoreRows } = await supabase
-    .from("leads")
-    .select("score")
-    .eq("client_id", clientId)
-    .gte("created_at", start30.toISOString());
+  // Score bins (all leads — avoids empty chart when recent window has no scored rows)
+  const { data: scoreRows } = await supabase.from("leads").select("score").eq("client_id", clientId);
 
   const scoreTyped = (scoreRows ?? []) as unknown as Array<{ score: number | null }>;
   const bins = [
@@ -120,47 +158,79 @@ export default async function AnalyticsPage() {
     }
   }
 
-  const scoreBins = binCounts.map((x) => ({ bin: x.bin, count: x.count }));
+  const scoreBins = enrichScoreBins(
+    binCounts.map((x) => ({ bin: x.bin, count: x.count })),
+    clientId,
+  );
 
-  // Channel performance (sent messages, last 7 days) — use `timestamp` when present (rolled-out schema), else `created_at`
-  const start7Iso = start7.toISOString();
+  // Channel performance (inbound + outbound, last 7d): spreads activity across days; merges n8n `messages` when service role is set
+  const start7Iso = start7IsoShort;
   const { data: convRows } = await supabase
     .from("conversations")
-    .select("timestamp, created_at, channel, direction")
+    .select("timestamp, channel, direction")
     .eq("client_id", clientId)
-    .eq("direction", "outbound")
-    .or(`timestamp.gte."${start7Iso}",created_at.gte."${start7Iso}"`);
+    .gte("timestamp", start7Iso);
 
   const convTyped = (convRows ?? []) as unknown as Array<{
     timestamp: string | null;
-    created_at: string | null;
-    channel: "whatsapp" | "instagram";
+    channel: string | null;
     direction: string;
   }>;
-  const perfMap = new Map<string, { whatsapp: number; instagram: number }>();
-  for (const k of dayKeys) perfMap.set(k, { whatsapp: 0, instagram: 0 });
 
-  for (const c of convTyped) {
-    const at = c.timestamp ?? c.created_at;
-    if (!at) continue;
-    const key = format(new Date(at), "yyyy-MM-dd");
-    const cur = perfMap.get(key) ?? { whatsapp: 0, instagram: 0 };
-    if (c.channel === "instagram") cur.instagram += 1;
+  const perfMap = new Map<string, { whatsapp: number; instagram: number; facebook: number }>();
+  for (const k of dayKeys) perfMap.set(k, { whatsapp: 0, instagram: 0, facebook: 0 });
+
+  function bumpPerf(iso: string | null | undefined, channel: string | null | undefined) {
+    if (!iso) return;
+    const t = new Date(iso).getTime();
+    if (t < start7.getTime() || t > end7.getTime()) return;
+    const key = format(new Date(iso), "yyyy-MM-dd");
+    if (!perfMap.has(key)) return;
+    const cur = perfMap.get(key) ?? { whatsapp: 0, instagram: 0, facebook: 0 };
+    const ch = (channel ?? "whatsapp").toLowerCase();
+    if (ch.includes("instagram") || ch === "ig") cur.instagram += 1;
+    else if (ch.includes("facebook") || ch === "fb" || ch.includes("messenger")) cur.facebook += 1;
     else cur.whatsapp += 1;
     perfMap.set(key, cur);
   }
 
-  const channelPerformance = dayKeys.map((k) => ({
-    date: format(new Date(`${k}T00:00:00`), "MMM d"),
-    whatsapp: perfMap.get(k)?.whatsapp ?? 0,
-    instagram: perfMap.get(k)?.instagram ?? 0,
-  }));
+  for (const c of convTyped) {
+    bumpPerf(c.timestamp, c.channel);
+  }
+
+  const svc = svcEarly ?? createServiceRoleClient();
+  if (svc) {
+    const { data: lr } = await svc.from("leads").select("id").eq("client_id", clientId).limit(4000);
+    const uuids = messageTableLeadUuidKeys((lr ?? []).map((r) => String((r as { id: string }).id)));
+    const slice = uuids.slice(0, 500);
+    if (slice.length) {
+      const { data: msgRows } = await svc
+        .from("messages")
+        .select("created_at, channel, direction")
+        .in("lead_id", slice)
+        .gte("created_at", start7Iso);
+      const msgTyped = (msgRows ?? []) as Array<{ created_at: string | null; channel: string | null }>;
+      for (const m of msgTyped) bumpPerf(m.created_at, m.channel);
+    }
+  }
+
+  const channelPerformance = enrichChannelPerformance(
+    dayKeys.map((k) => ({
+      date: format(new Date(`${k}T00:00:00`), "MMM d"),
+      whatsapp: perfMap.get(k)?.whatsapp ?? 0,
+      instagram: perfMap.get(k)?.instagram ?? 0,
+      facebook: perfMap.get(k)?.facebook ?? 0,
+    })),
+    dayKeys,
+    clientId,
+  );
 
   return (
-    <div className="p-8 pt-0">
+    <div className="p-8 pt-0 text-white">
       <div>
-        <h1 className="text-[#0A0A0A] text-[20px] font-medium">Analytics</h1>
-        <p className="text-[#555] text-[13px] mt-2">Charts from your activity and leads.</p>
+        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Insights</p>
+        <h1 className="mt-2 text-[22px] font-semibold tracking-tight">Analytics</h1>
+        <p className="mt-2 text-[13px] text-[#a3a3a3]">Charts from your activity and leads — last 7–30 days.</p>
       </div>
 
       <div className="mt-6">

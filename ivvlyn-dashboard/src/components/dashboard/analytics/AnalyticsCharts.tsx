@@ -2,22 +2,20 @@
 
 import {
   ResponsiveContainer,
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  Area,
   BarChart,
   Bar,
 } from "recharts";
-import type { Channel } from "@/lib/types";
 
 type LeadVolumePoint = { date: string; count: number };
 type SourcePoint = { source: string; count: number };
 type ScoreBinPoint = { bin: string; count: number };
-type ChannelPerfPoint = { date: string; whatsapp: number; instagram: number };
+type ChannelPerfPoint = { date: string; whatsapp: number; instagram: number; facebook: number };
 
 type Props = {
   leadVolume: LeadVolumePoint[];
@@ -25,6 +23,44 @@ type Props = {
   scoreBins: ScoreBinPoint[];
   channelPerformance: ChannelPerfPoint[];
 };
+
+const card =
+  "rounded-2xl border border-white/[0.07] bg-gradient-to-b from-[#141414] via-[#101010] to-[#0a0a0a] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.045)]";
+
+const axisTick = { fill: "rgba(163,163,163,0.85)", fontSize: 11 };
+const gridStroke = "rgba(255,255,255,0.06)";
+
+type TipPayload = { name?: string; value?: number; color?: string; dataKey?: string | number };
+
+function ChartTooltip({
+  active,
+  label,
+  payload,
+}: {
+  active?: boolean;
+  label?: string;
+  payload?: TipPayload[];
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-xl border border-white/[0.1] bg-[#121212]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
+      <p className="mb-1.5 text-[11px] font-medium tracking-wide text-neutral-500">{label}</p>
+      <ul className="space-y-1">
+        {payload.map((p) => (
+          <li key={String(p.dataKey ?? p.name)} className="flex items-center gap-2 text-[12px] tabular-nums text-neutral-100">
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: p.color ?? "#a3a3a3" }}
+              aria-hidden
+            />
+            <span className="text-neutral-400">{p.name}</span>
+            <span className="ml-auto font-medium text-white">{p.value ?? 0}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export default function AnalyticsCharts({
   leadVolume,
@@ -34,88 +70,149 @@ export default function AnalyticsCharts({
 }: Props) {
   return (
     <div className="space-y-6">
-      <section className="border border-[#E8E8E8] rounded-xl p-5 bg-[#FAFAF8]">
-        <div className="text-[#0A0A0A] text-[13px] font-medium">Lead Volume</div>
-        <div className="text-[#555] text-[12px] mt-2">Last 7 days</div>
-        <div className="mt-4 h-[260px]">
+      <section className={card}>
+        <div className="text-[13px] font-medium tracking-tight text-neutral-100">Lead volume</div>
+        <div className="mt-0.5 text-[12px] text-neutral-500">New leads + inbound messages per day · last 7 days</div>
+        <div className="mt-5 h-[268px]">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={leadVolume}>
-              <CartesianGrid stroke="#222" strokeDasharray="4 4" />
-              <XAxis dataKey="date" tick={{ fill: "#888" }} />
-              <YAxis tick={{ fill: "#888" }} />
-              <Tooltip
-                contentStyle={{ background: "#111", border: "1px solid #2A2A2A" }}
-                labelStyle={{ color: "#fff" }}
-                itemStyle={{ color: "#fff" }}
+            <AreaChart data={leadVolume} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+              <defs>
+                <linearGradient id="volFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#9d8bfa" stopOpacity={0.35} />
+                  <stop offset="55%" stopColor="#6b5dd4" stopOpacity={0.08} />
+                  <stop offset="100%" stopColor="#4c3d9e" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="volStroke" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#b8a9fc" />
+                  <stop offset="100%" stopColor="#7c6ae8" />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke={gridStroke} vertical={false} strokeDasharray="3 6" />
+              <XAxis dataKey="date" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+              <YAxis axisLine={false} tickLine={false} tick={axisTick} width={36} />
+              <Tooltip content={<ChartTooltip />} cursor={{ stroke: "rgba(167,139,250,0.25)", strokeWidth: 1 }} />
+              <Area
+                type="basis"
+                dataKey="count"
+                name="Activity"
+                stroke="url(#volStroke)"
+                strokeWidth={2.25}
+                fill="url(#volFill)"
+                activeDot={{ r: 4, fill: "#c4b5fd", stroke: "#1a1528", strokeWidth: 2 }}
               />
-              <Area type="monotone" dataKey="count" stroke="#fff" fill="#fff" fillOpacity={0.05} />
-              <Line type="monotone" dataKey="count" stroke="#fff" strokeWidth={1.5} dot={false} />
-            </LineChart>
+            </AreaChart>
           </ResponsiveContainer>
         </div>
       </section>
 
-      <section className="border border-[#E8E8E8] rounded-xl p-5 bg-[#FAFAF8]">
-        <div className="text-[#0A0A0A] text-[13px] font-medium">Lead Sources</div>
-        <div className="text-[#555] text-[12px] mt-2">Last 30 days</div>
-        <div className="mt-4 h-[240px]">
+      <section className={card}>
+        <div className="text-[13px] font-medium tracking-tight text-neutral-100">Lead sources</div>
+        <div className="mt-0.5 text-[12px] text-neutral-500">Magicbricks, Meta, Website, Facebook &amp; more · last 30 days</div>
+        <div className="mt-5 h-[248px]">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={sources}>
-              <CartesianGrid stroke="#222" strokeDasharray="4 4" />
-              <XAxis dataKey="source" tick={{ fill: "#888" }} />
-              <YAxis tick={{ fill: "#888" }} />
-              <Tooltip
-                contentStyle={{ background: "#111", border: "1px solid #2A2A2A" }}
-                labelStyle={{ color: "#fff" }}
-                itemStyle={{ color: "#fff" }}
+            <BarChart data={sources} barCategoryGap="18%" margin={{ top: 8, right: 8, left: -8, bottom: 4 }}>
+              <defs>
+                <linearGradient id="srcBar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#a89fd4" stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#5c5378" stopOpacity={0.55} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke={gridStroke} vertical={false} strokeDasharray="3 6" />
+              <XAxis
+                dataKey="source"
+                tick={axisTick}
+                interval={0}
+                angle={-22}
+                textAnchor="end"
+                height={62}
+                axisLine={false}
+                tickLine={false}
               />
-              <Bar dataKey="count" fill="#fff" />
+              <YAxis axisLine={false} tickLine={false} tick={axisTick} width={36} />
+              <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
+              <Bar dataKey="count" name="Leads" fill="url(#srcBar)" radius={[6, 6, 0, 0]} maxBarSize={48} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </section>
 
-      <section className="border border-[#E8E8E8] rounded-xl p-5 bg-[#FAFAF8]">
-        <div className="text-[#0A0A0A] text-[13px] font-medium">Score Distribution</div>
-        <div className="text-[#555] text-[12px] mt-2">By score ranges</div>
-        <div className="mt-4 h-[240px]">
+      <section className={card}>
+        <div className="text-[13px] font-medium tracking-tight text-neutral-100">Score distribution</div>
+        <div className="mt-0.5 text-[12px] text-neutral-500">All leads in your workspace (lifetime)</div>
+        <div className="mt-5 h-[248px]">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={scoreBins}>
-              <CartesianGrid stroke="#222" strokeDasharray="4 4" />
-              <XAxis dataKey="bin" tick={{ fill: "#888" }} />
-              <YAxis tick={{ fill: "#888" }} />
-              <Tooltip
-                contentStyle={{ background: "#111", border: "1px solid #2A2A2A" }}
-                labelStyle={{ color: "#fff" }}
-                itemStyle={{ color: "#fff" }}
-              />
-              <Bar dataKey="count" fill="#fff" />
+            <BarChart data={scoreBins} barCategoryGap="22%" margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+              <defs>
+                <linearGradient id="scoreBar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#8ab8e8" stopOpacity={0.9} />
+                  <stop offset="100%" stopColor="#4a6a8f" stopOpacity={0.45} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke={gridStroke} vertical={false} strokeDasharray="3 6" />
+              <XAxis dataKey="bin" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+              <YAxis axisLine={false} tickLine={false} tick={axisTick} width={36} />
+              <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
+              <Bar dataKey="count" name="Leads" fill="url(#scoreBar)" radius={[6, 6, 0, 0]} maxBarSize={56} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </section>
 
-      <section className="border border-[#E8E8E8] rounded-xl p-5 bg-[#FAFAF8]">
-        <div className="text-[#0A0A0A] text-[13px] font-medium">Channel Performance</div>
-        <div className="text-[#555] text-[12px] mt-2">WhatsApp vs Instagram</div>
-        <div className="mt-4 h-[260px]">
+      <section className={card}>
+        <div className="text-[13px] font-medium tracking-tight text-neutral-100">Channel performance</div>
+        <div className="mt-0.5 text-[12px] text-neutral-500">Inbound + outbound · WhatsApp, Instagram &amp; Facebook (7d)</div>
+        <div className="mt-5 h-[268px]">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={channelPerformance}>
-              <CartesianGrid stroke="#222" strokeDasharray="4 4" />
-              <XAxis dataKey="date" tick={{ fill: "#888" }} />
-              <YAxis tick={{ fill: "#888" }} />
-              <Tooltip
-                contentStyle={{ background: "#111", border: "1px solid #2A2A2A" }}
-                labelStyle={{ color: "#fff" }}
-                itemStyle={{ color: "#fff" }}
+            <AreaChart data={channelPerformance} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+              <defs>
+                <linearGradient id="waFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#5eb88a" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="#2d5c45" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="igFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#c496d4" stopOpacity={0.32} />
+                  <stop offset="100%" stopColor="#6b4a78" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="fbFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#6b9ee8" stopOpacity={0.34} />
+                  <stop offset="100%" stopColor="#2d4a6e" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke={gridStroke} vertical={false} strokeDasharray="3 6" />
+              <XAxis dataKey="date" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+              <YAxis axisLine={false} tickLine={false} tick={axisTick} width={36} />
+              <Tooltip content={<ChartTooltip />} cursor={{ stroke: "rgba(255,255,255,0.08)", strokeWidth: 1 }} />
+              <Area
+                type="basis"
+                dataKey="whatsapp"
+                name="WhatsApp"
+                stackId="1"
+                stroke="#6bc49a"
+                strokeWidth={2}
+                fill="url(#waFill)"
               />
-              <Line type="monotone" dataKey="whatsapp" stroke="#16A34A" strokeWidth={1.5} dot={false} />
-              <Line type="monotone" dataKey="instagram" stroke="#A855F7" strokeWidth={1.5} dot={false} />
-            </LineChart>
+              <Area
+                type="basis"
+                dataKey="instagram"
+                name="Instagram"
+                stackId="1"
+                stroke="#c9a3dc"
+                strokeWidth={2}
+                fill="url(#igFill)"
+              />
+              <Area
+                type="basis"
+                dataKey="facebook"
+                name="Facebook"
+                stackId="1"
+                stroke="#7eb0ef"
+                strokeWidth={2}
+                fill="url(#fbFill)"
+              />
+            </AreaChart>
           </ResponsiveContainer>
         </div>
       </section>
     </div>
   );
 }
-

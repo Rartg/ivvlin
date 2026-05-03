@@ -19,6 +19,7 @@ import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
 import ChannelBadge from "@/components/dashboard/ChannelBadge";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
+import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
 
 type Props = {
   leads: Lead[];
@@ -59,6 +60,10 @@ function interestPills(lead: Lead) {
 
 export default function LeadsClient({ leads, counts }: Props) {
   const router = useRouter();
+
+  function openInbox(leadId: string) {
+    router.push(buildConversationsPath(leadId, "all"));
+  }
 
   const [tab, setTab] = useState<TabKey>("all");
   const [channelFilter, setChannelFilter] = useState<ChannelKey>("all");
@@ -105,52 +110,82 @@ export default function LeadsClient({ leads, counts }: Props) {
   }, [leads, tab, channelFilter, sortKey, query]);
 
   return (
-    <div className="p-0">
-      <div className="sticky top-0 z-10 bg-[#FAFAF8] border-b border-[#E8E8E8] px-8 py-4">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="flex-1 min-w-0">
+    <div className="p-0 text-white">
+      <div className="sticky top-0 z-10 border-b border-white/[0.06] bg-black/85 px-6 py-4 backdrop-blur-md md:px-8">
+        <div className="mb-4 md:hidden">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
+          <h1 className="mt-1 text-[20px] font-semibold">Leads</h1>
+        </div>
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+          <div className="min-w-0 flex-1">
             <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-              <TabsList className="bg-transparent p-0 h-auto">
-                <TabsTrigger value="all" className="px-3 py-2 text-[13px]">
+              <TabsList className="h-auto flex-wrap gap-1 bg-transparent p-0">
+                <TabsTrigger
+                  value="all"
+                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
+                >
                   All ({counts.all})
                 </TabsTrigger>
-                <TabsTrigger value="hot" className="px-3 py-2 text-[13px]">
+                <TabsTrigger
+                  value="hot"
+                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
+                >
                   Hot ({counts.hot})
                 </TabsTrigger>
-                <TabsTrigger value="warm" className="px-3 py-2 text-[13px]">
+                <TabsTrigger
+                  value="warm"
+                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
+                >
                   Warm ({counts.warm})
                 </TabsTrigger>
-                <TabsTrigger value="cold" className="px-3 py-2 text-[13px]">
+                <TabsTrigger
+                  value="cold"
+                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
+                >
                   Cold ({counts.cold})
                 </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
 
-          <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="flex w-full flex-col items-stretch gap-3 sm:flex-row sm:items-center md:w-auto">
             <div className="w-full sm:w-[200px]">
               <Select value={channelFilter} onValueChange={(v) => setChannelFilter(v as ChannelKey)}>
-                <SelectTrigger className="h-10 rounded-lg bg-transparent border border-[#E8E8E8]">
+                <SelectTrigger className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white hover:bg-[#161616] hover:text-white dark:hover:bg-[#161616]">
                   <SelectValue placeholder="All Channels" />
                 </SelectTrigger>
-                <SelectContent className="bg-white border border-[#E8E8E8]">
-                  <SelectItem value="all">All Channels</SelectItem>
-                  <SelectItem value="whatsapp">WhatsApp</SelectItem>
-                  <SelectItem value="instagram">Instagram</SelectItem>
+                <SelectContent className="border border-[#2a2a2a] bg-[#141414] text-white">
+                  <SelectItem value="all" className="text-white focus:bg-white/10 focus:text-white">
+                    All Channels
+                  </SelectItem>
+                  <SelectItem value="whatsapp" className="text-white focus:bg-white/10 focus:text-white">
+                    WhatsApp
+                  </SelectItem>
+                  <SelectItem value="instagram" className="text-white focus:bg-white/10 focus:text-white">
+                    Instagram
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="w-full sm:w-[230px]">
               <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-                <SelectTrigger className="h-10 rounded-lg bg-transparent border border-[#E8E8E8]">
+                <SelectTrigger className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white hover:bg-[#161616] hover:text-white dark:hover:bg-[#161616]">
                   <SelectValue placeholder="Newest First" />
                 </SelectTrigger>
-                <SelectContent className="bg-white border border-[#E8E8E8]">
-                  <SelectItem value="newest">Newest First</SelectItem>
-                  <SelectItem value="score">Score: High to Low</SelectItem>
-                  <SelectItem value="last_active">Last Active</SelectItem>
-                  <SelectItem value="visit_date">Visit Date</SelectItem>
+                <SelectContent className="border border-[#2a2a2a] bg-[#141414] text-white">
+                  <SelectItem value="newest" className="text-white focus:bg-white/10 focus:text-white">
+                    Newest First
+                  </SelectItem>
+                  <SelectItem value="score" className="text-white focus:bg-white/10 focus:text-white">
+                    Score: High to Low
+                  </SelectItem>
+                  <SelectItem value="last_active" className="text-white focus:bg-white/10 focus:text-white">
+                    Last Active
+                  </SelectItem>
+                  <SelectItem value="visit_date" className="text-white focus:bg-white/10 focus:text-white">
+                    Visit Date
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -160,32 +195,32 @@ export default function LeadsClient({ leads, counts }: Props) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by name or phone"
-                className="h-10 rounded-lg bg-transparent border border-[#E8E8E8]"
+                className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white placeholder:text-[#525252]"
               />
             </div>
           </div>
         </div>
       </div>
 
-      <div className="px-8 py-6">
+      <div className="px-6 py-6 md:px-8">
         {filtered.length === 0 ? (
-          <div className="text-center text-[#444] text-[13px] border border-[#E8E8E8] rounded-xl p-10">
-            No leads found.
+          <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#0a0a0a] p-12 text-center text-[13px] text-[#737373]">
+            No leads match this view.
           </div>
         ) : (
           <>
           <div className="hidden md:block">
           <Table>
             <TableHeader>
-              <TableRow className="border-b border-[#E8E8E8]">
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Lead</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Score</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Status</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Channel</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Source</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Last Contact</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold">Interest</TableHead>
-                <TableHead className="text-[#777] text-[11px] uppercase tracking-[0.14em] font-semibold text-right">Action</TableHead>
+              <TableRow className="border-b border-white/[0.08] hover:bg-transparent">
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Lead</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Score</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Status</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Channel</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Source</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Last Contact</TableHead>
+                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Interest</TableHead>
+                <TableHead className="text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Action</TableHead>
               </TableRow>
             </TableHeader>
 
@@ -197,13 +232,13 @@ export default function LeadsClient({ leads, counts }: Props) {
                 return (
                   <TableRow
                     key={l.lead_id}
-                    className="cursor-pointer"
-                    onClick={() => router.push(`/dashboard/leads/${encodeURIComponent(l.lead_id)}`)}
+                    className="cursor-pointer border-white/[0.04] hover:bg-white/[0.03]"
+                    onClick={() => openInbox(l.lead_id)}
                   >
-                    <TableCell className="text-[#0A0A0A] font-medium">
+                    <TableCell className="font-medium text-white">
                       <div>{l.name ?? "Lead"}</div>
-                      <div className="text-[#555] text-[12px] mt-1">{l.phone ?? ""}</div>
-                      <div className="text-[#777] text-[12px] mt-0.5">{l.email ?? "—"}</div>
+                      <div className="mt-1 text-[12px] text-[#737373]">{l.phone ?? ""}</div>
+                      <div className="mt-0.5 text-[12px] text-[#525252]">{l.email ?? "—"}</div>
                     </TableCell>
 
                     <TableCell>
@@ -218,31 +253,31 @@ export default function LeadsClient({ leads, counts }: Props) {
                       <ChannelBadge channel={l.channel} />
                     </TableCell>
 
-                    <TableCell className="text-[#555]">{l.source ?? "—"}</TableCell>
+                    <TableCell className="text-[#a3a3a3]">{l.source ?? "—"}</TableCell>
 
-                    <TableCell className="text-[#555]">{timeAgo} ago</TableCell>
+                    <TableCell className="text-[#a3a3a3]">{timeAgo} ago</TableCell>
 
                     <TableCell>
                       <div className="flex flex-wrap gap-2">
                         {interest.slice(0, 3).map((p) => (
-                          <span key={p} className="text-[11px] text-[#555] border border-[#E8E8E8] rounded-full px-3 py-1">
+                          <span key={p} className="rounded-full border border-white/[0.1] px-3 py-1 text-[11px] text-[#a3a3a3]">
                             {p}
                           </span>
                         ))}
-                        {interest.length === 0 ? <span className="text-[#555] text-[12px]">—</span> : null}
+                        {interest.length === 0 ? <span className="text-[12px] text-[#525252]">—</span> : null}
                       </div>
                     </TableCell>
 
                     <TableCell className="text-right">
                       <Button
                         variant="secondary"
-                        className="rounded-lg"
+                        className="rounded-lg border border-violet-500/30 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20"
                         onClick={(e) => {
                           e.stopPropagation();
-                          router.push(`/dashboard/leads/${encodeURIComponent(l.lead_id)}`);
+                          openInbox(l.lead_id);
                         }}
                       >
-                        View →
+                        Open chat →
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -251,29 +286,33 @@ export default function LeadsClient({ leads, counts }: Props) {
             </TableBody>
           </Table>
           </div>
-          <div className="md:hidden space-y-3">
+          <div className="space-y-3 md:hidden">
             {filtered.map((l) => {
               const last = lastContactForLead(l);
               const timeAgo = last ? formatDistanceToNow(new Date(last), { addSuffix: false }) : "—";
               const interest = interestPills(l);
               return (
-                <div key={l.lead_id} className="border border-[#E8E8E8] rounded-xl p-3 bg-white">
+                <div key={l.lead_id} className="rounded-2xl border border-white/[0.08] bg-[#0a0a0a] p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[#111] truncate">{l.name ?? "Lead"}</div>
-                      <div className="text-[12px] text-[#555] mt-1">{l.phone ?? ""}</div>
-                      <div className="text-[12px] text-[#777] mt-0.5">{l.email ?? "—"}</div>
+                      <div className="truncate text-[14px] font-medium text-white">{l.name ?? "Lead"}</div>
+                      <div className="mt-1 text-[12px] text-[#737373]">{l.phone ?? ""}</div>
+                      <div className="mt-0.5 text-[12px] text-[#525252]">{l.email ?? "—"}</div>
                     </div>
                     <LeadStatusPill status={l.status} />
                   </div>
                   <div className="mt-2 inline-flex items-center gap-2">
                     <ChannelBadge channel={l.channel} />
                   </div>
-                  <div className="mt-2"><ScoreBar score={typeof l.score === "number" ? l.score : 0} /></div>
-                  <div className="mt-2 text-[12px] text-[#555]">{l.source ?? "—"} · {timeAgo} ago</div>
+                  <div className="mt-2">
+                    <ScoreBar score={typeof l.score === "number" ? l.score : 0} />
+                  </div>
+                  <div className="mt-2 text-[12px] text-[#a3a3a3]">
+                    {l.source ?? "—"} · {timeAgo} ago
+                  </div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {interest.slice(0, 3).map((p) => (
-                      <span key={p} className="text-[11px] text-[#555] border border-[#E8E8E8] rounded-full px-2 py-0.5">
+                      <span key={p} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[11px] text-[#a3a3a3]">
                         {p}
                       </span>
                     ))}
@@ -281,10 +320,10 @@ export default function LeadsClient({ leads, counts }: Props) {
                   <div className="mt-3">
                     <Button
                       variant="secondary"
-                      className="rounded-lg"
-                      onClick={() => router.push(`/dashboard/leads/${encodeURIComponent(l.lead_id)}`)}
+                      className="rounded-lg border border-violet-500/30 bg-violet-500/10 text-violet-100"
+                      onClick={() => openInbox(l.lead_id)}
                     >
-                      View →
+                      Open chat →
                     </Button>
                   </div>
                 </div>

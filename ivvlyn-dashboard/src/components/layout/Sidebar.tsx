@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
+import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
@@ -16,17 +18,25 @@ import {
 } from "lucide-react";
 import CreditUsageBar from "@/components/layout/CreditUsageBar";
 
-const navItems = [
-  { label: "Dashboard", href: "/dashboard", icon: House, active: true },
+type NavItem = {
+  label: string;
+  href: string;
+  icon: LucideIcon;
+  badge?: number;
+  adminOnly?: boolean;
+};
+
+const navItems: NavItem[] = [
+  { label: "Dashboard", href: "/dashboard", icon: House },
   { label: "Leads", href: "/dashboard/leads", icon: Users },
   { label: "Inbox", href: "/dashboard/conversations", icon: Inbox, badge: 4 },
   { label: "Campaigns", href: "/dashboard/campaigns", icon: Megaphone },
-  { label: "Messaging ops", href: "/dashboard/messaging", icon: Activity },
+  { label: "Messaging ops", href: "/dashboard/messaging", icon: Activity, adminOnly: true },
   { label: "Automation", href: "/dashboard/automation", icon: Webhook },
   { label: "Site Visits", href: "/dashboard/visits", icon: CalendarCheck2 },
   { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },
-  { label: "CRM Sync", href: "/dashboard/analytics", icon: Workflow },
-  { label: "Settings", href: "/dashboard/settings", icon: Settings },
+  { label: "CRM Sync", href: "/dashboard/crm-sync", icon: Workflow },
+  { label: "Settings", href: "/dashboard/settings", icon: Settings, adminOnly: true },
 ];
 
 type Props = {
@@ -37,6 +47,9 @@ type Props = {
 };
 
 export default function Sidebar({ clientName, planName, creditsUsed, creditsLimit }: Props) {
+  const pathname = usePathname() ?? "";
+  const visibleNav = navItems.filter((item) => !item.adminOnly);
+
   const initials = clientName
     .split(" ")
     .map((chunk) => chunk[0])
@@ -52,29 +65,32 @@ export default function Sidebar({ clientName, planName, creditsUsed, creditsLimi
           <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-[#555]">Client Portal</p>
         </div>
 
-        <nav className="mt-8 space-y-1">
-          {navItems.map((item) => {
+        <nav className="mt-8 space-y-0.5">
+          {visibleNav.map((item) => {
             const Icon = item.icon;
+            const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
             return (
               <Link
                 key={item.label}
                 href={item.href}
-                className="group relative flex items-center justify-between rounded-md px-3 py-2 text-[14px] text-[#666] transition-colors duration-150 hover:text-white"
+                className="group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] text-[#737373] transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
               >
-                {item.active ? (
+                {active ? (
                   <motion.span
-                    className="absolute left-0 top-1/2 h-5 -translate-y-1/2 rounded-full bg-[#6C5CE7]"
+                    className="absolute left-0 top-1/2 h-6 -translate-y-1/2 rounded-full bg-violet-500"
                     initial={{ width: 0 }}
                     animate={{ width: 3 }}
                     transition={{ duration: 0.2, ease: "easeOut" }}
                   />
                 ) : null}
-                <span className={`flex items-center gap-2 ${item.active ? "text-white" : ""}`}>
-                  <Icon size={16} className="text-[#555] transition-colors duration-150 group-hover:text-white" />
+                <span className={`flex items-center gap-2.5 ${active ? "text-white" : ""}`}>
+                  <Icon size={17} className={active ? "text-violet-400" : "text-[#555] transition-colors group-hover:text-white"} />
                   {item.label}
                 </span>
                 {item.badge ? (
-                  <span className="rounded-md bg-[#1A1A1A] px-1.5 py-0.5 text-[10px] text-white">{item.badge}</span>
+                  <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+                    {item.badge}
+                  </span>
                 ) : null}
               </Link>
             );
@@ -105,9 +121,9 @@ export default function Sidebar({ clientName, planName, creditsUsed, creditsLimi
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1A1A1A] text-[12px] text-white">
                 {initials}
               </div>
-              <div>
-                <p className="text-[13px] text-white">{clientName}</p>
-                <p className="text-[11px] text-[#555]">{planName}</p>
+              <div className="min-w-0">
+                <p className="truncate text-[13px] text-white">{clientName}</p>
+                <p className="truncate text-[11px] text-[#555]">{planName}</p>
               </div>
             </div>
           </div>

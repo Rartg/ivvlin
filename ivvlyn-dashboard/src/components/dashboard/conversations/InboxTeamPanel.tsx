@@ -197,8 +197,8 @@ export default function InboxTeamPanel({
   if (!leadId) return null;
 
   return (
-    <div className="rounded-xl border border-[#1A1A1A] bg-[#111111] p-4 space-y-4">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#777]">Team inbox</div>
+    <div className="flex h-full min-h-0 flex-col space-y-4 rounded-xl border border-[#222] bg-[#0a0a0a] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Team inbox</div>
 
       {clientId === "demo-client" ? (
         <p className="text-[12px] text-[#666]">Sign in with a client account to use assignment, SLA, and notes.</p>

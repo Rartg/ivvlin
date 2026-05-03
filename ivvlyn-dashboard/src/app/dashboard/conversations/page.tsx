@@ -2,10 +2,12 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Channel } from "@/lib/types";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import type { TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
-import ConversationsClient, { parseInboxFilter } from "@/components/dashboard/conversations/ConversationsClient";
+import ConversationsClient from "@/components/dashboard/conversations/ConversationsClient";
+import { parseInboxFilter } from "@/lib/conversations/inbox-filter";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import { leads as demoLeads } from "@/lib/mock-data";
-import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversations/thread-map";
+import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
+import { loadMergedThreadForLead } from "@/lib/conversations/load-thread";
 import { fetchMessagingInsights, type MessagingInsights } from "@/lib/inbox/messaging-insights";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
@@ -24,9 +26,9 @@ export default async function ConversationsPage({
     );
   }
 
-  const { data: sessionData } = await supabase.auth.getSession();
-  const session = sessionData.session;
-  if (!session) {
+  const { data: authData } = await supabase.auth.getUser();
+  const user = authData.user;
+  if (!user) {
     return (
       <div className="p-8 text-white">
         <div className="text-[20px] font-medium">Conversations</div>
@@ -45,7 +47,7 @@ export default async function ConversationsPage({
   const { data: profile } = await supabase
     .from("profiles")
     .select("client_id")
-    .eq("id", session.user.id)
+    .eq("id", user.id)
     .maybeSingle();
 
   const typedProfile = profile as unknown as { client_id?: string | null } | null;
@@ -120,18 +122,15 @@ export default async function ConversationsPage({
   // Fetch "latest message per lead" list
   const { data: convRows } = await supabase
     .from("conversations")
-    .select("lead_id, content, message, timestamp, created_at, direction, channel, metadata, conversation_status")
+    .select(CONVERSATIONS_LIST_SELECT)
     .eq("client_id", clientId)
-    .order("timestamp", { ascending: false })
-    .order("created_at", { ascending: false })
+    .order("timestamp", { ascending: false, nullsFirst: false })
     .limit(200);
 
   const convTyped = (convRows ?? []) as unknown as Array<{
     lead_id: string | null;
     content?: string | null;
-    message?: string | null;
     timestamp?: string | null;
-    created_at: string;
     channel: Channel;
     direction: "inbound" | "outbound";
     metadata?: Record<string, unknown> | null;
@@ -154,8 +153,8 @@ export default async function ConversationsPage({
     if (!c.lead_id) continue;
     if (latestByLead.has(c.lead_id)) continue;
     latestByLead.set(c.lead_id, {
-      preview: (c.content ?? c.message) ?? null,
-      created_at: c.timestamp ?? c.created_at,
+      preview: (typeof c.content === "string" ? c.content : null) ?? null,
+      created_at: c.timestamp ?? new Date(0).toISOString(),
       channel: c.channel,
       mode: "ai",
       conversation_status: c.conversation_status ?? null,
@@ -164,13 +163,14 @@ export default async function ConversationsPage({
   }
 
   const leadSelect =
-    "lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at";
+    "id, lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at";
 
   const { data: leadRows } = leadIds.length
     ? await supabase.from("leads").select(leadSelect).eq("client_id", clientId).in("lead_id", leadIds)
     : { data: [] as unknown[] };
 
   const leadsTyped = (leadRows ?? []) as unknown as Array<{
+    id: string;
     lead_id: string;
     name: string | null;
     phone: string | null;
@@ -257,6 +257,7 @@ export default async function ConversationsPage({
       .limit(30);
 
     const recentLeads = (recentLeadRows ?? []) as Array<{
+      id: string;
       lead_id: string;
       name: string | null;
       phone: string | null;
@@ -294,28 +295,60 @@ export default async function ConversationsPage({
     }));
   }
 
+  const svc = createServiceRoleClient();
+  if (svc && clientId) {
+    const { data: idRows } = await svc.from("leads").select("id, lead_id").eq("client_id", clientId).limit(400);
+    /** `messages.lead_id` is uuid → map leads.id → canonical text lead_id */
+    const uuidToLeadId = new Map<string, string>();
+    for (const r of idRows ?? []) {
+      const row = r as { id: string; lead_id: string };
+      if (row.id && row.lead_id) uuidToLeadId.set(row.id, row.lead_id);
+    }
+    const messageLeadUuids = [...uuidToLeadId.keys()];
+    if (messageLeadUuids.length) {
+      const { data: msgData } = await svc
+        .from("messages")
+        .select("lead_id, message_body, created_at")
+        .in("lead_id", messageLeadUuids)
+        .order("created_at", { ascending: false })
+        .limit(800);
+      const latestByCanon = new Map<string, { preview: string; created_at: string }>();
+      for (const m of msgData ?? []) {
+        const row = m as { lead_id: string; message_body: string | null; created_at: string | null };
+        const canon = uuidToLeadId.get(String(row.lead_id || ""));
+        if (!canon) continue;
+        const t = row.created_at || "";
+        const ex = latestByCanon.get(canon);
+        if (!ex || new Date(t).getTime() > new Date(ex.created_at).getTime()) {
+          latestByCanon.set(canon, { preview: (row.message_body || "").trim(), created_at: t });
+        }
+      }
+      if (latestByCanon.size) {
+        hydratedItems = hydratedItems
+          .map((row) => {
+            const hit = latestByCanon.get(row.lead_id);
+            if (!hit?.preview) return row;
+            const hitTime = new Date(hit.created_at).getTime();
+            const rowTime = new Date(row.created_at).getTime();
+            if (!row.preview || hitTime >= rowTime) {
+              return { ...row, preview: hit.preview, created_at: hit.created_at };
+            }
+            return row;
+          })
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      }
+    }
+  }
+
   const resolvedActiveLeadId = activeLeadId ?? (hydratedItems[0]?.lead_id ?? null);
 
   let threadMessages: ThreadMessage[] = [];
   if (resolvedActiveLeadId) {
-    const { data: threadRows } = await supabase
-      .from("conversations")
-      .select(
-        "id, content, message, timestamp, created_at, direction, channel, metadata, conversation_status, sender, status, lifecycle_state"
-      )
-      .eq("client_id", clientId)
-      .eq("lead_id", resolvedActiveLeadId)
-      .order("timestamp", { ascending: true })
-      .order("created_at", { ascending: true })
-      .limit(120);
-
-    threadMessages = (threadRows ?? []).map((r) =>
-      rowToThreadMessage(r as ConversationRowInput)
-    ) as ThreadMessage[];
+    const merged = await loadMergedThreadForLead(supabase, svc, clientId, resolvedActiveLeadId);
+    threadMessages = merged as ThreadMessage[];
   }
 
   let messagingInsights: MessagingInsights | null = null;
-  const svc = createServiceRoleClient();
   if (svc && clientId) {
     try {
       messagingInsights = await fetchMessagingInsights(svc, clientId);
@@ -333,7 +366,7 @@ export default async function ConversationsPage({
         activeLeadId={resolvedActiveLeadId}
         threadMessages={threadMessages}
         team={team}
-        currentUserId={session.user.id}
+        currentUserId={user.id}
         inboxFilter={inboxFilter}
         messagingInsights={messagingInsights}
       />

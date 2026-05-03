@@ -100,8 +100,8 @@ function parseMessage(message: string): ParsedMessage {
 }
 
 function bubbleBg(direction: "inbound" | "outbound") {
-  if (direction === "inbound") return "bg-[#F4F4F2]";
-  return "bg-[#0D2818] border border-[#10311f]";
+  if (direction === "inbound") return "bg-[#1c1c22] border border-[#2e2e38]";
+  return "bg-[#14261c] border border-[#1f4a32]";
 }
 
 function bubbleAlign(direction: "inbound" | "outbound") {
@@ -869,8 +869,8 @@ export default function ConversationThread({
   }
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-[#1A1A1A] bg-[#111111] p-5">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#777]">Conversation</div>
+    <div className="flex h-full min-h-0 flex-col p-4 sm:p-5">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Conversation</div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[#8b8b8b]">
         <span>{lead?.lead_name ?? "Lead"}</span>
         <span>•</span>
@@ -888,36 +888,39 @@ export default function ConversationThread({
         </div>
       ) : null}
 
-      <div ref={scrollRef} className="mt-2 min-h-0 flex-1 space-y-3 overflow-auto pr-2 pb-4">
+      <div ref={scrollRef} className="mt-2 min-h-0 flex-1 space-y-3 overflow-auto pr-1 pb-4">
         {loading ? (
-          <div className="rounded-xl border border-[#1A1A1A] p-6 text-center text-[13px] text-[#777]">Loading conversation...</div>
-        ) : null}
-        {localMessages.length === 0 ? (
-          <div className="rounded-xl border border-[#1A1A1A] p-6 text-center text-[13px] text-[#777]">
-            No conversation yet.
+          <div className="rounded-xl border border-[#2a2a2a] bg-[#111]/80 p-8 text-center text-[13px] text-[#888]">
+            Loading conversation…
+          </div>
+        ) : localMessages.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#2a2a2a] bg-[#0e0e10] p-8 text-center text-[13px] text-[#666]">
+            {lead?.lead_id
+              ? "No messages in this thread yet. They will appear when WhatsApp or automation logs activity."
+              : "Select a conversation to view messages."}
           </div>
         ) : (
           localMessages.map((m) => {
             const align = bubbleAlign(m.direction);
             return (
               <div key={m.id} className={`flex ${align}`}>
-                <div
-                  className={`max-w-[520px] rounded-xl px-4 py-3 border border-[#E8E8E8] ${bubbleBg(
-                    m.direction
-                  )}`}
-                >
+                <div className={`max-w-[min(520px,92%)] rounded-2xl px-4 py-2.5 ${bubbleBg(m.direction)}`}>
                   {(() => {
                     const parsed = parseMessage(m.message);
                     if (parsed.kind === "text") {
                       return (
-                        <div className={`text-[13px] leading-relaxed ${m.direction === "inbound" ? "text-[#1a1a1a]" : "text-white"}`}>
+                        <div
+                          className={`text-[13px] leading-relaxed ${m.direction === "inbound" ? "text-[#eaeaea]" : "text-[#e8f5e9]"}`}
+                        >
                           {parsed.text}
                         </div>
                       );
                     }
                     return (
                       <div className="space-y-2">
-                        <div className={`text-[11px] ${m.direction === "inbound" ? "text-[#555]" : "text-[#c8d8cf]"}`}>{parsed.fallbackText}</div>
+                        <div className={`text-[11px] ${m.direction === "inbound" ? "text-[#9a9a9a]" : "text-[#b8d4c4]"}`}>
+                          {parsed.fallbackText}
+                        </div>
                         {parsed.mediaType === "image" ? (
                           <a href={parsed.url} target="_blank" rel="noreferrer" className="block">
                             <img src={parsed.url} alt={parsed.name} className="max-h-[220px] w-auto rounded-md border border-black/10" />
@@ -936,7 +939,7 @@ export default function ConversationThread({
                       </div>
                     );
                   })()}
-                  <div className={`mt-1 text-[11px] ${m.direction === "inbound" ? "text-[#666]" : "text-[#c8d8cf]"}`}>
+                  <div className={`mt-1.5 text-[11px] ${m.direction === "inbound" ? "text-[#6b6b75]" : "text-[#9bc4a8]"}`}>
                     {formatDistanceToNow(new Date(m.created_at), { addSuffix: false })} ago
                     {m.direction === "outbound" && m.delivery_state ? (
                       <span className="ml-2">• {receiptLabel(m)}</span>

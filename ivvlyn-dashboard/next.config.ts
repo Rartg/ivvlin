@@ -5,6 +5,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  /** Hide the floating “N” dev route indicator (bottom-left) in development */
+  devIndicators: false,
   async redirects() {
     return [
       { source: "/index.html", destination: "/", permanent: true },

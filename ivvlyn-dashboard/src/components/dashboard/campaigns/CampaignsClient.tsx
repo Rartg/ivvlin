@@ -212,10 +212,10 @@ export default function CampaignsClient() {
                       size="sm"
                       variant="outline"
                       disabled={saving}
-                      className="border-[#333] text-white"
+                      className="border-violet-500/45 bg-violet-500/15 text-white hover:border-violet-400/60 hover:bg-violet-500/25 hover:text-white"
                       onClick={() => void launch(c.id)}
                     >
-                      <Play size={14} className="mr-1" />
+                      <Play size={14} className="mr-1 shrink-0 text-violet-200" />
                       Send now
                     </Button>
                   )}
@@ -359,20 +359,31 @@ export default function CampaignsClient() {
           Require phone number
         </label>
         <div className="flex flex-wrap gap-2 pt-2">
-          <Button type="button" disabled={saving} variant="secondary" className="bg-[#1a1a1a]" onClick={() => void create("draft")}>
+          <Button
+            type="button"
+            disabled={saving}
+            variant="secondary"
+            className="border border-white/10 bg-zinc-800 text-zinc-100 hover:bg-zinc-700 hover:text-white"
+            onClick={() => void create("draft")}
+          >
             Save draft
           </Button>
           <Button
             type="button"
             disabled={saving || !scheduledFor}
             variant="outline"
-            className="border-[#333]"
+            className="border-zinc-500/60 bg-zinc-900/40 text-zinc-100 hover:border-zinc-400 hover:bg-white/10 hover:text-white"
             onClick={() => void create("schedule")}
           >
             Schedule
           </Button>
-          <Button type="button" disabled={saving} className="bg-[#6C5CE7]" onClick={() => void create("send_now")}>
-            <Send size={14} className="mr-1" />
+          <Button
+            type="button"
+            disabled={saving}
+            className="bg-violet-600 text-white shadow-md shadow-violet-950/40 hover:bg-violet-500 hover:text-white"
+            onClick={() => void create("send_now")}
+          >
+            <Send size={14} className="mr-1 shrink-0 opacity-95" />
             Send now
           </Button>
         </div>

@@ -1,28 +1,27 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Visit } from "@/lib/types";
-import VisitCalendar from "@/components/dashboard/VisitCalendar";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
+import SiteVisitsClient, { type SiteVisitRow } from "@/components/dashboard/visits/SiteVisitsClient";
 
 export default async function VisitsPage() {
   const supabase = await createSupabaseServerClient();
-  const now = new Date();
 
   if (!supabase) {
     return (
-      <div className="p-8">
-        <h1 className="text-[#0A0A0A] text-[20px] font-medium">Visits</h1>
-        <p className="text-[#555] text-[13px] mt-2">Configure Supabase env vars to load real data.</p>
+      <div className="p-8 text-white">
+        <h1 className="text-[20px] font-medium">Site visits</h1>
+        <p className="mt-2 text-[13px] text-[#737373]">Configure Supabase env vars to load real data.</p>
       </div>
     );
   }
 
-  const { data: sessionData } = await supabase.auth.getSession();
-  const session = sessionData.session;
-  if (!session) {
+  const { data: authData } = await supabase.auth.getUser();
+  const user = authData.user;
+  if (!user) {
     return (
-      <div className="p-8">
-        <h1 className="text-[#0A0A0A] text-[20px] font-medium">Visits</h1>
-        <p className="text-[#555] text-[13px] mt-2">Please sign in again.</p>
+      <div className="p-8 text-white">
+        <h1 className="text-[20px] font-medium">Site visits</h1>
+        <p className="mt-2 text-[13px] text-[#737373]">Please sign in again.</p>
       </div>
     );
   }
@@ -30,52 +29,85 @@ export default async function VisitsPage() {
   const { data: profile } = await supabase
     .from("profiles")
     .select("client_id")
-    .eq("id", session.user.id)
+    .eq("id", user.id)
     .maybeSingle();
 
-  const typedProfile = profile as unknown as { client_id?: string | null } | null;
-  const clientId = typedProfile?.client_id ?? null;
+  const clientId = (profile as { client_id?: string | null } | null)?.client_id ?? null;
   if (!clientId) {
     return (
-      <div className="p-8">
-        <h1 className="text-[#0A0A0A] text-[20px] font-medium">Visits</h1>
-        <p className="text-[#555] text-[13px] mt-2">No client linked to this account.</p>
+      <div className="p-8 text-white">
+        <h1 className="text-[20px] font-medium">Site visits</h1>
+        <p className="mt-2 text-[13px] text-[#737373]">No client linked to this account.</p>
       </div>
     );
   }
 
-  // Load a month range for calendar.
-  const start = new Date(now);
-  start.setDate(start.getDate() - 7);
-  const end = new Date(now);
-  end.setDate(end.getDate() + 30);
+  const db = createServiceRoleClient() ?? supabase;
 
-  const startKey = start.toISOString().slice(0, 10);
-  const endKey = end.toISOString().slice(0, 10);
-
-  const { data: visitsRows } = await supabase
-    .from("visits")
-    .select("id, lead_id, lead_name, visit_date, visit_time, property, status, reminder_sent, notes")
+  const { data: visitsRows } = await db
+    .from("site_visits")
+    .select(
+      "id, lead_id, project_name, scheduled_at, status, maps_link, created_at, completed_at, lead_rating, feedback, reschedule_count"
+    )
     .eq("client_id", clientId)
-    .gte("visit_date", startKey)
-    .lte("visit_date", endKey)
-    .order("visit_date", { ascending: true });
+    .order("scheduled_at", { ascending: false })
+    .limit(800);
 
-  const visits = (visitsRows ?? []) as unknown as Visit[];
+  const { data: leadMini } = await db
+    .from("leads")
+    .select("lead_id, name, phone")
+    .eq("client_id", clientId)
+    .limit(8000);
+
+  const nameByLead = new Map<string, { name: string | null; phone: string | null }>();
+  for (const r of leadMini ?? []) {
+    const row = r as { lead_id: string; name: string | null; phone: string | null };
+    nameByLead.set(row.lead_id, { name: row.name, phone: row.phone });
+  }
+
+  const visits: SiteVisitRow[] = (visitsRows ?? []).map((raw) => {
+    const v = raw as {
+      id: string;
+      lead_id: string;
+      project_name: string | null;
+      scheduled_at: string;
+      status: string | null;
+      maps_link: string | null;
+      created_at: string;
+      completed_at: string | null;
+      lead_rating: number | null;
+      reschedule_count: number | null;
+    };
+    const meta = nameByLead.get(v.lead_id);
+    return {
+      id: v.id,
+      lead_id: v.lead_id,
+      lead_name: meta?.name ?? null,
+      lead_phone: meta?.phone ?? null,
+      project_name: v.project_name,
+      scheduled_at: v.scheduled_at,
+      status: v.status,
+      maps_link: v.maps_link,
+      created_at: v.created_at,
+      completed_at: v.completed_at,
+      lead_rating: v.lead_rating,
+      reschedule_count: v.reschedule_count,
+    };
+  });
 
   return (
     <>
       <DashboardRealtime clientId={clientId} />
-      <div className="p-8 pt-0">
-        <h1 className="text-[#0A0A0A] text-[20px] font-medium">Visits</h1>
-        <p className="text-[#555] text-[13px] mt-2">
-          Schedule overview for your lead visits.
-        </p>
-        <div className="mt-6">
-          <VisitCalendar visits={visits} />
+      <div className="p-8 pt-2 text-white">
+        <div className="mb-8">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
+          <h1 className="mt-2 text-[24px] font-semibold tracking-tight">Site visits</h1>
+          <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-[#a3a3a3]">
+            Live visits scheduled through automation — same data your team sees in Supabase.
+          </p>
         </div>
+        <SiteVisitsClient visits={visits} />
       </div>
     </>
   );
 }
-

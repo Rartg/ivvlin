@@ -11,7 +11,9 @@
     "db:verify": "node scripts/db-verify.mjs",
     "db:link": "node scripts/db-link.mjs",
     "db:push": "node scripts/db-push.mjs",
-    "supabase:cli": "node scripts/supabase-cli.mjs"
+    "supabase:cli": "node scripts/supabase-cli.mjs",
+    "seed:18avenue": "node scripts/seed-18avenue-client-login.mjs",
+    "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

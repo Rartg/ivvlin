@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""
+Restore natural Vaani replies + fix brochure blocking WhatsApp text:
+
+- Parse Enhanced Reply: minimal (pass Claude through).
+- Claude - Enhanced Vaani Reply: system = clients.system_prompt + output/continuity guard (no hardcoded
+  \"WhatsApp reply mode\" intro block); messages = thread + CRM (Team: counted as assistant). Patches
+  top-level nodes and activeVersion.nodes on export.
+- Connections (critical):
+    - Rule-Based Scoring → Format Thread for Claude ONLY (AI runs first; brochure must not gate Claude).
+    - Send Enhanced WA Reply → Log Outbound Message ONLY (brochure chain is not wired after send — avoids OOM /
+      Graph errors on brochure marking the whole execution crashed during client demos).
+    - Send Brochure / Skip Brochure → No Operation (must never feed Format Thread).
+- Fetch Projects Brochure URL patch (client_id from Rule-Based Scoring) still applies if you manually re-attach
+  brochure after Send WA in the n8n UI.
+- All brochure-titled nodes: onError continueRegularOutput (safe if you re-enable the branch).
+
+Requires: /tmp/wf-live.json (curl workflow export) OR pass path as argv[1].
+Writes slim JSON for n8n PUT to stdout → use with curl.
+
+Usage:
+  cd ivvlyn-dashboard && source .env.local && \\
+  curl -sS -H \"X-N8N-API-KEY: $N8N_API_KEY\" \"$N8N_BASE_URL/api/v1/workflows/$N8N_WORKFLOW_ID\" -o /tmp/wf-live.json && \\
+  python3 scripts/deploy-natural-vaani-reply.py /tmp/wf-live.json > /tmp/wf-slim-put.json && \\
+  curl -X PUT -H \"X-N8N-API-KEY: $N8N_API_KEY\" -H \"Content-Type: application/json\" \\
+    \"$N8N_BASE_URL/api/v1/workflows/$N8N_WORKFLOW_ID\" --data-binary @/tmp/wf-slim-put.json
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _patch_notify_graph_http(w: dict) -> dict:
+    """Load sibling script — salesperson WhatsApp Graph nodes use live token + dynamic `to`."""
+    path = ROOT / "scripts" / "patch_notify_graph_http.py"
+    spec = importlib.util.spec_from_file_location("patch_notify_graph_http", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_notify_graph_http.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_notify_http_nodes(w)
+
+SYSTEM_EXPR = """={{ (() => {
+  const cj = $('Fetch Client Config 1').first().json;
+  const c = Array.isArray(cj) ? (cj[0] || {}) : (cj || {});
+  const base = String(c.system_prompt || '').trim();
+  const guard =
+    '\\n\\n---\\nOutput contract (non-negotiable): Your entire reply must be ONLY the WhatsApp text the customer reads. ' +
+    'Never output planning, analysis, reasoning, strategy, or meta lines (e.g. lines about what you need to do, qualifying questions, or phrases like Got it / Let me / I should). ' +
+    'Do not narrate your approach—write the single message to send, nothing before or after it.' +
+    '\\nContinuity: If the conversation already includes your earlier messages (same chat), do not re-introduce yourself, your name, or the project tagline again—continue from the latest customer turn unless they explicitly ask who you are. ' +
+    'Never repeat the full opening pitch (Hi + I am Vaani from + project tagline + brochure line) on later turns. ' +
+    'If the CRM snapshot in the user message shows stage is not \"new\" and/or brochure was already sent, treat this as an ongoing lead—do not deliver the long first-contact intro even if the pasted thread looks short.' +
+    '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
+    'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.';
+  return base ? base + guard : guard;
+})() }}"""
+
+MESSAGES_EXPR = """={{ (() => {
+  const lead = $('Rule-Based Scoring Engine').first().json;
+  const cj = $('Fetch Client Config 1').first().json;
+  const client = Array.isArray(cj) ? (cj[0] || {}) : (cj || {});
+  let thread = '';
+  let threadMsgCount = 0;
+  try {
+    const ft = $('Format Thread for Claude').first().json || {};
+    thread = ft.thread_transcript || '';
+    threadMsgCount = Number(ft.thread_message_count || 0) || 0;
+  } catch (e) {
+    thread = '';
+  }
+  const msg = String(lead.message_body || '').trim();
+  const inboundLooksSubstantive =
+    msg.length >= 4 &&
+    /\\b(villa|villas|bhk|apartment|apartments|flat|flats|shop|shops|plot|brochure|pdf|price|cost|rate|pricing|layout|layouts|floor|amenities|east|west|facing|invest|investment|self[\\s-]*use|visit|site|location|interested|details?|confirm|yes|haan|theek|ok|okay|bata|bhej|send|spec|sqft|carpet)\\b/i.test(
+      msg,
+    );
+  const stageRaw = String(lead.stage || 'new').toLowerCase();
+  const bookedBrochure = !!(lead.brochure_sent || lead.alternate_brochure_sent);
+  const crmSaysNotFirstTouch = stageRaw !== 'new' || bookedBrochure;
+  const snapshot =
+    'Lead name: ' + String(lead.name || '').trim() + '\\n' +
+    'Source: ' + String(lead.source || '') + '\\n' +
+    'CRM stage: ' + String(lead.stage || '') + '\\n' +
+    'Brochure already sent (CRM): ' + String(!!lead.brochure_sent) + '\\n' +
+    'Alternate brochure sent (CRM): ' + String(!!lead.alternate_brochure_sent) + '\\n' +
+    'Budget (CRM): ' + String(lead.extracted_budget || lead.budget || '') + '\\n' +
+    'Primary project: ' + String(lead.primary_project_name || '') + '\\n' +
+    'Language hint: ' + String(lead.detected_language || '') + '\\n';
+
+  const threadNorm = String(thread || '');
+  // Format Thread labels many WhatsApp AI outbounds as "Team:" when sender_type is not vaani_ai — include that.
+  const customerLineCount = (threadNorm.match(/(^|\\n)Customer\\s*:/gm) || []).length;
+  const hasAssistantInThread =
+    /(^|\\n)(Vaani|Team)\\s*:/m.test(threadNorm) ||
+    customerLineCount >= 2 ||
+    threadMsgCount >= 2 ||
+    crmSaysNotFirstTouch ||
+    inboundLooksSubstantive;
+  const continuityHint = hasAssistantInThread
+    ? 'ONGOING CHAT — intro already happened or this is not the first touch. ' +
+      'FORBIDDEN in your reply: opening with Hi plus a full self-intro as Vaani from 18th Avenue / Padmanabh / Bawadiya Kalan / premium gated community / brochure teaser — skip all of that. ' +
+      'Exception: only if they literally ask who you are (then one short line, no pitch). ' +
+      'Otherwise answer their latest message directly in 2–4 lines.\\n\\n'
+    : '';
+  const userText =
+    continuityHint +
+    'Read the full conversation thread and the latest inbound message. Follow the system instructions (persona, project facts, tone, language). ' +
+    'Prefer the thread over CRM snapshot when they disagree.\\n\\n' +
+    '--- Conversation thread (oldest first) ---\\n' +
+    (thread || '(no prior messages stored yet — this may be the first turn)') +
+    '\\n--- End thread ---\\n\\n' +
+    'Optional CRM snapshot:\\n' +
+    snapshot +
+    '\\nLatest inbound message:\\n' +
+    (msg || '(empty)') +
+    '\\n\\nWrite exactly one WhatsApp reply: only the customer-visible message text (no JSON, no markdown). ' +
+    'No internal monologue, no preamble, no lines about your goals or plan—start as if the customer will read the first character.';
+
+  return [{ role: 'user', content: userText }];
+})() }}"""
+
+
+def patch_parse_node(w: dict) -> None:
+    js = (ROOT / "scripts" / "parse-enhanced-reply-minimal.js").read_text(encoding="utf-8")
+
+    def run(nodes: list) -> int:
+        n = 0
+        for node in nodes:
+            if node.get("name") == "Parse Enhanced Reply":
+                node["parameters"]["jsCode"] = js
+                n += 1
+        return n
+
+    total = run(w.get("nodes") or [])
+    av = w.get("activeVersion")
+    if isinstance(av, dict) and isinstance(av.get("nodes"), list):
+        total += run(av["nodes"])
+    if total == 0:
+        raise SystemExit("Parse Enhanced Reply node not found")
+
+
+def _patch_claude_enhanced_in_node_list(nodes: list) -> int:
+    """Return number of Claude - Enhanced Vaani Reply HTTP nodes updated."""
+    patched = 0
+    for n in nodes:
+        if n.get("name") != "Claude - Enhanced Vaani Reply":
+            continue
+        params = n.get("parameters", {}).get("bodyParameters", {}).get("parameters", [])
+        if not params:
+            continue
+        for par in params:
+            if par.get("name") == "system":
+                par["value"] = SYSTEM_EXPR
+            elif par.get("name") == "messages":
+                par["value"] = MESSAGES_EXPR
+        patched += 1
+    return patched
+
+
+def patch_claude_enhanced_node(w: dict) -> None:
+    """
+    Replace legacy hardcoded intro rules on Claude - Enhanced Vaani Reply:
+    - Old system appended [WhatsApp reply mode — critical] + mandatory intro lines.
+    - Old messages used hasVaaniLine = /^Vaani:/ only, so Team: outbounds looked like
+      'no assistant yet' and triggered MANDATORY INTRO every turn.
+
+    Patches top-level nodes and activeVersion.nodes (n8n exports duplicate the graph there).
+    """
+    total = _patch_claude_enhanced_in_node_list(w.get("nodes") or [])
+    av = w.get("activeVersion")
+    if isinstance(av, dict) and isinstance(av.get("nodes"), list):
+        total += _patch_claude_enhanced_in_node_list(av["nodes"])
+    if total == 0:
+        raise SystemExit("Claude - Enhanced Vaani Reply node not found")
+
+
+def patch_connections(w: dict) -> None:
+    con = w.setdefault("connections", {})
+    noop = "No Operation, do nothing"
+    fmt = "Format Thread for Claude"
+    rbs = "Rule-Based Scoring Engine"
+    send_wa = "Send Enhanced WA Reply"
+    log_out = "Log Outbound Message"
+
+    # Start the reply path immediately after scoring — no brochure upstream.
+    con[rbs] = {"main": [[{"node": fmt, "type": "main", "index": 0}]]}
+
+    # After WhatsApp text: log + stage only. Do not run brochure fetch/send on this path (demo-safe).
+    con[send_wa] = {"main": [[{"node": log_out, "type": "main", "index": 0}]]}
+
+    # Brochure branch must never feed Format Thread / Claude.
+    con["Send Brochure via WhatsApp"] = {"main": [[{"node": noop, "type": "main", "index": 0}]]}
+    con["Skip Brochure"] = {"main": [[{"node": noop, "type": "main", "index": 0}]]}
+
+
+def patch_fetch_projects_client_id(w: dict) -> None:
+    """Brochure fetch must not rely on $json.client_id when chained after Send WA."""
+    old_needle = "{{ $json.client_id }}"
+    replacement = "{{ $('Rule-Based Scoring Engine').first().json.client_id }}"
+    for n in w["nodes"]:
+        if n.get("name") != "Fetch Projects Brochure":
+            continue
+        url = n.get("parameters", {}).get("url")
+        if isinstance(url, str) and old_needle in url:
+            n["parameters"]["url"] = url.replace(old_needle, replacement)
+        return
+    raise SystemExit("Fetch Projects Brochure node not found")
+
+
+def patch_brochure_on_error(w: dict) -> None:
+    """If brochure is re-wired later, failures must not fail the whole execution."""
+    cont = "continueRegularOutput"
+    extra = (
+        "Fetch Projects Brochure",
+        "Send Brochure via WhatsApp",
+        "Skip Brochure",
+    )
+    for n in w["nodes"]:
+        nm = n.get("name") or ""
+        if nm in extra or nm in ("Enrich Lead Brochure URL", "Brochure Gate", "Should Send Brochure?"):
+            n["onError"] = cont
+        elif "Brochure" in nm:
+            n["onError"] = cont
+
+
+def patch_log_outbound_on_error(w: dict) -> None:
+    """CRM log HTTP failing should not mark the run crashed after WhatsApp already sent."""
+    for n in w["nodes"]:
+        if n.get("name") == "Log Outbound Message":
+            n["onError"] = "continueRegularOutput"
+            break
+    else:
+        raise SystemExit("Log Outbound Message node not found")
+
+
+def patch_stage_calculator_brochure_refs(w: dict) -> None:
+    """
+    Stage Calculator references Brochure Gate + Send Brochure via WhatsApp. When those nodes are not in the
+    execution graph (Send WA → Log only), n8n throws on $('…') — after WhatsApp already succeeded.
+
+    One try/catch around both references; brochureJustSent is false when those nodes did not run.
+    """
+    marker = "// [ivvlyn] brochure flags unified try/catch"
+    unified = f"""// brochure_sent must reflect WhatsApp actually accepting the document — not just Brochure Gate intent.
+// Otherwise a failed PDF send still flips brochure_sent=true and later turns (e.g. "villa") skip brochure + look broken.
+{marker}
+let gateWants = false;
+let isAlternate = false;
+let brochureJustSent = false;
+try {{
+  const _bg = $('Brochure Gate').item.json;
+  gateWants = _bg.should_send_brochure || false;
+  isAlternate = _bg.is_alternate_brochure || false;
+  if (gateWants) {{
+    const rows = $('Send Brochure via WhatsApp').all();
+    for (const row of rows) {{
+      const j = row.json || {{}};
+      if (j.brochure_wa_failed || j.brochure_send_skipped) continue;
+      if (j.error) continue;
+      const mids = j.messages;
+      if (Array.isArray(mids) && mids[0] && mids[0].id) {{
+        brochureJustSent = true;
+        break;
+      }}
+    }}
+  }}
+}} catch (e) {{
+  gateWants = false;
+  isAlternate = false;
+  brochureJustSent = false;
+}}
+"""
+    for n in w["nodes"]:
+        if n.get("name") != "Stage Calculator":
+            continue
+        c = n.get("parameters", {}).get("jsCode")
+        if not isinstance(c, str):
+            raise SystemExit("Stage Calculator: missing jsCode")
+        if marker in c:
+            return
+        start = c.find("// brochure_sent must reflect")
+        ret = c.find("return [{json:{")
+        if start == -1 or ret == -1 or ret <= start:
+            raise SystemExit("Stage Calculator: expected brochure comment + return — workflow changed")
+        n["parameters"]["jsCode"] = c[:start] + unified + "\n" + c[ret:]
+        return
+    raise SystemExit("Stage Calculator node not found")
+
+
+def patch_lead_capture_whatsapp_send(w: dict) -> None:
+    """
+    Lead Capture runs Clean Client Config / Fetch Client Config — NOT Fetch Client Config 1.
+    Send WhatsApp to Lead was referencing $('Fetch Client Config 1') for Authorization, which
+    is never executed on this branch → n8n error output and no message delivered.
+
+    Also normalize Graph URL / query (strip stray newlines) and jsonBody (no `text: { body }` / `}}` inside ={{ }}).
+    """
+    for n in w.get("nodes", []):
+        if n.get("name") != "Send WhatsApp to Lead":
+            continue
+        p = n.setdefault("parameters", {})
+        p["url"] = "={{ 'https://graph.facebook.com/v18.0/' + String($json.wa_phone_id || '').trim() + '/messages' }}"
+        qparams = ((p.get("queryParameters") or {}).get("parameters")) or []
+        for qp in qparams:
+            if isinstance(qp, dict) and qp.get("name") == "access_token" and isinstance(qp.get("value"), str):
+                qp["value"] = "={{ String($json.wa_token || $('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\u0000-\\u001F\\u007F-\\u009F\\s]+/g, '') }}"
+        hdrs = ((p.get("headerParameters") or {}).get("parameters")) or []
+        for h in hdrs:
+            if isinstance(h, dict) and h.get("name") == "Authorization":
+                h["value"] = "={{ String($json.wa_auth_header || ('Bearer ' + String($json.wa_token || $('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, ''))).trim() }}"
+        p["jsonBody"] = (
+            "={{ (function(){ "
+            "var msg = String($json.wa_message_text || ''); "
+            "var inner = {}; inner.body = msg; "
+            "var o = {}; o.messaging_product = 'whatsapp'; "
+            "o.to = String($json.wa_to || '').replace(/\\D/g, ''); o.type = 'text'; o.text = inner; "
+            "return JSON.stringify(o); "
+            "})() }}"
+        )
+        return
+    raise SystemExit("Send WhatsApp to Lead node not found")
+
+
+def patch_send_enhanced_wa_reply(w: dict) -> None:
+    """
+    Incoming-reply path: Parse Enhanced Reply feeds this node with reply_text + wa_phone_id + wa_token.
+    Fixes:
+    - Fallback phone_number_id + token from Fetch Client Config 1 when $json fields are empty (common cause
+      of requests to ...//messages or Bearer-only auth → Graph accepts nothing useful).
+    - jsonBody builds payload with inner.body (no adjacent `}}` in the expression). Return a plain object — with
+      specifyBody=json, n8n serializes once; returning JSON.stringify(o) double-encodes and Meta gets invalid JSON.
+    """
+    url_expr = (
+        "={{ (function(){ "
+        "var id = String($json.wa_phone_id || '').trim(); "
+        "if (!id) { try { "
+        "var cj = $('Fetch Client Config 1').first().json; "
+        "var c = Array.isArray(cj) ? (cj[0] || {}) : (cj || {}); "
+        "id = String(c.whatsapp_phone_id || '').trim(); "
+        "} catch (e) {} } "
+        "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
+        "})() }}"
+    )
+    auth_expr = (
+        "={{ (function(){ "
+        "var t = String($json.wa_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, '').trim(); "
+        "if (!t) { try { "
+        "var cj = $('Fetch Client Config 1').first().json; "
+        "var c = Array.isArray(cj) ? (cj[0] || {}) : (cj || {}); "
+        "t = String(c.whatsapp_access_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, '').trim(); "
+        "} catch (e2) {} } "
+        "return 'Bearer ' + t; "
+        "})() }}"
+    )
+    json_body = (
+        "={{ (function(){ "
+        "var ext = $('Extract Phone Number').first().json || {}; "
+        "var raw = String($json.phone || ext.phone || ext.clean_phone || '').trim(); "
+        "var to = raw.replace(/\\D/g, ''); "
+        "if (to.length === 10) to = '91' + to; "
+        "var msg = String($json.reply_text || '').trim(); "
+        "if (!msg) msg = 'Thanks for your message \\u2014 our team will reply shortly.'; "
+        "if (msg.length > 4096) msg = msg.substring(0, 4096); "
+        "if (!to) throw new Error('wa_send_missing_to: set phone on lead or Extract Phone Number'); "
+        "var inner = {}; inner.body = msg; "
+        "var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'text'; o.text = inner; "
+        "return o; "
+        "})() }}"
+    )
+    for n in w.get("nodes", []):
+        if n.get("name") != "Send Enhanced WA Reply":
+            continue
+        p = n.setdefault("parameters", {})
+        p["url"] = url_expr
+        p["jsonBody"] = json_body
+        p["authentication"] = "none"
+        hdrs = p.setdefault("headerParameters", {}).setdefault("parameters", [])
+        found = False
+        for h in hdrs:
+            if isinstance(h, dict) and h.get("name") == "Authorization":
+                h["value"] = auth_expr
+                found = True
+                break
+        if not found:
+            hdrs.insert(0, {"name": "Authorization", "value": auth_expr})
+        return
+    raise SystemExit("Send Enhanced WA Reply node not found")
+
+
+def patch_extract_phone_number(w: dict) -> None:
+    """
+    WhatsApp Cloud `from` is usually already E.164 without +: e.g. 916265447844 (91 + 10 digits).
+    Old logic did: if (!phone.startsWith('+') && /^[6-9]/.test(phone)) phone = '+91' + phone;
+    That matches the leading 9 of 9162… and prepends +91 again → 91916265447844. Graph API may return
+    a wamid but the message never reaches the real user.
+    Only prefix country code when digits are exactly 10 (Indian mobile).
+    """
+    marker = "[ivvlyn] Only add 91 when exactly 10 Indian mobile digits"
+    old = (
+        "  phone = String(phone).replace(/^whatsapp:/i, '')\n"
+        "    .replace(/[\\s\\-\\(\\)\\[\\]]/g, '');\n"
+        "  if (!phone.startsWith('+')\n"
+        "    && /^[6-9]/.test(phone)) {\n"
+        "    phone = '+91' + phone;\n"
+        "  }\n"
+        "  const digits = String(phone).replace(/\\D/g, '');\n"
+        "  let waTo = digits;\n"
+        "  if (waTo.length === 10 && /^[6-9]/.test(waTo)) waTo = '91' + waTo;\n"
+        "  results.push({ json: {\n"
+        "    clean_phone: phone,\n"
+    )
+    new = (
+        "  phone = String(phone).replace(/^whatsapp:/i, '')\n"
+        "    .replace(/[\\s\\-\\(\\)\\[\\]]/g, '');\n"
+        f"  // {marker}\n"
+        "  let digits = String(phone).replace(/\\D/g, '');\n"
+        "  if (digits.length === 10 && /^[6-9]/.test(digits)) {\n"
+        "    digits = '91' + digits;\n"
+        "  }\n"
+        "  const waTo = digits;\n"
+        "  const clean_phone = digits.length ? ('+' + digits) : phone;\n"
+        "  results.push({ json: {\n"
+        "    clean_phone: clean_phone,\n"
+    )
+    for n in w.get("nodes", []):
+        if n.get("name") != "Extract Phone Number":
+            continue
+        c = n.get("parameters", {}).get("jsCode")
+        if not isinstance(c, str):
+            raise SystemExit("Extract Phone Number: missing jsCode")
+        if marker in c:
+            return
+        if old not in c:
+            raise SystemExit("Extract Phone Number: expected phone normalization block not found")
+        n["parameters"]["jsCode"] = c.replace(old, new, 1)
+        return
+    raise SystemExit("Extract Phone Number node not found")
+
+
+def patch_forward_workflow_urls(w: dict) -> None:
+    """HTTP nodes sometimes store stray newlines in url / token fields — breaks requests."""
+    for n in w.get("nodes", []):
+        if n.get("type") != "n8n-nodes-base.httpRequest":
+            continue
+        p = n.get("parameters") or {}
+        url = p.get("url")
+        if isinstance(url, str):
+            p["url"] = url.strip()
+        qparams = ((p.get("queryParameters") or {}).get("parameters")) or []
+        for qp in qparams:
+            v = qp.get("value")
+            if isinstance(v, str):
+                qp["value"] = v.strip()
+
+
+def strip_for_put(w: dict) -> dict:
+    return {
+        "name": w["name"],
+        "nodes": w["nodes"],
+        "connections": w.get("connections"),
+        "staticData": w.get("staticData"),
+        "settings": {"executionOrder": (w.get("settings") or {}).get("executionOrder", "v1")},
+    }
+
+
+def fix_jsonbody_recursively(obj):
+    """Wrap legacy {{ {"messaging_product": ...}} }} with JSON.stringify — keep in sync with fix-n8n-jsonbody-expressions.py"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k == "jsonBody" and isinstance(v, str):
+                out[k] = fix_jsonbody_string(v)
+            else:
+                out[k] = fix_jsonbody_recursively(v)
+        return out
+    if isinstance(obj, list):
+        return [fix_jsonbody_recursively(x) for x in obj]
+    return obj
+
+
+def fix_jsonbody_string(s: str) -> str:
+    prefix = "={{ "
+    suffix = " }}"
+    if not (isinstance(s, str) and s.startswith(prefix) and s.endswith(suffix)):
+        return s
+    inner = s[len(prefix) : -len(suffix)].strip()
+    if not inner.startswith("{") or '"messaging_product"' not in inner:
+        return s
+    if inner.startswith("JSON.stringify("):
+        return s
+    return prefix + "JSON.stringify(" + inner + ")" + suffix
+
+
+def relax_n8n_jsonbody_double_braces(s: str) -> str:
+    """
+    n8n expression parser treats `}}` as closing `={{ ... }}`, which breaks valid JS like
+    JSON.stringify({ text: { body: "x" } }). Space out closing braces: `}})` -> `} } )`.
+    Apply to WhatsApp Graph jsonBody strings only.
+    """
+    if not isinstance(s, str) or "JSON.stringify" not in s:
+        return s
+    if '"messaging_product"' not in s and "messaging_product" not in s:
+        return s
+    out = s
+    # Repeat: nested closures can leave multiple `}})` clusters
+    for _ in range(24):
+        nxt = out.replace("}})", "} } )")
+        if nxt == out:
+            break
+        out = nxt
+    return out
+
+
+def fix_jsonbody_pipeline(s: str) -> str:
+    s = fix_jsonbody_string(s)
+    s = relax_n8n_jsonbody_double_braces(s)
+    return s
+
+
+def walk_jsonbody_pipeline_nodes(w: dict) -> dict:
+    """Apply stringify wrap + }} relax to every node's jsonBody (full workflow scan)."""
+    for n in w.get("nodes", []):
+        params = n.get("parameters")
+        if not isinstance(params, dict):
+            continue
+        jb = params.get("jsonBody")
+        if isinstance(jb, str) and jb.strip():
+            params["jsonBody"] = fix_jsonbody_pipeline(jb)
+    return w
+
+
+def main() -> None:
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/wf-live.json")
+    w = json.loads(path.read_text(encoding="utf-8"))
+    patch_parse_node(w)
+    patch_extract_phone_number(w)
+    patch_claude_enhanced_node(w)
+    patch_connections(w)
+    patch_fetch_projects_client_id(w)
+    patch_brochure_on_error(w)
+    patch_log_outbound_on_error(w)
+    patch_stage_calculator_brochure_refs(w)
+    patch_lead_capture_whatsapp_send(w)
+    patch_forward_workflow_urls(w)
+    w = fix_jsonbody_recursively(w)
+    w = walk_jsonbody_pipeline_nodes(w)
+    patch_send_enhanced_wa_reply(w)
+    w = _patch_notify_graph_http(w)
+    slim = strip_for_put(w)
+    sys.stdout.write(json.dumps(slim))
+
+
+if __name__ == "__main__":
+    main()

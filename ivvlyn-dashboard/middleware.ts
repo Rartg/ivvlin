@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { createSupabaseMiddlewareClient } from "@/lib/supabase/middleware";
 import type { UserRole } from "@/lib/types";
 
-const PUBLIC_PATHS = new Set(["/", "/agents", "/pricing", "/about", "/contact", "/login"]);
+const PUBLIC_PATHS = new Set(["/", "/agents", "/pricing", "/about", "/contact", "/login", "/login/18th-avenue"]);
 const STATIC_PREFIXES = ["/_next", "/favicon.ico", "/assets", "/opengraph-image", "/twitter-image"];
 
 function withPath(req: NextRequest, pathname: string) {

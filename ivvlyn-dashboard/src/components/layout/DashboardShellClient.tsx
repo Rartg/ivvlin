@@ -17,7 +17,10 @@ export default function DashboardShellClient({ clientName, children }: Props) {
     return (
       <div className="min-h-screen bg-black text-white">
         <Sidebar clientName={clientName} planName="Premium Plan" creditsUsed={247} creditsLimit={500} />
-        <div className="pl-[220px]">{children}</div>
+        <div className="pl-[220px] flex min-h-screen min-w-0 flex-col">
+          <Topbar clientName={clientName} />
+          <div className="min-h-0 min-w-0 flex-1">{children}</div>
+        </div>
       </div>
     );
   }
@@ -25,9 +28,9 @@ export default function DashboardShellClient({ clientName, children }: Props) {
   return (
     <div className="min-h-screen bg-black text-white">
       <Sidebar clientName={clientName} planName="Premium Plan" creditsUsed={247} creditsLimit={500} />
-      <div className="pl-[220px]">
+      <div className="pl-[220px] flex min-h-screen min-w-0 flex-col">
         <Topbar clientName={clientName} />
-        <main className="mx-auto w-full max-w-[1400px] px-6 py-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-6 py-8">{children}</main>
       </div>
     </div>
   );

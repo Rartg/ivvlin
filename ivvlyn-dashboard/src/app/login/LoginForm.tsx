@@ -36,12 +36,17 @@ export default function LoginForm({ redirectPath }: Props) {
       }
 
       const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         password,
       });
 
       if (signInErr) {
-        setError("Invalid credentials");
+        const msg = signInErr.message?.toLowerCase() ?? "";
+        if (msg.includes("email not confirmed")) {
+          setError("Confirm your email in Supabase Auth, or disable email confirmation for this project.");
+          return;
+        }
+        setError(signInErr.message || "Invalid email or password.");
         return;
       }
 
@@ -63,19 +68,19 @@ export default function LoginForm({ redirectPath }: Props) {
       const { data: profile, error: profileErr } = await supabase
         .from("profiles")
         .select("role")
-        .eq("id" as unknown as never, user.id)
+        .eq("id", user.id)
         .maybeSingle();
 
       if (profileErr) {
-        setError("Invalid credentials");
+        setError(`Profile load failed: ${profileErr.message}. Check RLS policies on profiles.`);
         return;
       }
 
-      const role = (profile as unknown as { role?: UserRole | null } | null | undefined)?.role as
-        | UserRole
-        | undefined;
+      const role = profile?.role as UserRole | undefined;
       if (role !== "admin" && role !== "client") {
-        setError("Invalid credentials");
+        setError(
+          "Your account has no client/admin profile in this database. Run: npm run seed:18avenue (or add a profiles row for your user).",
+        );
         return;
       }
       const target = role === "admin" ? "/admin" : "/dashboard";

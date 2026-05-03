@@ -8,25 +8,16 @@ import type { Channel } from "@/lib/types";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import ConversationThread from "@/components/dashboard/ConversationThread";
 import InboxTeamPanel, { type TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { isLatestConversationResolved, leadNeedsReply } from "@/lib/inbox/lead-filters";
+import { cn } from "@/lib/utils";
 import type { MessagingInsights } from "@/lib/inbox/messaging-insights";
 import type { OutboundJobQueueCounts } from "@/lib/inbox/messaging-queue-counts";
+import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 
-export type InboxQueueFilter =
-  | "all"
-  | "unassigned"
-  | "mine"
-  | "pinned"
-  | "open"
-  | "resolved"
-  | "unread"
-  | "human"
-  | "automation";
+export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
+export { parseInboxFilter, buildConversationsPath } from "@/lib/conversations/inbox-filter";
 
 type LeadThreadListItem = {
   lead_id: string;
@@ -60,28 +51,23 @@ type Props = {
   messagingInsights?: MessagingInsights | null;
 };
 
-export function parseInboxFilter(raw: string | undefined): InboxQueueFilter {
-  const set: InboxQueueFilter[] = [
-    "all",
-    "unassigned",
-    "mine",
-    "pinned",
-    "open",
-    "resolved",
-    "unread",
-    "human",
-    "automation",
-  ];
-  return raw && set.includes(raw as InboxQueueFilter) ? (raw as InboxQueueFilter) : "all";
-}
+const CHANNEL_OPTIONS = [
+  { value: "all" as const, label: "All" },
+  { value: "whatsapp" as const, label: "WhatsApp" },
+  { value: "instagram" as const, label: "Instagram" },
+];
 
-export function buildConversationsPath(leadId: string | null, filter: InboxQueueFilter) {
-  const p = new URLSearchParams();
-  if (leadId) p.set("leadId", leadId);
-  if (filter !== "all") p.set("filter", filter);
-  const qs = p.toString();
-  return qs ? `/dashboard/conversations?${qs}` : "/dashboard/conversations";
-}
+const QUEUE_CHIPS: { value: InboxQueueFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "unassigned", label: "Unassigned" },
+  { value: "mine", label: "Mine" },
+  { value: "pinned", label: "Pinned" },
+  { value: "open", label: "Open" },
+  { value: "resolved", label: "Resolved" },
+  { value: "unread", label: "Unread" },
+  { value: "human", label: "Human" },
+  { value: "automation", label: "AI" },
+];
 
 export default function ConversationsClient({
   clientId,
@@ -187,23 +173,46 @@ export default function ConversationsClient({
     setActiveId(leadId);
     router.replace(buildConversationsPath(leadId, queueFilter));
 
-    if (threadByLead[leadId]) return;
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
+    if (threadByLead[leadId]?.length) return;
+
+    if (clientId === "demo-client") {
+      setThreadByLead((prev) => ({
+        ...prev,
+        [leadId]: [
+          {
+            id: `demo-in-${leadId}`,
+            created_at: "2026-04-30T09:00:00.000Z",
+            direction: "inbound",
+            message: "Hi, can I get details and price?",
+            is_automated: false,
+            channel: "whatsapp",
+            status: "read",
+          },
+          {
+            id: `demo-out-${leadId}`,
+            created_at: "2026-04-30T09:01:00.000Z",
+            direction: "outbound",
+            message: "Absolutely. Sharing brochure and availability now.",
+            is_automated: true,
+            channel: "whatsapp",
+            status: "delivered",
+          },
+        ],
+      }));
+      return;
+    }
+
     setLoadingThread(true);
-    const { data } = await supabase
-      .from("conversations")
-      .select(
-        "id, lead_id, channel, direction, sender, content, message, timestamp, created_at, metadata, conversation_status, status, lifecycle_state, client_id"
-      )
-      .eq("client_id", clientId)
-      .eq("lead_id", leadId)
-      .order("timestamp", { ascending: true })
-      .order("created_at", { ascending: true })
-      .limit(120);
-    const mapped = (data ?? []).map((row) => rowToThreadMessage(row as ConversationRowInput));
-    setThreadByLead((prev) => ({ ...prev, [leadId]: mapped }));
-    setLoadingThread(false);
+    try {
+      const res = await fetch(`/api/inbox/thread?leadId=${encodeURIComponent(leadId)}`, {
+        credentials: "include",
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; messages?: ThreadMessage[] };
+      const msgs = res.ok && d.ok && Array.isArray(d.messages) ? d.messages : [];
+      setThreadByLead((prev) => ({ ...prev, [leadId]: msgs }));
+    } finally {
+      setLoadingThread(false);
+    }
   }
 
   function refreshLeadData() {
@@ -221,13 +230,13 @@ export default function ConversationsClient({
       (typeof lagSec === "number" && lagSec > 120));
 
   return (
-    <div className="h-screen w-full p-4">
+    <div className="flex h-[calc(100dvh)] max-h-[calc(100dvh)] w-full flex-col overflow-hidden p-4">
       {qc ? (
         <div
-          className={`mb-3 rounded-lg border px-3 py-2 text-[11px] ${
+          className={`mb-3 shrink-0 rounded-xl border px-3 py-2.5 text-[11px] ${
             queueAttention
               ? "border-amber-900/50 bg-amber-950/25 text-amber-100/90"
-              : "border-[#1f1f1f] bg-[#0a0a0a] text-[#9a9a9a]"
+              : "border-[#262626] bg-[#0c0c0c] text-[#9a9a9a]"
           }`}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -253,7 +262,7 @@ export default function ConversationsClient({
             )}
             <Link
               href="/dashboard/messaging"
-              className="ml-auto rounded border border-[#333] px-2 py-0.5 text-[10px] text-[#ccc] hover:border-[#555] hover:text-white"
+              className="ml-auto rounded-lg border border-violet-900/40 bg-violet-950/20 px-2.5 py-1 text-[10px] text-violet-200/90 hover:border-violet-700/50 hover:bg-violet-950/35"
             >
               DLQ &amp; webhooks
             </Link>
@@ -284,76 +293,77 @@ export default function ConversationsClient({
           ) : null}
         </div>
       ) : null}
-      <div className="grid h-[calc(100vh-2rem)] grid-cols-1 gap-4 lg:grid-cols-[360px_1fr]">
-        <div className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D]">
-          <div className="border-b border-[#1A1A1A] p-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
+        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-[#222] bg-[#0a0a0a] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+          <div className="shrink-0 space-y-3 border-b border-[#1f1f1f] bg-[#0d0d0d] p-4">
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by name or message"
-              className="h-10 rounded-lg border border-[#1F1F1F] bg-[#111111] text-white placeholder:text-[#666]"
+              className="h-10 rounded-lg border border-[#2a2a2a] bg-[#111] text-[13px] text-white placeholder:text-[#666] focus-visible:ring-violet-500/30"
             />
 
-            <div className="mt-4 space-y-3">
-              <Tabs value={channelTab} onValueChange={(v) => setChannelTab(v as typeof channelTab)}>
-                <TabsList className="bg-transparent h-auto p-0">
-                  <TabsTrigger value="all" className="px-3 py-2 text-[13px] text-[#999] data-[state=active]:text-white">
-                    All
-                  </TabsTrigger>
-                  <TabsTrigger value="whatsapp" className="px-3 py-2 text-[13px] text-[#999] data-[state=active]:text-white">
-                    WhatsApp
-                  </TabsTrigger>
-                  <TabsTrigger value="instagram" className="px-3 py-2 text-[13px] text-[#999] data-[state=active]:text-white">
-                    Instagram
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
+            <div>
+              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                Channel
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {CHANNEL_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setChannelTab(opt.value)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
+                      channelTab === opt.value
+                        ? "border-violet-500/45 bg-violet-600/18 text-violet-100"
+                        : "border-[#2a2a2a] bg-[#141414] text-[#9a9a9a] hover:border-[#3a3a3a] hover:text-[#ccc]",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-              <Tabs value={queueFilter} onValueChange={(v) => navigateFilter(v as InboxQueueFilter)}>
-                <TabsList className="bg-transparent h-auto p-0 flex-wrap gap-1">
-                  <TabsTrigger value="all" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    All
-                  </TabsTrigger>
-                  <TabsTrigger value="unassigned" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Unassigned
-                  </TabsTrigger>
-                  <TabsTrigger value="mine" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Mine
-                  </TabsTrigger>
-                  <TabsTrigger value="pinned" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Pinned
-                  </TabsTrigger>
-                  <TabsTrigger value="open" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Open
-                  </TabsTrigger>
-                  <TabsTrigger value="resolved" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Resolved
-                  </TabsTrigger>
-                  <TabsTrigger value="unread" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Unread
-                  </TabsTrigger>
-                  <TabsTrigger value="human" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    Human
-                  </TabsTrigger>
-                  <TabsTrigger value="automation" className="px-3 py-2 text-[12px] text-[#888] data-[state=active]:text-white">
-                    AI
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
+            <div>
+              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                Inbox
+              </div>
+              <div className="flex max-h-[72px] flex-wrap gap-1.5 overflow-y-auto pr-0.5 [-ms-overflow-style:none] [scrollbar-width:thin]">
+                {QUEUE_CHIPS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => navigateFilter(value)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors",
+                      queueFilter === value
+                        ? "border-violet-500/45 bg-violet-600/18 text-violet-100"
+                        : "border-[#2a2a2a] bg-[#141414] text-[#888] hover:border-[#3a3a3a] hover:text-[#bbb]",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <ScrollArea className="h-[calc(100vh_-_260px)]">
-            <div className="divide-y divide-[#1E1E1E]">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="divide-y divide-[#1a1a1a]">
               {filtered.length === 0 ? (
                 <div className="p-5 text-[#555] text-[13px]">No conversations in this view.</div>
               ) : (
                 filtered.map((i) => (
                   <button
                     key={i.lead_id}
-                    className={`w-full px-4 py-3 text-left transition-colors ${
-                      i.lead_id === activeId ? "bg-[#161616]" : "bg-transparent hover:bg-[#121212]"
-                    }`}
+                    className={cn(
+                      "w-full px-4 py-3.5 text-left transition-colors",
+                      i.lead_id === activeId
+                        ? "bg-[#14141a] ring-1 ring-inset ring-violet-500/25"
+                        : "bg-transparent hover:bg-[#111]",
+                    )}
                     onClick={() => void openLead(i.lead_id)}
                   >
                     <div className="flex items-center justify-between gap-3">
@@ -386,10 +396,10 @@ export default function ConversationsClient({
               )}
             </div>
           </ScrollArea>
-        </div>
+        </aside>
 
-        <div className="flex min-h-0 flex-col gap-4 lg:flex-row">
-          <div className="min-h-0 flex-1 rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4">
+        <div className="flex min-h-0 flex-col gap-4 lg:flex-row lg:gap-4">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-[#222] bg-[#0a0a0a] p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
             <ConversationThread
               clientId={clientId}
               lead={
@@ -414,7 +424,7 @@ export default function ConversationsClient({
               onLeadUpdated={refreshLeadData}
             />
           </div>
-          <div className="w-full shrink-0 lg:w-[300px]">
+          <div className="w-full shrink-0 lg:w-[300px] lg:min-h-0">
             <InboxTeamPanel
               clientId={clientId}
               leadId={active?.lead_id ?? null}

@@ -53,6 +53,7 @@ create table if not exists clients (
   claude_model text,
   max_tokens integer default 600,
   system_prompt text,
+  intro_tagline_hinglish text,
   claude_calls_total bigint default 0,
   claude_calls_month bigint default 0,
   whatsapp_sent_total bigint default 0,
