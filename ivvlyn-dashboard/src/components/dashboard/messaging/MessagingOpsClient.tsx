@@ -48,12 +48,14 @@ export default function MessagingOpsClient() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    void refreshAll().finally(() => {
-      if (!cancelled) setLoading(false);
-    });
+    const t = window.setTimeout(() => {
+      void refreshAll().finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(t);
     };
   }, [refreshAll]);
 
@@ -79,7 +81,7 @@ export default function MessagingOpsClient() {
   const qc = insights?.counts;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8 p-6 text-white">
+    <div className="mx-auto max-w-5xl space-y-6 p-3 text-white sm:space-y-8 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#666]">Messaging operations</p>
@@ -157,7 +159,7 @@ export default function MessagingOpsClient() {
           <h2 className="text-[11px] font-medium uppercase tracking-wider text-[#777]">
             Recent job errors (pending retry, processing, or dead)
           </h2>
-          <div className="overflow-hidden rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
+          <div className="overflow-x-auto rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
             <table className="w-full text-left text-[12px]">
               <thead className="border-b border-[#222] bg-[#0a0a0a] text-[10px] uppercase tracking-wide text-[#777]">
                 <tr>
@@ -189,7 +191,7 @@ export default function MessagingOpsClient() {
           <h2 className="text-[11px] font-medium uppercase tracking-wider text-[#777]">
             Webhook delivery (24h)
           </h2>
-          <div className="overflow-hidden rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
+          <div className="overflow-x-auto rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
             <table className="w-full text-left text-[12px]">
               <thead className="border-b border-[#222] bg-[#0a0a0a] text-[10px] uppercase tracking-wide text-[#777]">
                 <tr>
@@ -234,7 +236,7 @@ export default function MessagingOpsClient() {
 
       <section className="space-y-2">
         <h2 className="text-[11px] font-medium uppercase tracking-wider text-[#777]">Dead-letter jobs</h2>
-        <div className="overflow-hidden rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
+        <div className="overflow-x-auto rounded-xl border border-[#1f1f1f] bg-[#0d0d0d]">
           {loading && jobs.length === 0 ? (
             <div className="flex items-center gap-2 p-8 text-[13px] text-[#777]">
               <Loader2 size={16} className="animate-spin" /> Loading…

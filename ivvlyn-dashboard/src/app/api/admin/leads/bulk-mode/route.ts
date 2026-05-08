@@ -1,11 +1,11 @@
 import { createClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
-
-type LeadsUpdater = {
-  update: (payload: Record<string, unknown>) => {
-    in: (column: string, values: string[]) => Promise<{ error: { message: string } | null }>;
-  };
-};
+import {
+  buildLeadTakeoverPatch,
+  syncLatestConversationTakeoverMetadata,
+  updateLeadTakeoverByLeadId,
+} from "@/lib/leads/takeover-patch";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export async function POST(req: NextRequest) {
   try {
@@ -34,32 +34,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "mode must be ai or human" }, { status: 400 });
     }
 
-    const updatePayload: Record<string, unknown> = {
-      mode,
-      ...(mode === "human" && assigned_to
-        ? {
-            assigned_to,
-            takeover_at: new Date().toISOString(),
-          }
-        : {}),
-      ...(mode === "ai"
-        ? {
-            handback_at: new Date().toISOString(),
-          }
-        : {}),
-    };
+    const svc = createServiceRoleClient();
+    if (!svc) {
+      return NextResponse.json({ error: "Service role not configured" }, { status: 503 });
+    }
 
-    const leadsUpdater = supabase.from("leads") as unknown as LeadsUpdater;
-    const { error } = await leadsUpdater.update(updatePayload).in("lead_id", lead_ids);
-
-    if (error) {
-      console.error("Bulk mode update error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    let updated = 0;
+    const failed: string[] = [];
+    for (const leadId of lead_ids) {
+      const patch = buildLeadTakeoverPatch(mode as "ai" | "human", {
+        ...(mode === "human" && assigned_to ? { assigned_to } : {}),
+      });
+      const result = await updateLeadTakeoverByLeadId(svc, leadId, patch);
+      if (!result.ok) {
+        failed.push(leadId);
+        continue;
+      }
+      await syncLatestConversationTakeoverMetadata(svc, result.client_id, result.lead_id, mode as "ai" | "human");
+      updated += 1;
     }
 
     return NextResponse.json({
       success: true,
-      updated: lead_ids.length,
+      updated,
+      failed,
       mode,
     });
   } catch (err) {

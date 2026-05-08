@@ -125,7 +125,7 @@ export async function runCampaignSend(svc: SupabaseClient, campaign: CampaignRow
     });
     if (r.ok) {
       enqueued += 1;
-      await pushOutboundJobId(r.job_id);
+      await pushOutboundJobId(r.job_id, { priority: 2 });
     } else {
       failed += 1;
     }

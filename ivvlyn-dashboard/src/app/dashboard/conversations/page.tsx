@@ -56,6 +56,7 @@ export default async function ConversationsPage({
   const emptyTeam: TeamMember[] = [];
 
   if (!clientId) {
+    const demoLastCustomerMessageAt = new Date(Date.UTC(2026, 4, 8, 12, 0, 0)).toISOString();
     const demoItems = demoLeads.map((l) => ({
       lead_id: l.id,
       lead_name: l.name,
@@ -71,7 +72,7 @@ export default async function ConversationsPage({
       first_response_due_at: null as string | null,
       inbox_locked_until: null as string | null,
       inbox_locked_by: null as string | null,
-      last_customer_message_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      last_customer_message_at: demoLastCustomerMessageAt,
       last_agent_response_at: null as string | null,
       latest_conversation_status: null as string | null,
     }));

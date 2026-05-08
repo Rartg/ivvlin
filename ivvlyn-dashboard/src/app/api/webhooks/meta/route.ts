@@ -8,13 +8,14 @@ import {
   readPhoneNumberId,
   verifyMetaSignature,
 } from "@/lib/messaging/meta-webhook";
+import { synthesizeInboundMediaText } from "@/lib/messaging/media-message";
 import {
+  applyConversationDeliveryStatus,
   conversationIdByWaMessageId,
   insertInboundWhatsAppConversation,
   normalizePhoneDigits,
   resolveLeadIdByCustomerPhone,
 } from "@/lib/messaging/inbound-customer-message";
-import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
 import { insertWebhookDeliveryEvent } from "@/lib/messaging/webhook-delivery-log";
 import { rateLimitMetaWebhook } from "@/lib/rate-limit/meta-webhook";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
@@ -154,10 +155,7 @@ async function applyMetaPayload(
           if (!id || !life) continue;
           const convId = await conversationIdByWaMessageId(svc, clientId, id);
           if (convId) {
-            await mergeConversationMetadata(svc, convId, {
-              delivery_status: life === "failed" ? "failed" : life,
-              last_delivery_update: new Date().toISOString(),
-            });
+            await applyConversationDeliveryStatus(svc, convId, life);
           }
         }
       }
@@ -177,7 +175,9 @@ async function applyMetaPayload(
             const t = asRecord(msg.text);
             text = typeof t?.body === "string" ? t.body : "";
           } else {
-            text = `[${type ?? "unknown"}]`;
+            const mediaNode = type ? asRecord(msg[type]) : null;
+            const caption = typeof mediaNode?.caption === "string" ? mediaNode.caption : null;
+            text = synthesizeInboundMediaText(type ?? "unknown", caption);
           }
 
           const fromDigits = normalizePhoneDigits(from);

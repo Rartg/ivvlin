@@ -21,7 +21,7 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: "easeOut", delay }}
-        className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-7"
+        className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4 sm:p-7"
       >
         <div className="flex items-center justify-between">
           <p className="text-[13px] text-white">Live Inbox</p>
@@ -40,7 +40,7 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
               key={lead.id}
               type="button"
               onClick={() => setSelectedLead(lead)}
-              className="flex w-full cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
+            className="flex w-full min-w-0 cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
             >
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[12px] text-white">
@@ -51,15 +51,15 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
                   <p className="truncate text-[12px] text-[#555]">{lead.lastMessage}</p>
                 </div>
               </div>
-              <div className="ml-3 flex shrink-0 items-center gap-2">
+              <div className="ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-2">
                 <div className="text-right">
                   <p className="text-[11px] text-[#444]">{lead.time}</p>
-                  <p className="text-[9px] uppercase tracking-[0.08em]" style={{ color: getStatusColor(lead.status) }}>
+                  <p className="text-[8px] uppercase tracking-[0.08em] sm:text-[9px]" style={{ color: getStatusColor(lead.status) }}>
                     {lead.status}
                   </p>
                 </div>
                 {lead.unread > 0 ? (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] text-black">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-[9px] text-black sm:h-5 sm:w-5 sm:text-[10px]">
                     {lead.unread}
                   </span>
                 ) : null}

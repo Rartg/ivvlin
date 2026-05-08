@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { enqueueAndDispatchHint, scheduleDrainAfterResponse } from "@/lib/messaging/enqueue-internal";
+import { drainOutboundBatch } from "@/lib/messaging/dispatch-batch";
 import { buildWhatsAppSendPlanFromPayload } from "@/lib/messaging/whatsapp-send-plan";
 import { isWhatsAppSessionActive } from "@/lib/messaging/whatsapp-session-window";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -102,12 +103,14 @@ export async function POST(req: Request) {
   const plan = buildWhatsAppSendPlanFromPayload(mergedPayload);
   const skipSession =
     process.env.WHATSAPP_SKIP_SESSION_WINDOW === "1" || process.env.MESSAGING_SKIP_SESSION_WINDOW === "1";
+  const skipSessionInDev = process.env.NODE_ENV !== "production";
 
   if (
     channel === "whatsapp" &&
     plan?.kind === "text" &&
     !isAutomated &&
     !skipSession &&
+    !skipSessionInDev &&
     !isWhatsAppSessionActive(lastCustomerMessageAt)
   ) {
     return NextResponse.json(
@@ -137,9 +140,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: inserted.message }, { status: 500 });
   }
 
+  const requestDispatchNow = body.dispatch_now === true || body.dispatch_now === 1 || body.dispatch_now === "1";
+  const envDispatchNow = process.env.MESSAGING_ENQUEUE_DISPATCH_NOW === "1";
+  const shouldDispatchNow = requestDispatchNow || envDispatchNow;
+
+  if (shouldDispatchNow) {
+    const syncMax = Math.min(10, Math.max(1, Number(process.env.MESSAGING_ENQUEUE_SYNC_DRAIN_MAX ?? "3")));
+    await drainOutboundBatch(svc, { maxJobs: syncMax, useRedis: true }).catch(() => null);
+  }
+
   return NextResponse.json({
     ok: true,
     conversation_id: inserted.conversation_id,
     job_id: inserted.job_id,
+    dispatched_now: shouldDispatchNow,
   });
 }

@@ -1,4 +1,6 @@
-const QUEUE_KEY = process.env.REDIS_OUTBOUND_QUEUE_KEY ?? "ivv:outbound:v1";
+const QUEUE_KEY_DEFAULT = process.env.REDIS_OUTBOUND_QUEUE_KEY ?? "ivv:outbound:v1";
+const QUEUE_KEY_HIGH = process.env.REDIS_OUTBOUND_QUEUE_KEY_HIGH ?? `${QUEUE_KEY_DEFAULT}:high`;
+const HIGH_PRIORITY_THRESHOLD = Math.max(1, Number(process.env.REDIS_OUTBOUND_HIGH_PRIORITY_MIN ?? "20"));
 
 type RedisClient = import("ioredis").default;
 
@@ -20,11 +22,13 @@ export async function getRedis(): Promise<RedisClient | null> {
 }
 
 /** Fast-lane: job ids are listed here; worker RPOPs before scanning Postgres (higher throughput under burst). */
-export async function pushOutboundJobId(jobId: string): Promise<void> {
+export async function pushOutboundJobId(jobId: string, opts?: { priority?: number | null }): Promise<void> {
   const r = await getRedis();
   if (!r) return;
   try {
-    await r.lpush(QUEUE_KEY, jobId);
+    const priority = typeof opts?.priority === "number" && Number.isFinite(opts.priority) ? Math.floor(opts.priority) : 0;
+    const key = priority >= HIGH_PRIORITY_THRESHOLD ? QUEUE_KEY_HIGH : QUEUE_KEY_DEFAULT;
+    await r.lpush(key, jobId);
   } catch {
     /* fall back to Postgres-only */
   }
@@ -36,7 +40,7 @@ export async function popOutboundJobIds(max: number): Promise<string[]> {
   const ids: string[] = [];
   try {
     for (let i = 0; i < max; i++) {
-      const id = await r.rpop(QUEUE_KEY);
+      const id = (await r.rpop(QUEUE_KEY_HIGH)) ?? (await r.rpop(QUEUE_KEY_DEFAULT));
       if (!id) break;
       ids.push(id);
     }

@@ -112,6 +112,22 @@ export async function insertInboundWhatsAppConversation(
     })
     .eq("client_id", p.clientId)
     .eq("lead_id", p.leadId);
+
+  // Fallback for environments where read callbacks are delayed/missing:
+  // if customer replied, they necessarily saw at least one prior outbound.
+  const { data: latestOutbound } = await svc
+    .from("conversations")
+    .select("id, metadata")
+    .eq("client_id", p.clientId)
+    .eq("lead_id", p.leadId)
+    .eq("direction", "outbound")
+    .order("timestamp", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const outId = (latestOutbound as { id?: string } | null)?.id;
+  if (outId) {
+    await applyConversationDeliveryStatus(svc, outId, "read");
+  }
 }
 
 export async function applyForwardedDeliveryStatus(
@@ -124,8 +140,45 @@ export async function applyForwardedDeliveryStatus(
   if (!life) return { updated: false };
   const convId = await conversationIdByWaMessageId(svc, clientId, whatsappMessageId);
   if (!convId) return { updated: false };
-  await mergeConversationMetadata(svc, convId, {
-    delivery_status: life === "failed" ? "failed" : life,
+  return applyConversationDeliveryStatus(svc, convId, life);
+}
+
+function statusRank(v: string | null | undefined): number {
+  const s = (v ?? "").toLowerCase();
+  if (s === "sent") return 1;
+  if (s === "delivered") return 2;
+  if (s === "read") return 3;
+  if (s === "failed") return 4;
+  return 0;
+}
+
+export async function applyConversationDeliveryStatus(
+  svc: SupabaseClient,
+  conversationId: string,
+  next: "sent" | "delivered" | "read" | "failed"
+): Promise<{ updated: boolean }> {
+  const { data: row } = await svc.from("conversations").select("metadata").eq("id", conversationId).maybeSingle();
+  const metadata =
+    typeof (row as { metadata?: unknown } | null)?.metadata === "object" &&
+    (row as { metadata?: unknown } | null)?.metadata !== null &&
+    !Array.isArray((row as { metadata?: unknown } | null)?.metadata)
+      ? ((row as { metadata: Record<string, unknown> }).metadata as Record<string, unknown>)
+      : {};
+  const prev =
+    typeof metadata.delivery_status === "string"
+      ? metadata.delivery_status
+      : typeof metadata.queue_status === "string"
+        ? metadata.queue_status
+        : null;
+
+  const prevRank = statusRank(prev);
+  const nextRank = statusRank(next);
+  if (prevRank > nextRank) return { updated: false };
+  if (prevRank === 4 && nextRank < 4) return { updated: false };
+
+  await mergeConversationMetadata(svc, conversationId, {
+    delivery_status: next,
+    ...(next !== "failed" ? { queue_status: "sent" } : {}),
     last_delivery_update: new Date().toISOString(),
   });
   return { updated: true };

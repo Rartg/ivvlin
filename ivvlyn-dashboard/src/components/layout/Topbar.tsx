@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, ChevronDown, LogOut, Sparkles } from "lucide-react";
+import { Bell, ChevronDown, LogOut, Menu, Sparkles } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import type { DashboardNotificationItem } from "@/app/api/dashboard/notifications/route";
@@ -11,9 +11,10 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Props = {
   clientName: string;
+  onToggleSidebar?: () => void;
 };
 
-export default function Topbar({ clientName }: Props) {
+export default function Topbar({ clientName, onToggleSidebar }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
@@ -78,9 +79,17 @@ export default function Topbar({ clientName }: Props) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-black/80 backdrop-blur-md">
-      <div className="mx-auto flex min-h-[72px] w-full max-w-[1600px] items-center justify-between gap-6 px-6 py-3">
+      <div className="mx-auto flex min-h-[72px] w-full max-w-[1600px] items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.03] text-[#cfcfcf] lg:hidden"
+              aria-label="Open sidebar menu"
+            >
+              <Menu className="size-[17px]" />
+            </button>
             <p className="truncate text-[18px] font-semibold tracking-tight text-white md:text-[20px]">Dashboard</p>
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-violet-200/90">
               <Sparkles className="size-3 opacity-80" />
@@ -92,7 +101,7 @@ export default function Topbar({ clientName }: Props) {
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 md:gap-5">
+        <div className="flex shrink-0 items-center gap-2 md:gap-5">
           <div className="hidden md:flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[11px] text-[#a3a3a3]">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-40" />
@@ -176,15 +185,15 @@ export default function Topbar({ clientName }: Props) {
             type="button"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3 text-[11px] font-medium text-[#d4d4d4] transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.03] px-2.5 text-[11px] font-medium text-[#d4d4d4] transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-70 sm:px-3"
           >
             <LogOut className="size-4" />
-            {loggingOut ? "Logging out..." : "Logout"}
+            <span className="hidden sm:inline">{loggingOut ? "Logging out..." : "Logout"}</span>
           </button>
 
-          <div className="hidden h-8 w-px bg-white/[0.08] sm:block" />
+          <div className="hidden h-8 w-px bg-white/[0.08] md:block" />
 
-          <div ref={planRef} className="relative text-right">
+          <div ref={planRef} className="relative hidden text-right sm:block">
             <p className="max-w-[200px] truncate text-[12px] font-medium text-white md:max-w-[240px] md:text-[13px]">
               {clientName}
             </p>

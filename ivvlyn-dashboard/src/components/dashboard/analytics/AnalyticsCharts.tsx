@@ -69,11 +69,11 @@ export default function AnalyticsCharts({
   channelPerformance,
 }: Props) {
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <section className={card}>
         <div className="text-[13px] font-medium tracking-tight text-neutral-100">Lead volume</div>
         <div className="mt-0.5 text-[12px] text-neutral-500">New leads + inbound messages per day · last 7 days</div>
-        <div className="mt-5 h-[268px]">
+        <div className="mt-4 h-[220px] sm:mt-5 sm:h-[268px]">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={leadVolume} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
               <defs>
@@ -108,7 +108,7 @@ export default function AnalyticsCharts({
       <section className={card}>
         <div className="text-[13px] font-medium tracking-tight text-neutral-100">Lead sources</div>
         <div className="mt-0.5 text-[12px] text-neutral-500">Magicbricks, Meta, Website, Facebook &amp; more · last 30 days</div>
-        <div className="mt-5 h-[248px]">
+        <div className="mt-4 h-[220px] sm:mt-5 sm:h-[248px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={sources} barCategoryGap="18%" margin={{ top: 8, right: 8, left: -8, bottom: 4 }}>
               <defs>
@@ -139,7 +139,7 @@ export default function AnalyticsCharts({
       <section className={card}>
         <div className="text-[13px] font-medium tracking-tight text-neutral-100">Score distribution</div>
         <div className="mt-0.5 text-[12px] text-neutral-500">All leads in your workspace (lifetime)</div>
-        <div className="mt-5 h-[248px]">
+        <div className="mt-4 h-[220px] sm:mt-5 sm:h-[248px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={scoreBins} barCategoryGap="22%" margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
               <defs>
@@ -161,7 +161,7 @@ export default function AnalyticsCharts({
       <section className={card}>
         <div className="text-[13px] font-medium tracking-tight text-neutral-100">Channel performance</div>
         <div className="mt-0.5 text-[12px] text-neutral-500">Inbound + outbound · WhatsApp, Instagram &amp; Facebook (7d)</div>
-        <div className="mt-5 h-[268px]">
+        <div className="mt-4 h-[220px] sm:mt-5 sm:h-[268px]">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={channelPerformance} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
               <defs>

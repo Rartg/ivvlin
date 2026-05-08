@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { ImageIcon, Loader2, Mic, Send, Video } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Clock3, ImageIcon, Loader2, Mic, Send, Square } from "lucide-react";
 import type { Channel } from "@/lib/types";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
+import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
 import { isWhatsAppSessionActive } from "@/lib/messaging/whatsapp-session-window";
 import {
   loadWaTemplatePresets,
@@ -43,10 +44,10 @@ type Props = {
   /** After outbound queued (text/template/retry) — e.g. refresh queue banner. */
   onMessagingActivity?: () => void;
   /** After lead fields change from this thread (e.g. mode toggle). */
+  onLeadPatched?: (patch: { mode?: "ai" | "human" }) => void;
   onLeadUpdated?: () => void;
 };
 
-const MEDIA_PREFIX = "[[media]]";
 const TYPING_IDLE_MS = 1200;
 
 function idempotencyKeyUiSend(clientId: string, leadId: string) {
@@ -68,7 +69,7 @@ type ParsedMessage =
   | { kind: "text"; text: string }
   | { kind: "media"; mediaType: "image" | "audio" | "video"; url: string; name: string; fallbackText: string };
 
-type DeliveryState = "pending" | "sent" | "failed";
+type DeliveryState = "pending" | "sent" | "delivered" | "read" | "failed";
 
 type LocalThreadMessage = ThreadMessage & {
   client_tag?: string;
@@ -77,8 +78,21 @@ type LocalThreadMessage = ThreadMessage & {
   enqueue_payload?: Record<string, unknown>;
 };
 
-function encodeMediaMessage(payload: { mediaType: "image" | "audio" | "video"; url: string; name: string }) {
-  return `${MEDIA_PREFIX}${JSON.stringify(payload)}`;
+type PendingAttachment = {
+  kind: "image" | "audio" | "video";
+  file: File;
+  previewUrl: string;
+};
+
+function isReadByReply(messages: LocalThreadMessage[], message: LocalThreadMessage): boolean {
+  if (message.direction !== "outbound") return false;
+  const mt = new Date(message.created_at).getTime();
+  if (Number.isNaN(mt)) return false;
+  return messages.some((m) => {
+    if (m.direction !== "inbound") return false;
+    const it = new Date(m.created_at).getTime();
+    return !Number.isNaN(it) && it >= mt;
+  });
 }
 
 function parseMessage(message: string): ParsedMessage {
@@ -100,8 +114,8 @@ function parseMessage(message: string): ParsedMessage {
 }
 
 function bubbleBg(direction: "inbound" | "outbound") {
-  if (direction === "inbound") return "bg-[#1c1c22] border border-[#2e2e38]";
-  return "bg-[#14261c] border border-[#1f4a32]";
+  if (direction === "inbound") return "bg-white/10 border border-white/15 backdrop-blur-sm";
+  return "bg-emerald-500/10 border border-emerald-300/25 backdrop-blur-sm";
 }
 
 function bubbleAlign(direction: "inbound" | "outbound") {
@@ -116,6 +130,7 @@ export default function ConversationThread({
   loading = false,
   onMessageSent,
   onMessagingActivity,
+  onLeadPatched,
   onLeadUpdated,
 }: Props) {
   const [localMode, setLocalMode] = useState<"ai" | "human">(mode);
@@ -142,14 +157,23 @@ export default function ConversationThread({
   const [presetsLoading, setPresetsLoading] = useState(false);
   const [uploadingType, setUploadingType] = useState<"image" | "audio" | "video" | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [attachmentSendStep, setAttachmentSendStep] = useState<"uploading" | "queueing" | null>(null);
+  const [recordingAudio, setRecordingAudio] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null);
+  const [retryingMessageId, setRetryingMessageId] = useState<string | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   const [typingSince, setTypingSince] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const tempIdRef = useRef(0);
   const uploadIdRef = useRef(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<BlobPart[]>([]);
+  const recordStreamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     setLocalMessages(messages);
@@ -302,8 +326,12 @@ export default function ConversationThread({
                 tm.direction === "outbound"
                   ? lc === "failed"
                     ? "failed"
-                    : ["sent", "delivered", "read"].includes(lc)
-                      ? "sent"
+                    : lc === "read"
+                      ? "read"
+                      : lc === "delivered"
+                        ? "delivered"
+                        : lc === "sent"
+                          ? "sent"
                       : lc === "queued"
                         ? "pending"
                         : m.delivery_state
@@ -362,8 +390,21 @@ export default function ConversationThread({
     return () => {
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
       Object.values(timers).forEach((t) => clearTimeout(t));
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      if (recordStreamRef.current) {
+        recordStreamRef.current.getTracks().forEach((t) => t.stop());
+        recordStreamRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingAttachment?.previewUrl) URL.revokeObjectURL(pendingAttachment.previewUrl);
+    };
+  }, [pendingAttachment]);
 
   function addPendingOutgoingMessage(message: string, enqueuePayload?: Record<string, unknown>) {
     tempIdRef.current += 1;
@@ -392,6 +433,13 @@ export default function ConversationThread({
     setLocalMessages((prev) => prev.map((m) => (m.client_tag === tag ? { ...m, delivery_state: "sent" } : m)));
   }
 
+  function isMediaMessage(message: LocalThreadMessage): boolean {
+    if (message.message.startsWith(MEDIA_PREFIX)) return true;
+    const payload = message.enqueue_payload;
+    if (!payload || typeof payload !== "object") return false;
+    return String((payload as Record<string, unknown>).whatsapp_kind ?? "").toLowerCase() === "media";
+  }
+
   async function sendMessage(text: string) {
     if (!lead?.lead_id) return;
     const clean = text.trim();
@@ -413,6 +461,7 @@ export default function ConversationThread({
           is_automated: localMode === "ai",
           channel: lead.channel,
           priority: localMode === "human" ? 20 : 5,
+          dispatch_now: localMode === "human",
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -652,6 +701,7 @@ export default function ConversationThread({
         is_automated: localMode === "ai",
         channel: lead.channel,
         priority: localMode === "human" ? 20 : 5,
+        dispatch_now: localMode === "human",
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -686,6 +736,7 @@ export default function ConversationThread({
   async function retryMessage(localId: string) {
     const target = localMessages.find((m) => m.id === localId);
     if (!target || !lead?.lead_id) return;
+    setRetryingMessageId(localId);
     setLocalMessages((prev) => prev.map((m) => (m.id === localId ? { ...m, delivery_state: "pending" } : m)));
 
     if (clientId !== "demo-client") {
@@ -696,6 +747,7 @@ export default function ConversationThread({
         is_automated: localMode === "ai",
         channel: lead.channel,
         priority: 30,
+        dispatch_now: true,
       };
       if (target.enqueue_payload && typeof target.enqueue_payload === "object") {
         retryBody.payload = target.enqueue_payload;
@@ -731,6 +783,7 @@ export default function ConversationThread({
         setLocalMessages((prev) => prev.map((m) => (m.id === localId ? { ...m, delivery_state: "failed" } : m)));
         if (data.message) setSendError(data.message);
       }
+      setRetryingMessageId(null);
       return;
     }
 
@@ -760,6 +813,7 @@ export default function ConversationThread({
       )
     );
     if (!error) queueAutoProgress(localId);
+    setRetryingMessageId(null);
   }
 
   async function toggleMode() {
@@ -767,21 +821,28 @@ export default function ConversationThread({
     const next: "ai" | "human" = localMode === "ai" ? "human" : "ai";
     if (clientId === "demo-client") {
       setLocalMode(next);
+      onLeadPatched?.({ mode: next });
       return;
     }
+    const prev = localMode;
+    setLocalMode(next);
+    onLeadPatched?.({ mode: next });
     const res = await fetch("/api/inbox/leads", {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lead_id: lead.lead_id, mode: next }),
     });
-    if (res.ok) {
-      setLocalMode(next);
-      onLeadUpdated?.();
+    if (!res.ok) {
+      setLocalMode(prev);
+      onLeadPatched?.({ mode: prev });
+      return;
     }
+    onLeadUpdated?.();
   }
 
-  function receiptLabel(message: LocalThreadMessage) {
+  function receiptLabel(message: LocalThreadMessage, readByReply: boolean) {
+    if (readByReply) return "Read";
     if (message.delivery_state === "pending") {
       const st = (message.status ?? message.lifecycle_state ?? "").toLowerCase();
       if (st === "queued") return "Queued…";
@@ -793,6 +854,26 @@ export default function ConversationThread({
     if (status === "delivered") return "Delivered";
     if (status === "queued") return "Queued…";
     return "Sent";
+  }
+
+  function receiptIcon(message: LocalThreadMessage, readByReply: boolean) {
+    if (readByReply) {
+      return <CheckCheck size={12} className="text-sky-300" aria-label="Read" />;
+    }
+    const status = (message.lifecycle_state ?? message.status ?? "").toLowerCase();
+    if (message.delivery_state === "failed") {
+      return <AlertCircle size={12} className="text-red-300" aria-label="Failed" />;
+    }
+    if (message.delivery_state === "pending" || status === "queued") {
+      return <Clock3 size={12} className="text-[#9bc4a8]" aria-label="Queued or sending" />;
+    }
+    if (status === "read" || message.delivery_state === "read") {
+      return <CheckCheck size={12} className="text-sky-300" aria-label="Read" />;
+    }
+    if (status === "delivered" || message.delivery_state === "delivered") {
+      return <CheckCheck size={12} className="text-[#9bc4a8]" aria-label="Delivered" />;
+    }
+    return <Check size={12} className="text-[#9bc4a8]" aria-label="Sent" />;
   }
 
   async function updateStatus(messageId: string, nextStatus: "sent" | "delivered" | "read") {
@@ -845,19 +926,92 @@ export default function ConversationThread({
     return data.publicUrl || null;
   }
 
-  async function onPickFile(file: File, kind: "image" | "audio" | "video") {
-    if (!lead?.lead_id) return;
+  function queueAttachment(file: File, kind: "image" | "audio" | "video") {
+    if (pendingAttachment?.previewUrl) URL.revokeObjectURL(pendingAttachment.previewUrl);
+    const previewUrl = URL.createObjectURL(file);
+    setPendingAttachment({ kind, file, previewUrl });
+    setAudioError(null);
+  }
+
+  async function sendPendingAttachment() {
+    if (!lead?.lead_id || !pendingAttachment) return;
+    const { file, kind, previewUrl } = pendingAttachment;
     setUploading(true);
+    setAttachmentSendStep("uploading");
     const publicUrl = await uploadMedia(file, kind);
     if (!publicUrl) {
-      await sendMessage(`[${kind.toUpperCase()}] ${file.name}`);
+      setSendError("Media upload failed. Please try again.");
       setUploading(false);
+      setAttachmentSendStep(null);
       return;
     }
+    setAttachmentSendStep("queueing");
     const encoded = encodeMediaMessage({ mediaType: kind, url: publicUrl, name: file.name });
-    await sendMessage(encoded);
+    if (clientId !== "demo-client") {
+      const tag = addPendingOutgoingMessage(encoded, {
+        whatsapp_kind: "media",
+        media_type: kind,
+        media_url: publicUrl,
+        media_caption: kind === "audio" ? "" : file.name,
+      });
+      const idemKey = idempotencyKeyUiSend(clientId, lead.lead_id);
+      const res = await fetch("/api/messaging/outbound/enqueue", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify({
+          lead_id: lead.lead_id,
+          message: encoded,
+          payload: {
+            whatsapp_kind: "media",
+            media_type: kind,
+            media_url: publicUrl,
+            media_caption: kind === "audio" ? "" : file.name,
+          },
+          is_automated: localMode === "ai",
+          channel: lead.channel,
+          priority: localMode === "human" ? 20 : 5,
+          dispatch_now: localMode === "human",
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; conversation_id?: string; message?: string };
+      if (res.ok && data.ok && data.conversation_id) {
+        setLocalMessages((prev) =>
+          prev.map((m) =>
+            m.client_tag === tag
+              ? {
+                  ...m,
+                  id: data.conversation_id!,
+                  status: "queued",
+                  lifecycle_state: "queued",
+                  delivery_state: "pending",
+                }
+              : m
+          )
+        );
+        onMessagingActivity?.();
+      } else {
+        markPendingAsFailed(tag);
+        if (data.message) setSendError(data.message);
+        setUploading(false);
+        setAttachmentSendStep(null);
+        return;
+      }
+    } else {
+      await sendMessage(encoded);
+    }
     if (lead?.lead_id) onMessageSent?.(lead.lead_id, `${kind.toUpperCase()} · ${file.name}`);
+    URL.revokeObjectURL(previewUrl);
+    setPendingAttachment(null);
     setUploading(false);
+    setAttachmentSendStep(null);
+  }
+
+  function cancelPendingAttachment() {
+    if (!pendingAttachment) return;
+    URL.revokeObjectURL(pendingAttachment.previewUrl);
+    setPendingAttachment(null);
+    setAttachmentSendStep(null);
   }
 
   function openPicker(kind: "image" | "audio" | "video") {
@@ -868,8 +1022,64 @@ export default function ConversationThread({
     }
   }
 
+  function openMediaPicker() {
+    setUploadingType(null);
+    if (mediaInputRef.current) {
+      mediaInputRef.current.value = "";
+      mediaInputRef.current.click();
+    }
+  }
+
+  async function toggleMicRecording() {
+    if (recordingAudio) {
+      try {
+        recorderRef.current?.stop();
+      } catch {
+        /* noop */
+      }
+      return;
+    }
+
+    setAudioError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStreamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      recorderRef.current = recorder;
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (e: BlobEvent) => {
+        if (e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+      recorder.onerror = () => {
+        setAudioError("Microphone recording failed.");
+      };
+      recorder.onstop = async () => {
+        setRecordingAudio(false);
+        const chunks = [...recordChunksRef.current];
+        recordChunksRef.current = [];
+        if (recordStreamRef.current) {
+          recordStreamRef.current.getTracks().forEach((t) => t.stop());
+          recordStreamRef.current = null;
+        }
+        if (chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: mime });
+        const ext = mime.includes("ogg") ? "ogg" : "webm";
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mime });
+        queueAttachment(file, "audio");
+      };
+      recorder.start();
+      setRecordingAudio(true);
+    } catch {
+      setAudioError("Microphone permission denied or unavailable.");
+      setRecordingAudio(false);
+    }
+  }
+
   return (
-    <div className="flex h-full min-h-0 flex-col p-4 sm:p-5">
+    <div className="flex h-full min-h-0 flex-col p-3 sm:p-5">
       <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Conversation</div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[#8b8b8b]">
         <span>{lead?.lead_name ?? "Lead"}</span>
@@ -881,7 +1091,7 @@ export default function ConversationThread({
       <div className="mt-1 h-4 text-[11px] text-[#6f6f6f]">{isTyping && typingSince ? "Typing..." : ""}</div>
 
       {sessionClosedHuman ? (
-        <div className="mt-3 rounded-lg border border-amber-900/60 bg-amber-950/40 px-3 py-2 text-[12px] text-amber-100/95">
+        <div className="mt-3 rounded-lg border border-amber-700/50 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100/95 backdrop-blur-sm">
           Outside the WhatsApp customer care window (no inbound message in the last 24h). Plain text from manual mode
           will not send — use <strong className="font-medium">Send approved WhatsApp template</strong> below (Meta-approved
           template name + language).
@@ -890,11 +1100,11 @@ export default function ConversationThread({
 
       <div ref={scrollRef} className="mt-2 min-h-0 flex-1 space-y-3 overflow-auto pr-1 pb-4">
         {loading ? (
-          <div className="rounded-xl border border-[#2a2a2a] bg-[#111]/80 p-8 text-center text-[13px] text-[#888]">
+          <div className="rounded-xl border border-white/10 bg-white/5 p-8 text-center text-[13px] text-[#bbb] backdrop-blur-sm">
             Loading conversation…
           </div>
         ) : localMessages.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#2a2a2a] bg-[#0e0e10] p-8 text-center text-[13px] text-[#666]">
+          <div className="rounded-xl border border-dashed border-white/15 bg-white/5 p-8 text-center text-[13px] text-[#8d8d8d] backdrop-blur-sm">
             {lead?.lead_id
               ? "No messages in this thread yet. They will appear when WhatsApp or automation logs activity."
               : "Select a conversation to view messages."}
@@ -902,6 +1112,7 @@ export default function ConversationThread({
         ) : (
           localMessages.map((m) => {
             const align = bubbleAlign(m.direction);
+            const readByReply = isReadByReply(localMessages, m);
             return (
               <div key={m.id} className={`flex ${align}`}>
                 <div className={`max-w-[min(520px,92%)] rounded-2xl px-4 py-2.5 ${bubbleBg(m.direction)}`}>
@@ -939,19 +1150,33 @@ export default function ConversationThread({
                       </div>
                     );
                   })()}
-                  <div className={`mt-1.5 text-[11px] ${m.direction === "inbound" ? "text-[#6b6b75]" : "text-[#9bc4a8]"}`}>
+                  <div className={`mt-1.5 flex items-center text-[11px] ${m.direction === "inbound" ? "text-[#6b6b75]" : "text-[#9bc4a8]"}`}>
                     {formatDistanceToNow(new Date(m.created_at), { addSuffix: false })} ago
                     {m.direction === "outbound" && m.delivery_state ? (
-                      <span className="ml-2">• {receiptLabel(m)}</span>
+                      <span className="ml-2 inline-flex items-center gap-1">
+                        <span>•</span>
+                        {receiptIcon(m, readByReply)}
+                        <span>{receiptLabel(m, readByReply)}</span>
+                      </span>
                     ) : null}
                   </div>
                   {m.direction === "outbound" && m.delivery_state === "failed" ? (
                     <button
                       type="button"
                       onClick={() => void retryMessage(m.id)}
+                      disabled={retryingMessageId === m.id}
                       className="mt-2 rounded-md border border-[#39444d] px-2 py-1 text-[11px] text-[#d6e2ea] hover:border-[#6a7987]"
                     >
-                      Retry
+                      {retryingMessageId === m.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Loader2 size={11} className="animate-spin" />
+                          Retrying...
+                        </span>
+                      ) : isMediaMessage(m) ? (
+                        "Retry media"
+                      ) : (
+                        "Retry"
+                      )}
                     </button>
                   ) : null}
                 </div>
@@ -961,7 +1186,7 @@ export default function ConversationThread({
         )}
       </div>
 
-      <div className="space-y-3 border-t border-[#1A1A1A] pt-4">
+      <div className="space-y-3 border-t border-white/10 pt-4">
         <div className="flex items-center justify-between">
           <div className="text-[13px] text-[#9a9a9a]">
             {localMode === "ai" ? "Vaani is handling this conversation." : "Manual mode enabled."}
@@ -969,14 +1194,14 @@ export default function ConversationThread({
           <button
             type="button"
             onClick={toggleMode}
-            className="rounded-lg border border-[#2A2A2A] bg-[#151515] px-3 py-1.5 text-[12px] text-[#E5E5E5] hover:border-[#3a3a3a]"
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-[12px] text-[#E5E5E5] hover:border-white/25"
           >
             {localMode === "ai" ? "Take over manually" : "Hand back to AI"}
           </button>
         </div>
 
         {showTemplateComposer ? (
-          <details className="rounded-lg border border-[#2a2a2a] bg-[#0d0d0d] px-3 py-2">
+          <details className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 backdrop-blur-sm">
             <summary className="cursor-pointer text-[12px] text-[#c4c4c4] select-none marker:text-[#666]">
               Send approved WhatsApp template
             </summary>
@@ -989,7 +1214,7 @@ export default function ConversationThread({
                   <select
                     value={presetSelectId}
                     onChange={(e) => applyPresetById(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white"
+                    className="h-9 w-full rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white"
                   >
                     <option value="">Custom</option>
                     {presetList.map((p) => (
@@ -1005,7 +1230,7 @@ export default function ConversationThread({
                     value={tplPresetLabel}
                     onChange={(e) => setTplPresetLabel(e.target.value)}
                     placeholder="Label (optional)"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
+                    className="h-9 w-full rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white placeholder:text-[#777]"
                   />
                 </label>
                 <div className="flex gap-1 pb-0.5">
@@ -1172,15 +1397,36 @@ export default function ConversationThread({
         ) : null}
 
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => openPicker("image")} className="rounded-md border border-[#2A2A2A] p-2 text-[#B5B5B5] hover:border-[#3A3A3A]">
+          <button type="button" onClick={openMediaPicker} className="rounded-md border border-white/15 bg-white/5 p-2 text-[#c9c9c9] hover:border-white/25" title="Send image or video">
             <ImageIcon size={15} />
           </button>
-          <button type="button" onClick={() => openPicker("audio")} className="rounded-md border border-[#2A2A2A] p-2 text-[#B5B5B5] hover:border-[#3A3A3A]">
+          <button
+            type="button"
+            onClick={() => void toggleMicRecording()}
+            className={`rounded-md border p-2 text-[#c9c9c9] ${
+              recordingAudio
+                ? "border-red-400/50 bg-red-500/20 text-red-100"
+                : "border-white/15 bg-white/5 hover:border-white/25"
+            }`}
+            title={recordingAudio ? "Stop and send voice note" : "Record voice note"}
+          >
+            {recordingAudio ? <Square size={15} /> : <Mic size={15} />}
+          </button>
+          <button type="button" onClick={() => openPicker("audio")} className="hidden">
             <Mic size={15} />
           </button>
-          <button type="button" onClick={() => openPicker("video")} className="rounded-md border border-[#2A2A2A] p-2 text-[#B5B5B5] hover:border-[#3A3A3A]">
-            <Video size={15} />
-          </button>
+          <input
+            ref={mediaInputRef}
+            type="file"
+            className="hidden"
+            accept="image/*,video/*"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              const kind = f.type.startsWith("video/") ? "video" : "image";
+              queueAttachment(f, kind);
+            }}
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -1189,14 +1435,14 @@ export default function ConversationThread({
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (!f || !uploadingType) return;
-              void onPickFile(f, uploadingType);
+              queueAttachment(f, uploadingType);
             }}
           />
           <input
             value={draft}
             onChange={(e) => setTypingWithDebounce(e.target.value)}
             placeholder={uploading ? "Uploading media..." : "Type a message..."}
-            className="h-10 flex-1 rounded-lg border border-[#2A2A2A] bg-[#0D0D0D] px-3 text-[13px] text-white outline-none placeholder:text-[#666]"
+            className="h-11 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 text-[13px] text-white outline-none placeholder:text-[#888]"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -1208,11 +1454,65 @@ export default function ConversationThread({
             type="button"
             disabled={!canSend}
             onClick={() => void sendMessage(draft)}
-            className="inline-flex h-10 items-center rounded-lg border border-[#0f2e1d] bg-[#0D2818] px-3 text-white disabled:opacity-50"
+            className="inline-flex h-11 items-center rounded-lg border border-emerald-300/30 bg-emerald-500/15 px-3 text-white disabled:opacity-50"
           >
             <Send size={14} />
           </button>
         </div>
+        {pendingAttachment ? (
+          <div className="rounded-lg border border-white/15 bg-white/5 p-3">
+            <div className="mb-2 text-[11px] text-[#cfcfcf]">
+              Attachment preview: <span className="font-medium">{pendingAttachment.file.name}</span>
+            </div>
+            {pendingAttachment.kind === "image" ? (
+              <img
+                src={pendingAttachment.previewUrl}
+                alt={pendingAttachment.file.name}
+                className="max-h-[220px] rounded-md border border-white/10"
+              />
+            ) : null}
+            {pendingAttachment.kind === "video" ? (
+              <video controls className="max-h-[220px] rounded-md border border-white/10">
+                <source src={pendingAttachment.previewUrl} />
+              </video>
+            ) : null}
+            {pendingAttachment.kind === "audio" ? (
+              <audio controls className="w-full">
+                <source src={pendingAttachment.previewUrl} />
+              </audio>
+            ) : null}
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void sendPendingAttachment()}
+                disabled={uploading}
+                className="rounded-md border border-emerald-300/30 bg-emerald-500/15 px-3 py-2 text-[12px] text-white disabled:opacity-40"
+              >
+                {uploading ? "Sending..." : "Send"}
+              </button>
+              <button
+                type="button"
+                onClick={cancelPendingAttachment}
+                disabled={uploading}
+                className="rounded-md border border-white/15 bg-white/5 px-3 py-2 text-[12px] text-white disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+            {uploading ? (
+              <div className="mt-2 inline-flex items-center gap-1 text-[11px] text-[#b8d4c4]">
+                <Loader2 size={12} className="animate-spin" />
+                {attachmentSendStep === "uploading"
+                  ? "Uploading attachment..."
+                  : attachmentSendStep === "queueing"
+                    ? "Preparing WhatsApp send..."
+                    : "Sending..."}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {recordingAudio ? <div className="text-[11px] text-red-200/90">Recording... click stop to send.</div> : null}
+        {audioError ? <div className="text-[12px] text-red-400">{audioError}</div> : null}
         {sendError ? <div className="text-[12px] text-red-400">{sendError}</div> : null}
       </div>
 

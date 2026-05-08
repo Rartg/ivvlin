@@ -25,6 +25,13 @@ type Props = {
   firstResponseDueAt: string | null;
   inboxLockedUntil: string | null;
   inboxLockedBy: string | null;
+  onLeadPatched?: (patch: {
+    assigned_to_user_id?: string | null;
+    inbox_starred?: boolean;
+    latest_conversation_status?: string;
+    inbox_locked_until?: string | null;
+    inbox_locked_by?: string | null;
+  }) => void;
   onLeadUpdated?: () => void;
 };
 
@@ -39,7 +46,7 @@ export default function InboxTeamPanel({
   firstResponseDueAt,
   inboxLockedUntil,
   inboxLockedBy,
-  onLeadUpdated,
+  onLeadPatched,
 }: Props) {
   const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
 
@@ -51,11 +58,21 @@ export default function InboxTeamPanel({
   const [threadStatusBusy, setThreadStatusBusy] = useState(false);
   const [lockActive, setLockActive] = useState(false);
   const [slaBreached, setSlaBreached] = useState(false);
+  const [assignedOverride, setAssignedOverride] = useState<string | null | undefined>(undefined);
+  const [starredOverride, setStarredOverride] = useState<boolean | undefined>(undefined);
+  const [threadStatusOverride, setThreadStatusOverride] = useState<string | null | undefined>(undefined);
+  const [lockUntilOverride, setLockUntilOverride] = useState<string | null | undefined>(undefined);
+  const [lockByOverride, setLockByOverride] = useState<string | null | undefined>(undefined);
+  const localAssignedToUserId = assignedOverride !== undefined ? assignedOverride : assignedToUserId;
+  const localInboxStarred = starredOverride !== undefined ? starredOverride : inboxStarred;
+  const localThreadStatus = threadStatusOverride !== undefined ? threadStatusOverride : latestConversationStatus;
+  const localLockUntil = lockUntilOverride !== undefined ? lockUntilOverride : inboxLockedUntil;
+  const localLockBy = lockByOverride !== undefined ? lockByOverride : inboxLockedBy;
 
   useEffect(() => {
     const apply = () => {
       const now = Date.now();
-      setLockActive(Boolean(inboxLockedUntil && new Date(inboxLockedUntil).getTime() > now));
+      setLockActive(Boolean(localLockUntil && new Date(localLockUntil).getTime() > now));
       setSlaBreached(Boolean(firstResponseDueAt && new Date(firstResponseDueAt).getTime() < now));
     };
     const tInit = window.setTimeout(apply, 0);
@@ -64,9 +81,9 @@ export default function InboxTeamPanel({
       window.clearTimeout(tInit);
       window.clearInterval(id);
     };
-  }, [inboxLockedUntil, firstResponseDueAt]);
+  }, [localLockUntil, firstResponseDueAt]);
 
-  const lockedByOther = Boolean(lockActive && inboxLockedBy && inboxLockedBy !== currentUserId);
+  const lockedByOther = Boolean(lockActive && localLockBy && localLockBy !== currentUserId);
 
   useEffect(() => {
     const windowMs = 120_000;
@@ -114,7 +131,7 @@ export default function InboxTeamPanel({
 
   useEffect(() => {
     if (!leadId || clientId === "demo-client") return;
-    if (!lockActive || inboxLockedBy !== currentUserId) return;
+    if (!lockActive || localLockBy !== currentUserId) return;
     const t = window.setInterval(() => {
       void fetch("/api/inbox/lock", {
         method: "POST",
@@ -124,7 +141,7 @@ export default function InboxTeamPanel({
       }).catch(() => null);
     }, 45_000);
     return () => window.clearInterval(t);
-  }, [leadId, clientId, lockActive, inboxLockedBy, currentUserId]);
+  }, [leadId, clientId, lockActive, localLockBy, currentUserId]);
 
   async function patchLead(patch: Record<string, unknown>) {
     if (!leadId || clientId === "demo-client") return;
@@ -136,7 +153,7 @@ export default function InboxTeamPanel({
       body: JSON.stringify({ lead_id: leadId, ...patch }),
     });
     setSaving(false);
-    if (res.ok) onLeadUpdated?.();
+    if (!res.ok) throw new Error("lead_patch_failed");
   }
 
   async function addNote() {
@@ -157,7 +174,7 @@ export default function InboxTeamPanel({
     }
   }
 
-  const threadResolved = (latestConversationStatus ?? "").toLowerCase() === "resolved";
+  const threadResolved = (localThreadStatus ?? "").toLowerCase() === "resolved";
 
   async function setThreadStatus(next: "open" | "resolved") {
     if (!leadId || clientId === "demo-client") return;
@@ -169,19 +186,26 @@ export default function InboxTeamPanel({
       body: JSON.stringify({ lead_id: leadId, status: next }),
     });
     setThreadStatusBusy(false);
-    if (res.ok) onLeadUpdated?.();
+    if (res.ok) {
+      const nextStatus = next === "resolved" ? "resolved" : "open";
+      setThreadStatusOverride(nextStatus);
+      onLeadPatched?.({ latest_conversation_status: nextStatus });
+    }
   }
 
   async function toggleLock() {
     if (!leadId || clientId === "demo-client") return;
     setLockBusy(true);
-    if (lockActive && inboxLockedBy === currentUserId) {
+    if (lockActive && localLockBy === currentUserId) {
       await fetch("/api/inbox/lock", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lead_id: leadId, action: "release" }),
       });
+      setLockUntilOverride(null);
+      setLockByOverride(null);
+      onLeadPatched?.({ inbox_locked_until: null, inbox_locked_by: null });
     } else if (!lockedByOther) {
       await fetch("/api/inbox/lock", {
         method: "POST",
@@ -189,15 +213,18 @@ export default function InboxTeamPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lead_id: leadId, action: "acquire", ttl_sec: 120 }),
       });
+      const until = new Date(Date.now() + 120_000).toISOString();
+      setLockUntilOverride(until);
+      setLockByOverride(currentUserId ?? null);
+      onLeadPatched?.({ inbox_locked_until: until, inbox_locked_by: currentUserId ?? null });
     }
     setLockBusy(false);
-    onLeadUpdated?.();
   }
 
   if (!leadId) return null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col space-y-4 rounded-xl border border-[#222] bg-[#0a0a0a] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+    <div className="flex h-full min-h-0 flex-col space-y-4 rounded-2xl border border-white/10 bg-white/5 p-3 sm:p-4 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
       <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Team inbox</div>
 
       {clientId === "demo-client" ? (
@@ -218,29 +245,37 @@ export default function InboxTeamPanel({
         <button
           type="button"
           disabled={saving || clientId === "demo-client"}
-          onClick={() => void patchLead({ inbox_starred: !inboxStarred })}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#2a2a2a] px-2 py-1 text-[11px] text-[#ccc] hover:border-[#444]"
+          onClick={async () => {
+            const next = !localInboxStarred;
+            setStarredOverride(next);
+            onLeadPatched?.({ inbox_starred: next });
+            await patchLead({ inbox_starred: next }).catch(() => {
+              setStarredOverride(undefined);
+              onLeadPatched?.({ inbox_starred: !next });
+            });
+          }}
+          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] text-[#ddd] hover:border-white/25"
         >
-          <Star size={12} className={inboxStarred ? "text-amber-400 fill-amber-400" : ""} />
-          {inboxStarred ? "Starred" : "Star"}
+          <Star size={12} className={localInboxStarred ? "text-amber-400 fill-amber-400" : ""} />
+          {localInboxStarred ? "Starred" : "Star"}
         </button>
         <button
           type="button"
           disabled={lockBusy || clientId === "demo-client" || lockedByOther}
           onClick={() => void toggleLock()}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#2a2a2a] px-2 py-1 text-[11px] text-[#ccc] hover:border-[#444] disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] text-[#ddd] hover:border-white/25 disabled:opacity-40"
         >
           {lockBusy ? <Loader2 size={12} className="animate-spin" /> : <Lock size={12} />}
-          {lockedByOther ? "Locked by teammate" : lockActive && inboxLockedBy === currentUserId ? "Unlock" : "Lock thread"}
+          {lockedByOther ? "Locked by teammate" : lockActive && localLockBy === currentUserId ? "Unlock" : "Lock thread"}
         </button>
         <button
           type="button"
           disabled={threadStatusBusy || clientId === "demo-client"}
           onClick={() => void setThreadStatus(threadResolved ? "open" : "resolved")}
-          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-40 ${
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] disabled:opacity-40 ${
             threadResolved
-              ? "border-emerald-900/60 text-emerald-200/95 hover:border-emerald-700/60"
-              : "border-[#2a2a2a] text-[#ccc] hover:border-[#444]"
+              ? "border-emerald-700/60 bg-emerald-900/20 text-emerald-200/95 hover:border-emerald-500/70"
+              : "border-white/15 bg-white/5 text-[#ddd] hover:border-white/25"
           }`}
         >
           {threadStatusBusy ? <Loader2 size={12} className="animate-spin" /> : null}
@@ -252,11 +287,17 @@ export default function InboxTeamPanel({
         <label className="text-[10px] uppercase tracking-wider text-[#666]">Assign to</label>
         <select
           disabled={saving || clientId === "demo-client"}
-          className="w-full h-9 rounded-lg border border-[#2a2a2a] bg-[#0d0d0d] px-2 text-[12px] text-white"
-          value={assignedToUserId ?? ""}
+          className="h-10 w-full rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white"
+          value={localAssignedToUserId ?? ""}
           onChange={(e) => {
             const v = e.target.value;
-            void patchLead({ assigned_to_user_id: v === "" ? null : v });
+            const next = v === "" ? null : v;
+            setAssignedOverride(next);
+            onLeadPatched?.({ assigned_to_user_id: next });
+            void patchLead({ assigned_to_user_id: next }).catch(() => {
+              setAssignedOverride(undefined);
+              onLeadPatched?.({ assigned_to_user_id: assignedToUserId ?? null });
+            });
           }}
         >
           <option value="">Unassigned</option>
@@ -268,14 +309,14 @@ export default function InboxTeamPanel({
         </select>
       </div>
 
-      <div className="space-y-2 border-t border-[#1e1e1e] pt-3">
+      <div className="space-y-2 border-t border-white/10 pt-3">
         <div className="text-[10px] uppercase tracking-wider text-[#666]">Internal notes</div>
         <div className="flex gap-2">
           <input
             value={noteDraft}
             onChange={(e) => setNoteDraft(e.target.value)}
             placeholder="Note (not visible to lead)"
-            className="h-9 flex-1 rounded-lg border border-[#2a2a2a] bg-[#0d0d0d] px-2 text-[12px] text-white placeholder:text-[#555]"
+            className="h-10 flex-1 rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white placeholder:text-[#777]"
             onKeyDown={(e) => {
               if (e.key === "Enter") void addNote();
             }}
@@ -284,7 +325,7 @@ export default function InboxTeamPanel({
             type="button"
             disabled={saving || !noteDraft.trim() || clientId === "demo-client"}
             onClick={() => void addNote()}
-            className="h-9 rounded-lg border border-[#2a2a2a] px-3 text-[12px] text-white"
+            className="h-10 rounded-lg border border-white/15 bg-white/5 px-3 text-[12px] text-white"
           >
             Add
           </button>
@@ -293,7 +334,7 @@ export default function InboxTeamPanel({
           {loadingNotes ? <div>Loading notes…</div> : null}
           {!loadingNotes && notes.length === 0 ? <div className="text-[#555]">No notes yet.</div> : null}
           {notes.map((n) => (
-            <div key={n.id} className="rounded-md border border-[#222] bg-[#0a0a0a] px-2 py-1.5">
+            <div key={n.id} className="rounded-md border border-white/10 bg-white/5 px-2 py-1.5">
               <div className="text-[#666] text-[10px]">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</div>
               <div className="text-[#ccc] mt-0.5 whitespace-pre-wrap">{n.body}</div>
             </div>

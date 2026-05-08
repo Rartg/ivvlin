@@ -1,4 +1,5 @@
 import type { Channel } from "@/lib/types";
+import { encodeMediaMessage } from "@/lib/messaging/media-message";
 
 /** Mirrors `ThreadMessage` from ConversationThread without importing client module. */
 export type ThreadMessageShape = {
@@ -32,7 +33,19 @@ export type ConversationRowInput = {
 
 export function conversationBody(row: ConversationRowInput): string {
   const c = row.content ?? row.message;
-  return typeof c === "string" ? c : "";
+  const raw = typeof c === "string" ? c : "";
+  const m = row.metadata ?? null;
+  const mediaType = typeof m?.media_type === "string" ? m.media_type.toLowerCase() : "";
+  const mediaUrl = typeof m?.media_url === "string" ? m.media_url.trim() : "";
+  const mediaName = typeof m?.media_name === "string" ? m.media_name.trim() : "";
+  if ((mediaType === "image" || mediaType === "audio" || mediaType === "video") && mediaUrl) {
+    return encodeMediaMessage({
+      mediaType,
+      url: mediaUrl,
+      name: mediaName || "attachment",
+    });
+  }
+  return raw;
 }
 
 export function conversationTimeIso(row: ConversationRowInput): string {

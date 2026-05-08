@@ -83,10 +83,10 @@ export default async function CrmSyncPage() {
   const successRate = total30d > 0 ? Math.round((ok30d / total30d) * 100) : 100;
 
   return (
-    <div className="p-8 pt-2 text-white">
-      <div className="mb-8">
+    <div className="p-3 pt-2 text-white sm:p-8">
+      <div className="mb-5 sm:mb-8">
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Integrations</p>
-        <h1 className="mt-2 text-[24px] font-semibold tracking-tight">CRM sync</h1>
+        <h1 className="mt-2 text-[20px] font-semibold tracking-tight sm:text-[24px]">CRM sync</h1>
         <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[#a3a3a3]">
           Zoho and workflow events scoped to your workspace — built for demos that need to feel production-grade.
         </p>

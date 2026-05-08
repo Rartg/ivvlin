@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { claimWebhookIdempotency } from "@/lib/messaging/idempotency";
-import { buildLeadTakeoverPatch, updateLeadTakeoverByLeadId } from "@/lib/leads/takeover-patch";
+import {
+  buildLeadTakeoverPatch,
+  syncLatestConversationTakeoverMetadata,
+  updateLeadTakeoverByLeadId,
+} from "@/lib/leads/takeover-patch";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Json } from "@/lib/types";
 
@@ -96,6 +100,7 @@ export async function POST(req: Request) {
   if (!result.ok) {
     return NextResponse.json({ ok: false, message: result.error }, { status: result.error === "lead not found" ? 404 : 500 });
   }
+  await syncLatestConversationTakeoverMetadata(svc, result.client_id, result.lead_id, parsed.mode);
 
   return NextResponse.json({ ok: true, persisted: true, lead_id: parsed.lead_id, mode: parsed.mode });
 }

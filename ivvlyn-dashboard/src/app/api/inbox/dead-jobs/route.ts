@@ -106,7 +106,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: "Job not found or not dead" }, { status: 404 });
   }
 
-  await pushOutboundJobId(jobId);
+  await pushOutboundJobId(jobId, { priority: 30 });
   scheduleDrainAfterResponse();
 
   recordAuditEvent({

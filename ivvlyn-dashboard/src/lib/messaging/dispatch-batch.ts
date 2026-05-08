@@ -86,6 +86,49 @@ async function sendWhatsAppText(args: {
   return { ok: true, messageId: mid };
 }
 
+async function sendWhatsAppMedia(args: {
+  phoneNumberId: string;
+  accessToken: string;
+  toDigits: string;
+  mediaType: "image" | "video" | "audio";
+  link: string;
+  caption?: string | null;
+}): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+  const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${args.phoneNumberId}/messages`;
+  const mediaObject: Record<string, unknown> = { link: args.link };
+  if (args.mediaType !== "audio" && args.caption && args.caption.trim()) {
+    mediaObject.caption = args.caption.trim();
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${args.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: args.toDigits,
+      type: args.mediaType,
+      [args.mediaType]: mediaObject,
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const err =
+      typeof json.error === "object" && json.error !== null && "message" in json.error
+        ? String((json.error as { message?: string }).message)
+        : res.statusText;
+    return { ok: false, error: err || "WhatsApp API error" };
+  }
+  const messages = json.messages;
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return { ok: false, error: "No message id in response" };
+  }
+  const mid = (messages[0] as { id?: string })?.id;
+  if (!mid) return { ok: false, error: "Missing message id" };
+  return { ok: true, messageId: mid };
+}
+
 function appendTemplateHeaderComponents(components: Record<string, unknown>[], header: WhatsAppTemplateHeader) {
   if (header.kind === "none") return;
   if (header.kind === "text" && header.textParams.length > 0) {
@@ -190,9 +233,13 @@ function normalizeRecipient(input: string | null): string | null {
   return d.length >= 10 ? d : null;
 }
 
+function looksLikeUuid(v: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+}
+
 async function clearSlaClock(svc: SupabaseClient, clientId: string, leadId: string) {
   const now = new Date().toISOString();
-  await svc
+  const first = await svc
     .from("leads")
     .update({
       first_response_due_at: null,
@@ -201,6 +248,19 @@ async function clearSlaClock(svc: SupabaseClient, clientId: string, leadId: stri
     })
     .eq("client_id", clientId)
     .eq("lead_id", leadId);
+  if (first.error || !first.data) {
+    if (looksLikeUuid(leadId)) {
+      await svc
+        .from("leads")
+        .update({
+          first_response_due_at: null,
+          sla_breached_at: null,
+          last_agent_response_at: now,
+        })
+        .eq("client_id", clientId)
+        .eq("id", leadId);
+    }
+  }
 }
 
 /**
@@ -250,12 +310,21 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
     whatsapp_access_token?: string | null;
   } | null;
 
-  const { data: leadRow } = await svc
+  let { data: leadRow } = await svc
     .from("leads")
     .select("phone")
     .eq("client_id", clientId)
     .eq("lead_id", leadId)
     .maybeSingle();
+  if (!(leadRow as { phone?: string | null } | null)?.phone && looksLikeUuid(leadId)) {
+    const byUuid = await svc
+      .from("leads")
+      .select("phone")
+      .eq("client_id", clientId)
+      .eq("id", leadId)
+      .maybeSingle();
+    leadRow = byUuid.data;
+  }
 
   const phoneFromLead = normalizeRecipient((leadRow as { phone?: string | null } | null)?.phone ?? null);
   const toPhoneJob = normalizeRecipient(jobStr(jr, "to_phone") ?? null);
@@ -338,12 +407,21 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
           header: plan.header,
           buttons: plan.buttons,
         })
-      : await sendWhatsAppText({
-          phoneNumberId: client!.whatsapp_phone_id!,
-          accessToken: client!.whatsapp_access_token!,
-          toDigits: to!,
-          body: plan.body,
-        });
+      : plan!.kind === "media"
+        ? await sendWhatsAppMedia({
+            phoneNumberId: client!.whatsapp_phone_id!,
+            accessToken: client!.whatsapp_access_token!,
+            toDigits: to!,
+            mediaType: plan.mediaType,
+            link: plan.link,
+            caption: plan.caption,
+          })
+        : await sendWhatsAppText({
+            phoneNumberId: client!.whatsapp_phone_id!,
+            accessToken: client!.whatsapp_access_token!,
+            toDigits: to!,
+            body: plan.body,
+          });
 
   if (result.ok) {
     await svc

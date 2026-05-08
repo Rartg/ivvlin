@@ -33,6 +33,12 @@ export type MessagingInsights = {
   /** Seconds behind now for the oldest still-pending job (queue lag). */
   pending_lag_seconds: number | null;
   oldest_pending_scheduled_at: string | null;
+  /** Mean enqueue -> sent latency for recent sent jobs. */
+  avg_enqueue_to_sent_seconds: number | null;
+  /** p95 enqueue -> sent latency for recent sent jobs. */
+  p95_enqueue_to_sent_seconds: number | null;
+  /** Freshness of most-recent delivery status update on outbound conversations. */
+  delivery_status_freshness_seconds: number | null;
   recent_failed: JobDigestRow[];
   recent_dead: JobDigestRow[];
   webhook_events_24h: WebhookEventDigest[];
@@ -59,6 +65,58 @@ export async function fetchMessagingInsights(svc: SupabaseClient, clientId: stri
   if (oldestSa) {
     const t = new Date(oldestSa).getTime();
     if (!Number.isNaN(t)) pending_lag_seconds = Math.max(0, Math.floor((now - t) / 1000));
+  }
+
+  const { data: sentRows } = await svc
+    .from("outbound_message_jobs")
+    .select("created_at, sent_at")
+    .eq("client_id", clientId)
+    .eq("state", "sent")
+    .not("sent_at", "is", null)
+    .order("sent_at", { ascending: false })
+    .limit(120);
+
+  const samples: number[] = [];
+  for (const r of sentRows ?? []) {
+    const row = r as { created_at?: string | null; sent_at?: string | null };
+    const c = row.created_at ? new Date(row.created_at).getTime() : Number.NaN;
+    const s = row.sent_at ? new Date(row.sent_at).getTime() : Number.NaN;
+    if (!Number.isNaN(c) && !Number.isNaN(s) && s >= c) {
+      samples.push(Math.floor((s - c) / 1000));
+    }
+  }
+  const avg_enqueue_to_sent_seconds =
+    samples.length > 0 ? Math.round(samples.reduce((a, b) => a + b, 0) / samples.length) : null;
+  const p95_enqueue_to_sent_seconds =
+    samples.length > 0
+      ? (() => {
+          const sorted = [...samples].sort((a, b) => a - b);
+          const idx = Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1);
+          return sorted[idx];
+        })()
+      : null;
+
+  const { data: latestDeliveryRow } = await svc
+    .from("conversations")
+    .select("metadata, updated_at")
+    .eq("client_id", clientId)
+    .eq("direction", "outbound")
+    .order("updated_at", { ascending: false })
+    .limit(50);
+  let delivery_status_freshness_seconds: number | null = null;
+  for (const r of latestDeliveryRow ?? []) {
+    const row = r as { metadata?: unknown; updated_at?: string | null };
+    const meta =
+      typeof row.metadata === "object" && row.metadata !== null && !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : {};
+    const raw = typeof meta.last_delivery_update === "string" ? meta.last_delivery_update : row.updated_at;
+    if (!raw) continue;
+    const t = new Date(raw).getTime();
+    if (!Number.isNaN(t)) {
+      delivery_status_freshness_seconds = Math.max(0, Math.floor((now - t) / 1000));
+      break;
+    }
   }
 
   /** Jobs that recorded an API/config error (often pending with backoff or terminal dead). */
@@ -141,6 +199,9 @@ export async function fetchMessagingInsights(svc: SupabaseClient, clientId: stri
     counts,
     pending_lag_seconds,
     oldest_pending_scheduled_at: oldestSa,
+    avg_enqueue_to_sent_seconds,
+    p95_enqueue_to_sent_seconds,
+    delivery_status_freshness_seconds,
     recent_failed,
     recent_dead,
     webhook_events_24h,

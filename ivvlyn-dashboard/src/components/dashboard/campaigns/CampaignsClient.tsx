@@ -170,7 +170,7 @@ export default function CampaignsClient() {
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]">
+    <div className="grid gap-4 sm:gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]">
       <div className="space-y-3">
         <CampaignAnalyticsSummary
           campaigns={campaigns.map((c) => ({
@@ -240,7 +240,7 @@ export default function CampaignsClient() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-5 space-y-4">
+      <div className="space-y-4 rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4 sm:p-5">
         <div className="text-[12px] font-semibold uppercase tracking-wider text-[#666]">New campaign</div>
         <div className="space-y-1">
           <label className="text-[11px] text-[#777]">Name</label>
@@ -330,7 +330,7 @@ export default function CampaignsClient() {
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label className="text-[11px] text-[#777]">Min score (optional)</label>
             <Input
@@ -358,7 +358,7 @@ export default function CampaignsClient() {
           <input type="checkbox" checked={requirePhone} onChange={(e) => setRequirePhone(e.target.checked)} />
           Require phone number
         </label>
-        <div className="flex flex-wrap gap-2 pt-2">
+        <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap">
           <Button
             type="button"
             disabled={saving}

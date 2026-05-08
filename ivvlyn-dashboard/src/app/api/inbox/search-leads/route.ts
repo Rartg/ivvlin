@@ -1,0 +1,55 @@
+import { NextResponse } from "next/server";
+import { getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+
+/**
+ * Deep inbox search over historical conversation text + lead identity fields.
+ * Returns lead_ids only (tenant-scoped).
+ */
+export async function GET(req: Request) {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return NextResponse.json({ ok: false }, { status: 500 });
+
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) return NextResponse.json({ ok: false }, { status: 401 });
+
+  const prof = await getClientProfileForUser(supabase, userData.user.id);
+  if ("error" in prof) return NextResponse.json({ ok: false, message: prof.error }, { status: prof.status });
+
+  const svc = createServiceRoleClient();
+  if (!svc) return NextResponse.json({ ok: false, message: "Service role not configured" }, { status: 503 });
+
+  const url = new URL(req.url);
+  const qRaw = url.searchParams.get("q") ?? "";
+  const q = qRaw.trim();
+  if (q.length < 2) return NextResponse.json({ ok: true, lead_ids: [] });
+
+  const like = `%${q}%`;
+  const out = new Set<string>();
+
+  const { data: convRows } = await svc
+    .from("conversations")
+    .select("lead_id")
+    .eq("client_id", prof.clientId)
+    .ilike("content", like)
+    .order("timestamp", { ascending: false })
+    .limit(400);
+  for (const r of convRows ?? []) {
+    const id = (r as { lead_id?: string | null }).lead_id;
+    if (typeof id === "string" && id.trim()) out.add(id);
+  }
+
+  const { data: leadRows } = await svc
+    .from("leads")
+    .select("lead_id")
+    .eq("client_id", prof.clientId)
+    .or(`name.ilike.${like},phone.ilike.${like},email.ilike.${like}`)
+    .limit(250);
+  for (const r of leadRows ?? []) {
+    const id = (r as { lead_id?: string | null }).lead_id;
+    if (typeof id === "string" && id.trim()) out.add(id);
+  }
+
+  return NextResponse.json({ ok: true, lead_ids: [...out] });
+}

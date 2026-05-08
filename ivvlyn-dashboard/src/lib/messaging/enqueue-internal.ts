@@ -18,12 +18,21 @@ export type InsertQueuedOutboundResult =
   | { ok: true; conversation_id: string; job_id: string }
   | { ok: false; message: string };
 
+function senderCandidates(isAutomated: boolean): string[] {
+  // Different environments may carry different legacy sender checks.
+  return isAutomated ? ["vaani_ai", "agent"] : ["agent", "vaani_human", "vaani_ai"];
+}
+
 function normalizePhoneDigits(input: string | null): string | null {
   if (!input) return null;
   let d = input.replace(/\D/g, "");
   if (d.length === 10) d = `91${d}`;
   if (d.startsWith("0") && d.length > 10) d = d.replace(/^0+/, "");
   return d.length >= 10 ? d : null;
+}
+
+function looksLikeUuid(v: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 }
 
 /**
@@ -51,12 +60,13 @@ export async function insertQueuedOutbound(args: {
 
   const { data: leadRow } = await args.svc
     .from("leads")
-    .select("phone, mode")
+    .select("id, phone, mode")
     .eq("client_id", args.clientId)
     .eq("lead_id", args.leadId)
     .maybeSingle();
   const phoneRaw = (leadRow as { phone?: string | null } | null)?.phone ?? null;
   const leadMode = (leadRow as { mode?: "ai" | "human" | null } | null)?.mode ?? null;
+  const leadUuid = (leadRow as { id?: string | null } | null)?.id ?? null;
   const to_phone = normalizePhoneDigits(phoneRaw);
 
   const now = new Date().toISOString();
@@ -70,26 +80,33 @@ export async function insertQueuedOutbound(args: {
   if (args.idempotencyKey?.trim()) meta.idempotency_key = args.idempotencyKey.trim();
 
   const idem = args.idempotencyKey?.trim() || null;
-  const { data: conv, error: convErr } = await args.svc
-    .from("conversations")
-    .insert({
-      client_id: args.clientId,
-      lead_id: args.leadId,
-      channel,
-      direction: "outbound",
-      content: args.message,
-      timestamp: now,
-      // conversations.sender check constraint in prod accepts vaani_ai/customer style values.
-      sender: isAutomated ? "vaani_ai" : "agent",
-      metadata: meta,
-      conversation_status: "open",
-      contact_phone: phoneRaw,
-      last_message_at: now,
-      updated_at: now,
-      idempotency_key: idem,
-    })
-    .select("id")
-    .single();
+  let conv: { id: string } | null = null;
+  let convErr: { message?: string } | null = null;
+  for (const sender of senderCandidates(isAutomated)) {
+    const ins = await args.svc
+      .from("conversations")
+      .insert({
+        client_id: args.clientId,
+        lead_id: args.leadId,
+        channel,
+        direction: "outbound",
+        content: args.message,
+        timestamp: now,
+        sender,
+        metadata: meta,
+        conversation_status: "open",
+        contact_phone: phoneRaw,
+        last_message_at: now,
+        updated_at: now,
+        idempotency_key: idem,
+      })
+      .select("id")
+      .single();
+    conv = (ins.data as { id: string } | null) ?? null;
+    convErr = (ins.error as { message?: string } | null) ?? null;
+    if (conv) break;
+    if (!String(convErr?.message ?? "").includes("conversations_sender_check")) break;
+  }
 
   if (convErr || !conv) {
     return { ok: false, message: convErr?.message ?? "conversation insert failed" };
@@ -97,28 +114,53 @@ export async function insertQueuedOutbound(args: {
 
   const conversationId = (conv as { id: string }).id;
 
-  const { data: jobIns, error: jobErr } = await args.svc
-    .from("outbound_message_jobs")
-    .insert({
-      client_id: args.clientId,
-      lead_id: args.leadId,
-      channel,
-      conversation_id: conversationId,
-      to_phone: to_phone ?? phoneRaw,
-      message_type,
-      template_name: plan?.kind === "template" ? plan.templateName : null,
-      template_language: plan?.kind === "template" ? plan.languageCode : null,
-      payload,
-      state: "pending",
-      priority,
-      attempts: 0,
-      max_attempts: 8,
-      scheduled_at: now,
-      created_at: now,
-      updated_at: now,
-    })
-    .select("id")
-    .single();
+  const baseJobPayload = {
+    client_id: args.clientId,
+    channel,
+    conversation_id: conversationId,
+    to_phone: to_phone ?? phoneRaw,
+    message_type,
+    template_name: plan?.kind === "template" ? plan.templateName : null,
+    template_language: plan?.kind === "template" ? plan.languageCode : null,
+    payload,
+    state: "pending",
+    priority,
+    attempts: 0,
+    max_attempts: 8,
+    scheduled_at: now,
+    created_at: now,
+    updated_at: now,
+  };
+
+  let jobIns: { id: string } | null = null;
+  let jobErr: { message?: string } | null = null;
+  {
+    const first = await args.svc
+      .from("outbound_message_jobs")
+      .insert({
+        ...baseJobPayload,
+        lead_id: args.leadId,
+      })
+      .select("id")
+      .single();
+    jobIns = (first.data as { id: string } | null) ?? null;
+    jobErr = (first.error as { message?: string } | null) ?? null;
+  }
+  if (!jobIns && String(jobErr?.message ?? "").includes("invalid input syntax for type uuid")) {
+    const fallbackLeadId = looksLikeUuid(args.leadId) ? args.leadId : leadUuid;
+    if (fallbackLeadId) {
+      const second = await args.svc
+        .from("outbound_message_jobs")
+        .insert({
+          ...baseJobPayload,
+          lead_id: fallbackLeadId,
+        })
+        .select("id")
+        .single();
+      jobIns = (second.data as { id: string } | null) ?? null;
+      jobErr = (second.error as { message?: string } | null) ?? null;
+    }
+  }
 
   if (jobErr || !jobIns) {
     return { ok: false, message: jobErr?.message ?? "job insert failed" };
@@ -131,7 +173,7 @@ export async function insertQueuedOutbound(args: {
 export async function enqueueAndDispatchHint(args: Parameters<typeof insertQueuedOutbound>[0] & { pushRedis?: boolean }) {
   const r = await insertQueuedOutbound(args);
   if (!r.ok) return r;
-  if (args.pushRedis !== false) await pushOutboundJobId(r.job_id);
+  if (args.pushRedis !== false) await pushOutboundJobId(r.job_id, { priority: args.priority ?? null });
   scheduleDrainAfterResponse();
   return r;
 }

@@ -203,10 +203,10 @@ export default function ClientDashboardView({
   const activeState = (status ?? "active").toLowerCase() === "active";
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-[22px] font-medium text-[#0A0A0A]">Good morning, {businessName}</h1>
+          <h1 className="text-[18px] font-medium text-[#0A0A0A] sm:text-[22px]">Good morning, {businessName}</h1>
           <div className="mt-2 inline-flex items-center gap-2 text-[12px] text-[#555]">
             <span className={`h-2.5 w-2.5 rounded-full ${activeState ? "bg-[#16A34A]" : "bg-[#DC2626]"}`} />
             {activeState ? "Active" : "Paused"}
@@ -215,7 +215,7 @@ export default function ClientDashboardView({
         <div className="text-[13px] text-[#666]">{today}</div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
         {[
           ["New leads today", newLeadsToday],
           ["Messages sent today", messagesSentToday],
@@ -229,7 +229,7 @@ export default function ClientDashboardView({
         ))}
       </div>
 
-      <section className="border border-[#E8E8E8] rounded-xl bg-white p-5">
+      <section className="rounded-xl border border-[#E8E8E8] bg-white p-4 sm:p-5">
         <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Channel Breakdown</div>
         <div className="mt-4 space-y-3">
           {channels.map((bucket) => (
@@ -256,7 +256,7 @@ export default function ClientDashboardView({
         </div>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6">
+      <section className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[1fr_320px]">
         <div className="space-y-6">
           <div>
             <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Hot Leads</div>
@@ -291,7 +291,7 @@ export default function ClientDashboardView({
             </div>
           </div>
 
-          <div className="border border-[#E8E8E8] rounded-xl bg-white overflow-hidden">
+          <div className="overflow-hidden rounded-xl border border-[#E8E8E8] bg-white">
             <div className="px-4 py-3 border-b border-[#E8E8E8] text-[11px] uppercase tracking-[0.14em] text-[#777]">
               Recent Leads {selectedChannel !== "all" ? `(Filtered: ${selectedChannel})` : ""}
             </div>
@@ -362,7 +362,7 @@ export default function ClientDashboardView({
           </div>
         </div>
 
-        <aside className="border border-[#E8E8E8] rounded-xl bg-white overflow-hidden h-fit">
+        <aside className="h-fit overflow-hidden rounded-xl border border-[#E8E8E8] bg-white">
           <div className="px-4 py-3 border-b border-[#E8E8E8] text-[11px] uppercase tracking-[0.14em] text-[#777]">
             Activity Feed
           </div>

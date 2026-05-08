@@ -98,10 +98,10 @@ export default async function VisitsPage() {
   return (
     <>
       <DashboardRealtime clientId={clientId} />
-      <div className="p-8 pt-2 text-white">
-        <div className="mb-8">
+      <div className="p-3 pt-2 text-white sm:p-8">
+        <div className="mb-5 sm:mb-8">
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
-          <h1 className="mt-2 text-[24px] font-semibold tracking-tight">Site visits</h1>
+          <h1 className="mt-2 text-[20px] font-semibold tracking-tight sm:text-[24px]">Site visits</h1>
           <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-[#a3a3a3]">
             Live visits scheduled through automation — same data your team sees in Supabase.
           </p>

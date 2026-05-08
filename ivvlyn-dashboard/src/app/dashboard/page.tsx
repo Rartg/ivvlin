@@ -212,7 +212,7 @@ export default async function ClientHomePage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5 sm:space-y-8">
       <VaaniHeroCard briefingItems={briefingItems} delay={0} />
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -221,14 +221,14 @@ export default async function ClientHomePage() {
         ))}
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[1.2fr_1fr]">
         <LeadPipeline pipeline={pipeline} delay={0.16} />
         <LiveInbox leads={leads} delay={0.24} />
       </div>
 
       <SiteVisitsTable visits={siteVisits} delay={0.32} />
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
         <LeadSources sources={leadSources} delay={0.4} />
         <AIActivity activity={aiActivity} delay={0.48} />
         <CRMSync crmSync={crmSync} delay={0.56} />

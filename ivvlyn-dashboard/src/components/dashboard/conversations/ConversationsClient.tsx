@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Star } from "lucide-react";
+import { ChevronLeft, Settings2, Star } from "lucide-react";
 import type { Channel } from "@/lib/types";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import ConversationThread from "@/components/dashboard/ConversationThread";
@@ -91,6 +91,10 @@ export default function ConversationsClient({
   );
   const [loadingThread, setLoadingThread] = useState(false);
   const [liveInsights, setLiveInsights] = useState<MessagingInsights | null>(() => messagingInsights ?? null);
+  const [deepSearchLeadIds, setDeepSearchLeadIds] = useState<Set<string> | null>(null);
+  const [searchingHistory, setSearchingHistory] = useState(false);
+  const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(activeLeadId));
+  const [showMobileTeamPanel, setShowMobileTeamPanel] = useState(false);
 
   useEffect(() => {
     setLiveInsights(messagingInsights ?? null);
@@ -118,11 +122,43 @@ export default function ConversationsClient({
   }, [items]);
 
   useEffect(() => {
+    if (clientId === "demo-client") {
+      setDeepSearchLeadIds(null);
+      return;
+    }
+    const q = query.trim();
+    if (q.length < 2) {
+      setDeepSearchLeadIds(null);
+      setSearchingHistory(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setSearchingHistory(true);
+      const res = await fetch(`/api/inbox/search-leads?q=${encodeURIComponent(q)}`, { credentials: "include" });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; lead_ids?: string[] };
+      if (cancelled) return;
+      if (res.ok && d.ok && Array.isArray(d.lead_ids)) {
+        setDeepSearchLeadIds(new Set(d.lead_ids));
+      } else {
+        setDeepSearchLeadIds(new Set());
+      }
+      setSearchingHistory(false);
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setSearchingHistory(false);
+    };
+  }, [clientId, query]);
+
+  useEffect(() => {
     setQueueFilter(inboxFilter);
   }, [inboxFilter]);
 
   useEffect(() => {
     setActiveId(activeLeadId);
+    setShowMobileThread(Boolean(activeLeadId));
     if (activeLeadId) {
       setThreadByLead((prev) => ({ ...prev, [activeLeadId]: threadMessages }));
     }
@@ -158,8 +194,13 @@ export default function ConversationsClient({
     if (queueFilter === "human") list = list.filter((i) => i.mode === "human");
     if (queueFilter === "automation") list = list.filter((i) => i.mode === "ai");
     if (!q.length) return list;
-    return list.filter((i) => (i.lead_name ?? "").toLowerCase().includes(q) || (i.preview ?? "").toLowerCase().includes(q));
-  }, [listItems, query, channelTab, queueFilter, currentUserId]);
+    return list.filter((i) => {
+      const basic = (i.lead_name ?? "").toLowerCase().includes(q) || (i.preview ?? "").toLowerCase().includes(q);
+      if (basic) return true;
+      if (!deepSearchLeadIds) return false;
+      return deepSearchLeadIds.has(i.lead_id);
+    });
+  }, [listItems, query, channelTab, queueFilter, currentUserId, deepSearchLeadIds]);
 
   const active = listItems.find((i) => i.lead_id === activeId) ?? null;
   const activeThread = activeId ? threadByLead[activeId] ?? [] : [];
@@ -171,6 +212,8 @@ export default function ConversationsClient({
 
   async function openLead(leadId: string) {
     setActiveId(leadId);
+    setShowMobileThread(true);
+    setShowMobileTeamPanel(false);
     router.replace(buildConversationsPath(leadId, queueFilter));
 
     if (threadByLead[leadId]?.length) return;
@@ -221,22 +264,26 @@ export default function ConversationsClient({
 
   const qc: OutboundJobQueueCounts | null = liveInsights?.counts ?? null;
   const lagSec = liveInsights?.pending_lag_seconds;
+  const avgSendSec = liveInsights?.avg_enqueue_to_sent_seconds ?? null;
+  const p95SendSec = liveInsights?.p95_enqueue_to_sent_seconds ?? null;
+  const deliveryFreshSec = liveInsights?.delivery_status_freshness_seconds ?? null;
   const queueAttention =
     qc &&
     (qc.failed > 0 ||
       qc.dead > 0 ||
       qc.pending > 15 ||
       qc.processing > 5 ||
-      (typeof lagSec === "number" && lagSec > 120));
+      (typeof lagSec === "number" && lagSec > 120) ||
+      (typeof p95SendSec === "number" && p95SendSec > 25));
 
   return (
-    <div className="flex h-[calc(100dvh)] max-h-[calc(100dvh)] w-full flex-col overflow-hidden p-4">
+    <div className="flex h-[calc(100dvh)] max-h-[calc(100dvh)] w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
       {qc ? (
         <div
           className={`mb-3 shrink-0 rounded-xl border px-3 py-2.5 text-[11px] ${
             queueAttention
-              ? "border-amber-900/50 bg-amber-950/25 text-amber-100/90"
-              : "border-[#262626] bg-[#0c0c0c] text-[#9a9a9a]"
+              ? "border-amber-700/40 bg-amber-500/10 text-amber-100/90 backdrop-blur-xl"
+              : "border-white/10 bg-white/5 text-[#c2c2c2] backdrop-blur-xl"
           }`}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -259,6 +306,27 @@ export default function ConversationsClient({
               </span>
             ) : (
               <span className="text-[#666]">lag —</span>
+            )}
+            {typeof avgSendSec === "number" ? (
+              <span title="Average enqueue to sent (recent sample)">
+                avg send <strong className="font-medium text-white">{avgSendSec}s</strong>
+              </span>
+            ) : (
+              <span className="text-[#666]">avg send —</span>
+            )}
+            {typeof p95SendSec === "number" ? (
+              <span title="95th percentile enqueue to sent (recent sample)">
+                p95 send <strong className="font-medium text-white">{p95SendSec}s</strong>
+              </span>
+            ) : (
+              <span className="text-[#666]">p95 send —</span>
+            )}
+            {typeof deliveryFreshSec === "number" ? (
+              <span title="Age of most recent delivery status update">
+                status freshness <strong className="font-medium text-white">{deliveryFreshSec}s</strong>
+              </span>
+            ) : (
+              <span className="text-[#666]">status freshness —</span>
             )}
             <Link
               href="/dashboard/messaging"
@@ -293,15 +361,23 @@ export default function ConversationsClient({
           ) : null}
         </div>
       ) : null}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-[#222] bg-[#0a0a0a] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
-          <div className="shrink-0 space-y-3 border-b border-[#1f1f1f] bg-[#0d0d0d] p-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden sm:gap-4 lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
+        <aside
+          className={cn(
+            "flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
+            showMobileThread ? "hidden lg:flex" : "flex"
+          )}
+        >
+          <div className="shrink-0 space-y-3 border-b border-white/10 bg-white/[0.03] p-4">
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by name or message"
-              className="h-10 rounded-lg border border-[#2a2a2a] bg-[#111] text-[13px] text-white placeholder:text-[#666] focus-visible:ring-violet-500/30"
+              className="h-10 rounded-lg border border-white/15 bg-white/5 text-[13px] text-white placeholder:text-[#8b8b8b] focus-visible:ring-violet-500/30"
             />
+            {searchingHistory && query.trim().length >= 2 ? (
+              <div className="text-[10px] text-[#8f8f8f]">Searching full history...</div>
+            ) : null}
 
             <div>
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
@@ -316,8 +392,8 @@ export default function ConversationsClient({
                     className={cn(
                       "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
                       channelTab === opt.value
-                        ? "border-violet-500/45 bg-violet-600/18 text-violet-100"
-                        : "border-[#2a2a2a] bg-[#141414] text-[#9a9a9a] hover:border-[#3a3a3a] hover:text-[#ccc]",
+                        ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
+                        : "border-white/15 bg-white/5 text-[#b4b4b4] hover:border-white/25 hover:text-[#ddd]",
                     )}
                   >
                     {opt.label}
@@ -339,8 +415,8 @@ export default function ConversationsClient({
                     className={cn(
                       "shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors",
                       queueFilter === value
-                        ? "border-violet-500/45 bg-violet-600/18 text-violet-100"
-                        : "border-[#2a2a2a] bg-[#141414] text-[#888] hover:border-[#3a3a3a] hover:text-[#bbb]",
+                        ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
+                        : "border-white/15 bg-white/5 text-[#aaa] hover:border-white/25 hover:text-[#ddd]",
                     )}
                   >
                     {label}
@@ -351,7 +427,7 @@ export default function ConversationsClient({
           </div>
 
           <ScrollArea className="min-h-0 flex-1">
-            <div className="divide-y divide-[#1a1a1a]">
+            <div className="divide-y divide-white/5">
               {filtered.length === 0 ? (
                 <div className="p-5 text-[#555] text-[13px]">No conversations in this view.</div>
               ) : (
@@ -361,8 +437,8 @@ export default function ConversationsClient({
                     className={cn(
                       "w-full px-4 py-3.5 text-left transition-colors",
                       i.lead_id === activeId
-                        ? "bg-[#14141a] ring-1 ring-inset ring-violet-500/25"
-                        : "bg-transparent hover:bg-[#111]",
+                        ? "bg-white/10 ring-1 ring-inset ring-violet-400/35"
+                        : "bg-transparent hover:bg-white/[0.06]",
                     )}
                     onClick={() => void openLead(i.lead_id)}
                   >
@@ -398,8 +474,29 @@ export default function ConversationsClient({
           </ScrollArea>
         </aside>
 
-        <div className="flex min-h-0 flex-col gap-4 lg:flex-row lg:gap-4">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-[#222] bg-[#0a0a0a] p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+        <div className={cn("min-h-0 flex-col gap-2 sm:gap-4 lg:flex lg:flex-row lg:gap-4", showMobileThread ? "flex" : "hidden lg:flex")}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+            <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5 lg:hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileThread(false);
+                  setShowMobileTeamPanel(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-[#d7d7d7]"
+              >
+                <ChevronLeft size={14} />
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMobileTeamPanel(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-[#d7d7d7]"
+              >
+                <Settings2 size={13} />
+                Actions
+              </button>
+            </div>
             <ConversationThread
               clientId={clientId}
               lead={
@@ -421,10 +518,22 @@ export default function ConversationsClient({
                 setListItems((prev) => prev.map((x) => (x.lead_id === leadId ? { ...x, preview } : x)));
               }}
               onMessagingActivity={() => void refreshMessagingInsights()}
+              onLeadPatched={(patch) => {
+                setListItems((prev) =>
+                  prev.map((x) =>
+                    x.lead_id === active?.lead_id
+                      ? {
+                          ...x,
+                          ...(patch.mode ? { mode: patch.mode } : {}),
+                        }
+                      : x
+                  )
+                );
+              }}
               onLeadUpdated={refreshLeadData}
             />
           </div>
-          <div className="w-full shrink-0 lg:w-[300px] lg:min-h-0">
+          <div className="hidden w-full shrink-0 lg:block lg:w-[300px] lg:min-h-0">
             <InboxTeamPanel
               clientId={clientId}
               leadId={active?.lead_id ?? null}
@@ -436,11 +545,77 @@ export default function ConversationsClient({
               firstResponseDueAt={active?.first_response_due_at ?? null}
               inboxLockedUntil={active?.inbox_locked_until ?? null}
               inboxLockedBy={active?.inbox_locked_by ?? null}
-              onLeadUpdated={refreshLeadData}
+              onLeadPatched={(patch) => {
+                setListItems((prev) =>
+                  prev.map((x) =>
+                    x.lead_id === active?.lead_id
+                      ? {
+                          ...x,
+                          ...(patch.inbox_starred !== undefined ? { inbox_starred: patch.inbox_starred } : {}),
+                          ...(patch.assigned_to_user_id !== undefined
+                            ? { assigned_to_user_id: patch.assigned_to_user_id }
+                            : {}),
+                          ...(patch.latest_conversation_status !== undefined
+                            ? { latest_conversation_status: patch.latest_conversation_status }
+                            : {}),
+                          ...(patch.inbox_locked_until !== undefined ? { inbox_locked_until: patch.inbox_locked_until } : {}),
+                          ...(patch.inbox_locked_by !== undefined ? { inbox_locked_by: patch.inbox_locked_by } : {}),
+                        }
+                      : x
+                  )
+                );
+              }}
             />
           </div>
         </div>
       </div>
+      {showMobileTeamPanel ? (
+        <>
+          <button
+            type="button"
+            aria-label="Close actions panel"
+            className="fixed inset-0 z-40 bg-black/60 lg:hidden"
+            onClick={() => setShowMobileTeamPanel(false)}
+          />
+          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[78dvh] rounded-t-2xl border border-white/10 bg-[#09090b] p-2 shadow-2xl lg:hidden">
+            <div className="mx-auto mb-2 h-1 w-12 rounded-full bg-white/20" />
+            <div className="max-h-[70dvh] overflow-y-auto">
+              <InboxTeamPanel
+                clientId={clientId}
+                leadId={active?.lead_id ?? null}
+                currentUserId={currentUserId}
+                team={team}
+                assignedToUserId={active?.assigned_to_user_id ?? null}
+                inboxStarred={active?.inbox_starred ?? false}
+                latestConversationStatus={active?.latest_conversation_status ?? null}
+                firstResponseDueAt={active?.first_response_due_at ?? null}
+                inboxLockedUntil={active?.inbox_locked_until ?? null}
+                inboxLockedBy={active?.inbox_locked_by ?? null}
+                onLeadPatched={(patch) => {
+                  setListItems((prev) =>
+                    prev.map((x) =>
+                      x.lead_id === active?.lead_id
+                        ? {
+                            ...x,
+                            ...(patch.inbox_starred !== undefined ? { inbox_starred: patch.inbox_starred } : {}),
+                            ...(patch.assigned_to_user_id !== undefined
+                              ? { assigned_to_user_id: patch.assigned_to_user_id }
+                              : {}),
+                            ...(patch.latest_conversation_status !== undefined
+                              ? { latest_conversation_status: patch.latest_conversation_status }
+                              : {}),
+                            ...(patch.inbox_locked_until !== undefined ? { inbox_locked_until: patch.inbox_locked_until } : {}),
+                            ...(patch.inbox_locked_by !== undefined ? { inbox_locked_by: patch.inbox_locked_by } : {}),
+                          }
+                        : x
+                    )
+                  );
+                }}
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

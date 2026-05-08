@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
+import {
+  buildLeadTakeoverPatch,
+  syncLatestConversationTakeoverMetadata,
+  updateLeadTakeoverByLeadId,
+} from "@/lib/leads/takeover-patch";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-
-type LeadModeUpdater = {
-  update: (payload: { mode: "ai" | "human" }) => {
-    eq: (column: string, value: string) => Promise<{ error: { message: string } | null }>;
-  };
-};
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export async function POST(req: Request) {
   const formData = await req.formData();
@@ -38,23 +38,16 @@ export async function POST(req: Request) {
     return NextResponse.redirect(new URL(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}bulk=forbidden`, req.url), 303);
   }
 
-  const leadsUpdater = supabase.from("leads") as unknown as LeadModeUpdater;
-  const { error } = await leadsUpdater.update({ mode }).eq("lead_id", leadId);
-  if (error) {
+  const svc = createServiceRoleClient();
+  if (!svc) {
     return NextResponse.redirect(new URL(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}bulk=error`, req.url), 303);
   }
-
-  const webhookUrl = new URL("/webhook/takeover-handler", req.url).toString();
-  await fetch(webhookUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      lead_id: leadId,
-      mode,
-      source: "admin_row_mode",
-      timestamp: new Date().toISOString(),
-    }),
-  }).catch(() => null);
+  const patch = buildLeadTakeoverPatch(mode);
+  const result = await updateLeadTakeoverByLeadId(svc, leadId, patch);
+  if (!result.ok) {
+    return NextResponse.redirect(new URL(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}bulk=error`, req.url), 303);
+  }
+  await syncLatestConversationTakeoverMetadata(svc, result.client_id, result.lead_id, mode);
 
   return NextResponse.redirect(new URL(`${redirectTo}${redirectTo.includes("?") ? "&" : "?"}bulk=ok_single`, req.url), 303);
 }

@@ -69,7 +69,7 @@ export default async function LeadsPage() {
   return (
     <>
       <DashboardRealtime clientId={clientId} />
-      <div className="hidden border-b border-white/[0.06] px-8 pb-6 pt-2 text-white md:block">
+      <div className="hidden border-b border-white/[0.06] px-4 pb-4 pt-2 text-white sm:px-8 sm:pb-6 md:block">
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
         <h1 className="mt-2 text-[24px] font-semibold tracking-tight">Leads</h1>
         <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[#a3a3a3]">

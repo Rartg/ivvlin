@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/audit/record-audit";
 import { assertLeadBelongsToClient, getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
-import { buildLeadTakeoverPatch } from "@/lib/leads/takeover-patch";
+import { buildLeadTakeoverPatch, syncLatestConversationTakeoverMetadata } from "@/lib/leads/takeover-patch";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export async function PATCH(req: Request) {
   const supabase = await createSupabaseServerClient();
@@ -65,6 +66,13 @@ export async function PATCH(req: Request) {
   const { error } = await supabase.from("leads").update(patch).eq("client_id", prof.clientId).eq("lead_id", leadId);
 
   if (error) return NextResponse.json({ ok: false, message: error.message }, { status: 500 });
+
+  if (body?.mode === "ai" || body?.mode === "human") {
+    const svc = createServiceRoleClient();
+    if (svc) {
+      await syncLatestConversationTakeoverMetadata(svc, prof.clientId, leadId, body.mode);
+    }
+  }
 
   recordAuditEvent({
     actorUserId: userData.user.id,

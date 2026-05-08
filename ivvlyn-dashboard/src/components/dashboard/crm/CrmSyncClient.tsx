@@ -31,8 +31,8 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
   const live = successRate >= 95 || total30d === 0;
 
   return (
-    <div className="space-y-10">
-      <div className="relative overflow-hidden rounded-3xl border border-violet-500/20 bg-gradient-to-br from-violet-950/40 via-[#0a0a0a] to-[#050508] p-8 md:p-10">
+    <div className="space-y-6 sm:space-y-10">
+      <div className="relative overflow-hidden rounded-3xl border border-violet-500/20 bg-gradient-to-br from-violet-950/40 via-[#0a0a0a] to-[#050508] p-4 sm:p-8 md:p-10">
         <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-violet-500/20 blur-3xl" />
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -40,7 +40,7 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
               <Zap className="size-3.5" />
               Zoho · Live bridge
             </div>
-            <h2 className="mt-4 text-[28px] font-semibold tracking-tight text-white md:text-[34px]">
+            <h2 className="mt-4 text-[22px] font-semibold tracking-tight text-white sm:text-[28px] md:text-[34px]">
               {live ? "100% synced & live" : `${successRate}% healthy syncs`}
             </h2>
             <p className="mt-3 max-w-xl text-[14px] leading-relaxed text-[#a3a3a3]">
@@ -49,15 +49,15 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <div className="rounded-2xl border border-white/[0.08] bg-black/40 px-5 py-4 backdrop-blur-sm">
+            <div className="rounded-2xl border border-white/[0.08] bg-black/40 px-4 py-3 sm:px-5 sm:py-4 backdrop-blur-sm">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525252]">30d events</p>
               <p className="mt-1 text-[26px] font-light tabular-nums text-white">{total30d}</p>
             </div>
-            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-950/20 px-5 py-4">
+            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-950/20 px-4 py-3 sm:px-5 sm:py-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-400/80">Succeeded</p>
               <p className="mt-1 text-[26px] font-light tabular-nums text-emerald-200">{ok30d}</p>
             </div>
-            <div className="rounded-2xl border border-sky-500/20 bg-sky-950/20 px-5 py-4">
+            <div className="rounded-2xl border border-sky-500/20 bg-sky-950/20 px-4 py-3 sm:px-5 sm:py-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-sky-400/80">Zoho leads</p>
               <p className="mt-1 text-[26px] font-light tabular-nums text-sky-100">{zohoLinkedLeads}</p>
             </div>

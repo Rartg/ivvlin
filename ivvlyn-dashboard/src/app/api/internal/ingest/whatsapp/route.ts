@@ -8,6 +8,7 @@ import {
   normalizePhoneDigits,
   resolveLeadIdByCustomerPhone,
 } from "@/lib/messaging/inbound-customer-message";
+import { synthesizeInboundMediaText } from "@/lib/messaging/media-message";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Json } from "@/lib/types";
 
@@ -159,8 +160,11 @@ async function handleMessage(
 
   const type = typeof rec.type === "string" ? rec.type : "text";
   let text = typeof rec.text === "string" ? rec.text : "";
+  const mediaType = type.toLowerCase();
+  const mediaUrl = typeof rec.media_url === "string" ? rec.media_url.trim() : "";
+  const mediaName = typeof rec.media_name === "string" ? rec.media_name.trim() : "";
   if (type !== "text") {
-    text = text || `[${type}]`;
+    text = text || synthesizeInboundMediaText(type);
   }
 
   const contactPhone =
@@ -180,7 +184,16 @@ async function handleMessage(
     contactPhone,
     whatsappMessageId: waId,
     text: text || "[empty]",
-    metadataExtras: { ingest_source: "n8n_forward" },
+    metadataExtras: {
+      ingest_source: "n8n_forward",
+      ...(mediaUrl && (mediaType === "image" || mediaType === "audio" || mediaType === "video")
+        ? {
+            media_type: mediaType,
+            media_url: mediaUrl,
+            ...(mediaName ? { media_name: mediaName } : {}),
+          }
+        : {}),
+    },
   });
 
   return NextResponse.json({ ok: true });
@@ -195,11 +208,24 @@ async function handleStatus(
   if (!waId || !statusRaw) {
     return NextResponse.json({ ok: false, message: "whatsapp_message_id and status required" }, { status: 400 });
   }
+  const status = statusRaw.toLowerCase();
+  const allowed = new Set(["sent", "delivered", "read", "failed"]);
+  if (!allowed.has(status)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "invalid_status",
+        message: "status must be one of: sent, delivered, read, failed",
+      },
+      { status: 400 }
+    );
+  }
 
-  const idempotencyKey = `wa:status:${waId}`;
+  // Include status in key so delivery progression (sent -> delivered -> read) is not dropped.
+  const idempotencyKey = `wa:status:${waId}:${status}`;
   const claimed = await claimWebhookIdempotency(svc, idempotencyKey, "meta-whatsapp", {
     source: "n8n_forward",
-    status: statusRaw,
+    status,
   } as Json);
   if (!claimed.ok) {
     return NextResponse.json({ ok: false, message: claimed.error }, { status: 500 });
@@ -221,6 +247,6 @@ async function handleStatus(
     );
   }
 
-  const result = await applyForwardedDeliveryStatus(svc, clientId, waId, statusRaw);
-  return NextResponse.json({ ok: true, updated: result.updated });
+  const result = await applyForwardedDeliveryStatus(svc, clientId, waId, status);
+  return NextResponse.json({ ok: true, updated: result.updated, status });
 }

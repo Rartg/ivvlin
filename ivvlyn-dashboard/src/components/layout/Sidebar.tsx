@@ -46,9 +46,18 @@ type Props = {
   planName: string;
   creditsUsed: number;
   creditsLimit: number;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 };
 
-export default function Sidebar({ clientName, planName, creditsUsed, creditsLimit }: Props) {
+export default function Sidebar({
+  clientName,
+  planName,
+  creditsUsed,
+  creditsLimit,
+  mobileOpen = false,
+  onCloseMobile,
+}: Props) {
   const pathname = usePathname() ?? "";
   const visibleNav = navItems.filter((item) => !item.adminOnly);
 
@@ -60,7 +69,20 @@ export default function Sidebar({ clientName, planName, creditsUsed, creditsLimi
     .toUpperCase();
 
   return (
-    <aside className="fixed left-0 top-0 z-40 h-screen w-[220px] border-r border-[#1A1A1A] bg-black px-4 pb-5 pt-6">
+    <>
+      {mobileOpen ? (
+        <button
+          type="button"
+          aria-label="Close menu"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px] lg:hidden"
+          onClick={onCloseMobile}
+        />
+      ) : null}
+      <aside
+        className={`fixed left-0 top-0 z-50 h-screen w-[220px] border-r border-[#1A1A1A] bg-black px-4 pb-5 pt-6 transition-transform duration-200 lg:translate-x-0 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
       <div className="flex h-full flex-col">
         <div>
           <p className="text-[14px] font-semibold tracking-[0.15em] text-white">IVVLIN</p>
@@ -75,6 +97,7 @@ export default function Sidebar({ clientName, planName, creditsUsed, creditsLimi
               <Link
                 key={item.label}
                 href={item.href}
+                onClick={onCloseMobile}
                 className="group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] text-[#737373] transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
               >
                 {active ? (
@@ -132,5 +155,6 @@ export default function Sidebar({ clientName, planName, creditsUsed, creditsLimi
         </div>
       </div>
     </aside>
+    </>
   );
 }

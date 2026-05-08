@@ -63,7 +63,7 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: "easeOut", delay }}
-        className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-7"
+        className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4 sm:p-7"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -79,8 +79,8 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
           </button>
         </div>
 
-        <div className="mt-4">
-          <div className="grid grid-cols-5 border-b border-[#1A1A1A] pb-2 text-[10px] uppercase tracking-[0.1em] text-[#444]">
+        <div className="mt-4 overflow-x-auto">
+          <div className="grid min-w-[640px] grid-cols-5 border-b border-[#1A1A1A] pb-2 text-[10px] uppercase tracking-[0.1em] text-[#444]">
             <p>Lead Name</p>
             <p>Project</p>
             <p>Time</p>
@@ -92,7 +92,7 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
               key={`${visit.leadName}-${visit.time}`}
               type="button"
               onClick={() => setSelectedVisit(visit)}
-              className="grid w-full grid-cols-5 items-center border-b border-[#111] py-3.5 text-left text-[13px] text-[#888] transition-colors duration-150 hover:bg-[#101010]"
+              className="grid min-w-[640px] w-full grid-cols-5 items-center border-b border-[#111] py-3.5 text-left text-[13px] text-[#888] transition-colors duration-150 hover:bg-[#101010]"
             >
               <p className="text-white">{visit.leadName}</p>
               <p>{visit.project}</p>

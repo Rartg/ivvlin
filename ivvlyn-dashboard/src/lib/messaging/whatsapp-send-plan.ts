@@ -17,6 +17,12 @@ export type WhatsAppTemplateHeader =
 export type WhatsAppSendPlan =
   | { kind: "text"; body: string }
   | {
+      kind: "media";
+      mediaType: "image" | "video" | "audio";
+      link: string;
+      caption: string | null;
+    }
+  | {
       kind: "template";
       templateName: string;
       languageCode: string;
@@ -88,6 +94,38 @@ export function buildWhatsAppSendPlanFromPayload(payload: unknown): WhatsAppSend
     return text.trim() ? { kind: "text", body: text.trim() } : null;
   }
   const o = payload as Record<string, unknown>;
+  const mediaKindRaw =
+    typeof o.media_type === "string"
+      ? o.media_type.toLowerCase().trim()
+      : typeof o.whatsapp_media_type === "string"
+        ? o.whatsapp_media_type.toLowerCase().trim()
+        : "";
+  const mediaUrlRaw =
+    typeof o.media_url === "string"
+      ? o.media_url.trim()
+      : typeof o.whatsapp_media_url === "string"
+        ? o.whatsapp_media_url.trim()
+        : "";
+  const mediaCaptionRaw =
+    typeof o.media_caption === "string"
+      ? o.media_caption.trim()
+      : typeof o.whatsapp_media_caption === "string"
+        ? o.whatsapp_media_caption.trim()
+        : "";
+  const isMedia = o.whatsapp_kind === "media" || o.send_kind === "media";
+  if (
+    isMedia &&
+    mediaUrlRaw &&
+    (mediaKindRaw === "image" || mediaKindRaw === "video" || mediaKindRaw === "audio")
+  ) {
+    return {
+      kind: "media",
+      mediaType: mediaKindRaw,
+      link: mediaUrlRaw,
+      caption: mediaCaptionRaw || null,
+    };
+  }
+
   const templateName =
     typeof o.template_name === "string" && o.template_name.trim() ? o.template_name.trim() : null;
   const forceText = o.whatsapp_kind === "text" || o.send_kind === "text";

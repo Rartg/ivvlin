@@ -52,13 +52,13 @@ export default async function SettingsPage() {
   );
 
   return (
-    <div className="p-8 pt-0 space-y-6">
+    <div className="space-y-4 p-3 pt-0 sm:space-y-6 sm:p-8">
       <div className="sticky top-0 z-20 bg-[#FAFAF8] py-2">
-        <h1 className="text-[#0A0A0A] text-[22px] font-medium">Settings</h1>
+        <h1 className="text-[#0A0A0A] text-[20px] font-medium sm:text-[22px]">Settings</h1>
         <p className="text-[#555] text-[13px] mt-2">Read-only client configuration.</p>
       </div>
 
-      <section className="border border-[#E8E8E8] rounded-xl bg-white p-5 space-y-4">
+      <section className="space-y-4 rounded-xl border border-[#E8E8E8] bg-white p-4 sm:p-5">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13px]">
           <div>
             <div className="text-[#777] text-[11px] uppercase tracking-[0.14em]">Agent name</div>
@@ -81,7 +81,7 @@ export default async function SettingsPage() {
         </div>
       </section>
 
-      <section className="border border-[#E8E8E8] rounded-xl bg-white p-5">
+      <section className="rounded-xl border border-[#E8E8E8] bg-white p-4 sm:p-5">
         <div className="text-[#777] text-[11px] uppercase tracking-[0.14em] mb-2">System prompt (read-only)</div>
         <pre className="text-[12px] leading-6 whitespace-pre-wrap bg-[#fafaf8] border border-[#efefef] rounded-lg p-4 text-[#333]">
           {typed?.system_prompt || "No system prompt configured yet."}

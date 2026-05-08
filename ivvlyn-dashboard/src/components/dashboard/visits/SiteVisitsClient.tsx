@@ -32,13 +32,14 @@ type ViewTab = "all" | "upcoming" | "past";
 export default function SiteVisitsClient({ visits }: Props) {
   const [q, setQ] = useState("");
   const [view, setView] = useState<ViewTab>("all");
+  const [nowTs] = useState(() => Date.now());
 
   const stats = useMemo(() => {
-    const now = Date.now();
+    const now = nowTs;
     const upcoming = visits.filter((v) => new Date(v.scheduled_at).getTime() >= now && v.status !== "completed");
     const done = visits.filter((v) => v.status === "completed" || Boolean(v.completed_at));
     return { upcoming: upcoming.length, done: done.length, total: visits.length };
-  }, [visits]);
+  }, [visits, nowTs]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -50,7 +51,7 @@ export default function SiteVisitsClient({ visits }: Props) {
   }, [visits, q]);
 
   const scoped = useMemo(() => {
-    const now = Date.now();
+    const now = nowTs;
     if (view === "upcoming") {
       return filtered.filter((v) => new Date(v.scheduled_at).getTime() >= now && v.status !== "completed");
     }
@@ -58,7 +59,7 @@ export default function SiteVisitsClient({ visits }: Props) {
       return filtered.filter((v) => v.status === "completed" || Boolean(v.completed_at) || isPast(new Date(v.scheduled_at)));
     }
     return filtered;
-  }, [filtered, view]);
+  }, [filtered, view, nowTs]);
 
   const tabBtn = (key: ViewTab, label: string, count: number) => (
     <button
@@ -78,8 +79,8 @@ export default function SiteVisitsClient({ visits }: Props) {
   );
 
   return (
-    <div className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-3">
+    <div className="space-y-5 sm:space-y-8">
+      <div className="grid gap-3 sm:grid-cols-3 sm:gap-4">
         {[
           { label: "Upcoming", value: stats.upcoming, hint: "Scheduled ahead", accent: "text-violet-200" },
           { label: "Completed", value: stats.done, hint: "Logged in CRM", accent: "text-emerald-200" },
@@ -96,7 +97,7 @@ export default function SiteVisitsClient({ visits }: Props) {
         ))}
       </div>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-3 sm:gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-3">
           <div>
             <h2 className="text-[15px] font-medium text-white">Schedule</h2>
@@ -107,7 +108,7 @@ export default function SiteVisitsClient({ visits }: Props) {
             {tabBtn(
               "upcoming",
               "Upcoming",
-              filtered.filter((v) => new Date(v.scheduled_at).getTime() >= Date.now() && v.status !== "completed").length,
+              filtered.filter((v) => new Date(v.scheduled_at).getTime() >= nowTs && v.status !== "completed").length,
             )}
             {tabBtn(
               "past",
@@ -120,7 +121,7 @@ export default function SiteVisitsClient({ visits }: Props) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search lead, phone, project…"
-          className="h-10 max-w-md rounded-xl border-neutral-700 bg-[#141414] text-white placeholder:text-neutral-600 focus-visible:border-violet-500/50 focus-visible:ring-violet-500/20"
+          className="h-11 max-w-md rounded-xl border-neutral-700 bg-[#141414] text-white placeholder:text-neutral-600 focus-visible:border-violet-500/50 focus-visible:ring-violet-500/20"
         />
       </div>
 
