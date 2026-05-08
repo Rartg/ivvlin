@@ -76,11 +76,6 @@ MESSAGES_EXPR = """={{ (() => {
     thread = '';
   }
   const msg = String(lead.message_body || '').trim();
-  const inboundLooksSubstantive =
-    msg.length >= 4 &&
-    /\\b(villa|villas|bhk|apartment|apartments|flat|flats|shop|shops|plot|brochure|pdf|price|cost|rate|pricing|layout|layouts|floor|amenities|east|west|facing|invest|investment|self[\\s-]*use|visit|site|location|interested|details?|confirm|yes|haan|theek|ok|okay|bata|bhej|send|spec|sqft|carpet)\\b/i.test(
-      msg,
-    );
   const stageRaw = String(lead.stage || 'new').toLowerCase();
   const bookedBrochure = !!(lead.brochure_sent || lead.alternate_brochure_sent);
   const crmSaysNotFirstTouch = stageRaw !== 'new' || bookedBrochure;
@@ -100,14 +95,11 @@ MESSAGES_EXPR = """={{ (() => {
   const hasAssistantInThread =
     /(^|\\n)(Vaani|Team)\\s*:/m.test(threadNorm) ||
     customerLineCount >= 2 ||
-    threadMsgCount >= 2 ||
-    crmSaysNotFirstTouch ||
-    inboundLooksSubstantive;
+    crmSaysNotFirstTouch;
   const continuityHint = hasAssistantInThread
-    ? 'ONGOING CHAT — intro already happened or this is not the first touch. ' +
-      'FORBIDDEN in your reply: opening with Hi plus a full self-intro as Vaani from 18th Avenue / Padmanabh / Bawadiya Kalan / premium gated community / brochure teaser — skip all of that. ' +
-      'Exception: only if they literally ask who you are (then one short line, no pitch). ' +
-      'Otherwise answer their latest message directly in 2–4 lines.\\n\\n'
+    ? 'Ongoing conversation: either (a) the thread shows prior Vaani/Team replies or multiple customer lines, and/or (b) CRM says this lead is past first touch (stage is not new and/or a brochure was already sent). ' +
+      'Do not repeat the opening intro (no Hi + I am Vaani from + project pitch + brochure teaser) unless they explicitly ask who you are or for the brochure. ' +
+      'Reply directly to their latest message.\\n\\n'
     : '';
   const userText =
     continuityHint +
@@ -306,15 +298,24 @@ def patch_lead_capture_whatsapp_send(w: dict) -> None:
         if n.get("name") != "Send WhatsApp to Lead":
             continue
         p = n.setdefault("parameters", {})
-        p["url"] = "={{ 'https://graph.facebook.com/v18.0/' + String($json.wa_phone_id || '').trim() + '/messages' }}"
+        # Always prefer the tenant's phone id from the fetched client config.
+        # This avoids Graph errors when $json.wa_phone_id is stale (common after changing client_id in docker).
+        p["url"] = (
+            "={{ 'https://graph.facebook.com/v18.0/' + "
+            "String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim() + "
+            "'/messages' }}"
+        )
         qparams = ((p.get("queryParameters") or {}).get("parameters")) or []
         for qp in qparams:
             if isinstance(qp, dict) and qp.get("name") == "access_token" and isinstance(qp.get("value"), str):
-                qp["value"] = "={{ String($json.wa_token || $('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\u0000-\\u001F\\u007F-\\u009F\\s]+/g, '') }}"
+                qp["value"] = "={{ String($('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\u0000-\\u001F\\u007F-\\u009F\\s]+/g, '') }}"
         hdrs = ((p.get("headerParameters") or {}).get("parameters")) or []
         for h in hdrs:
             if isinstance(h, dict) and h.get("name") == "Authorization":
-                h["value"] = "={{ String($json.wa_auth_header || ('Bearer ' + String($json.wa_token || $('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, ''))).trim() }}"
+                h["value"] = (
+                    "={{ ('Bearer ' + String($('Clean Client Config').first().json.whatsapp_access_token || '')"
+                    ".replace(/[\\r\\n\\t \\u00a0]+/g, '')).trim() }}"
+                )
         p["jsonBody"] = (
             "={{ (function(){ "
             "var msg = String($json.wa_message_text || ''); "
@@ -337,27 +338,16 @@ def patch_send_enhanced_wa_reply(w: dict) -> None:
     - jsonBody builds payload with inner.body (no adjacent `}}` in the expression). Return a plain object — with
       specifyBody=json, n8n serializes once; returning JSON.stringify(o) double-encodes and Meta gets invalid JSON.
     """
+    # Always prefer token + phone id from the fetched client config.
+    # This prevents mismatches when tenant/client_id changes during docker setup.
     url_expr = (
-        "={{ (function(){ "
-        "var id = String($json.wa_phone_id || '').trim(); "
-        "if (!id) { try { "
-        "var cj = $('Fetch Client Config 1').first().json; "
-        "var c = Array.isArray(cj) ? (cj[0] || {}) : (cj || {}); "
-        "id = String(c.whatsapp_phone_id || '').trim(); "
-        "} catch (e) {} } "
-        "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
-        "})() }}"
+        "={{ 'https://graph.facebook.com/v18.0/' + "
+        "String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim() + "
+        "'/messages' }}"
     )
     auth_expr = (
-        "={{ (function(){ "
-        "var t = String($json.wa_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, '').trim(); "
-        "if (!t) { try { "
-        "var cj = $('Fetch Client Config 1').first().json; "
-        "var c = Array.isArray(cj) ? (cj[0] || {}) : (cj || {}); "
-        "t = String(c.whatsapp_access_token || '').replace(/[\\r\\n\\t \\u00a0]+/g, '').trim(); "
-        "} catch (e2) {} } "
-        "return 'Bearer ' + t; "
-        "})() }}"
+        "={{ ('Bearer ' + String($('Clean Client Config').first().json.whatsapp_access_token || '')"
+        ".replace(/[\\r\\n\\t \\u00a0]+/g, '')).trim() }}"
     )
     json_body = (
         "={{ (function(){ "
