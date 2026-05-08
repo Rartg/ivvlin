@@ -13,6 +13,7 @@ export default function DashboardRealtime({ clientId }: Props) {
   const timeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!clientId) return;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
 
@@ -67,6 +68,18 @@ export default function DashboardRealtime({ clientId }: Props) {
       .on(
         "postgres_changes",
         {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversations",
+          filter: `client_id=eq.${clientId}`,
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
           event: "INSERT",
           schema: "public",
           table: "activities",
@@ -81,7 +94,43 @@ export default function DashboardRealtime({ clientId }: Props) {
         {
           event: "INSERT",
           schema: "public",
-          table: "visits",
+          table: "site_visits",
+          filter: `client_id=eq.${clientId}`,
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "site_visits",
+          filter: `client_id=eq.${clientId}`,
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `client_id=eq.${clientId}`,
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
           filter: `client_id=eq.${clientId}`,
         },
         () => {

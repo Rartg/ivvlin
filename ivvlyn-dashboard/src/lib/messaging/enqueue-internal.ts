@@ -79,7 +79,8 @@ export async function insertQueuedOutbound(args: {
       direction: "outbound",
       content: args.message,
       timestamp: now,
-      sender: isAutomated ? "system" : "agent",
+      // conversations.sender check constraint in prod accepts vaani_ai/customer style values.
+      sender: isAutomated ? "vaani_ai" : "agent",
       metadata: meta,
       conversation_status: "open",
       contact_phone: phoneRaw,

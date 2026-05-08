@@ -98,6 +98,30 @@ function stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount) {
   return rest !== t ? rest : t;
 }
 
+function toRespectfulName(rawName) {
+  const n = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (!n) return "";
+  const parts = n.split(" ");
+  const last = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+  if (!last) return "";
+  return `Mr. ${last}`;
+}
+
+function enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount) {
+  const t = String(text || "").trim();
+  if (!t) return t;
+  const stageRaw = String(lead?.stage || "new").toLowerCase();
+  const brochure = !!(lead?.brochure_sent || lead?.alternate_brochure_sent);
+  const customerLines = (String(threadNorm || "").match(/(^|\n)Customer\s*:/gm) || []).length;
+  const hasAssistant = /(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || ""));
+  const explicitFirstTurn = !hasAssistant && stageRaw === "new" && !brochure && threadMsgCount <= 1 && customerLines <= 1;
+  if (!explicitFirstTurn) return t;
+  if (/\bvaani\b/i.test(t)) return t;
+  const who = toRespectfulName(lead?.name) || "there";
+  const intro = `Hi ${who}! 😊 Main Vaani hoon, Sarthak Singapore Group se.`;
+  return `${intro}\n\n${t}`;
+}
+
 let response = $input.first().json;
 if (
   response &&
@@ -143,10 +167,20 @@ if (Array.isArray(content)) {
 
 if (!text && response && response.type === "error") {
   const err = response.error || response;
-  text = "[claude_error] " + (err.message || JSON.stringify(err));
+  const raw = String(err.message || JSON.stringify(err) || "").toLowerCase();
+  if (/\boverload|overloaded|529\b/.test(raw)) {
+    text = "Thank you for your message. I am checking details and will reply in a moment.";
+  } else {
+    text = "Thank you for your message. Our team will respond shortly.";
+  }
 }
 if (!text && response && response.error) {
-  text = "[claude_error] " + (response.error.message || JSON.stringify(response.error));
+  const raw = String(response.error.message || JSON.stringify(response.error) || "").toLowerCase();
+  if (/\boverload|overloaded|529\b/.test(raw)) {
+    text = "Thank you for your message. I am checking details and will reply in a moment.";
+  } else {
+    text = "Thank you for your message. Our team will respond shortly.";
+  }
 }
 
 text = stripLeadingPlannerMonologue(String(text || "").trim());
@@ -162,6 +196,7 @@ try {
   /* node not in this execution */
 }
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
+text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
 let merge = {};
 try {
   merge = $("Merge Client Into Lead").first().json || {};

@@ -3,15 +3,15 @@
 import type { FormEvent } from "react";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { UserRole } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
 type Props = {
   redirectPath?: string;
+  skipProfileCheck?: boolean;
 };
 
-export default function LoginForm({ redirectPath }: Props) {
+export default function LoginForm({ redirectPath, skipProfileCheck = false }: Props) {
   const router = useRouter();
 
   const [email, setEmail] = useState("");
@@ -29,70 +29,82 @@ export default function LoginForm({ redirectPath }: Props) {
     setIsLoading(true);
 
     try {
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) {
-        setError("Supabase is not configured (check NEXT_PUBLIC_SUPABASE_URL / ANON KEY).");
-        return;
-      }
-
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password,
+      const loginRes = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+        }),
       });
-
-      if (signInErr) {
-        const msg = signInErr.message?.toLowerCase() ?? "";
+      const loginJson = (await loginRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!loginRes.ok || !loginJson?.ok) {
+        const msg = (loginJson?.error ?? "").toLowerCase();
         if (msg.includes("email not confirmed")) {
           setError("Confirm your email in Supabase Auth, or disable email confirmation for this project.");
           return;
         }
-        setError(signInErr.message || "Invalid email or password.");
+        setError(loginJson?.error || "Invalid email or password.");
         return;
       }
 
-      const {
-        data: { user },
-        error: userErr,
-      } = await supabase.auth.getUser();
+      let target = "/dashboard";
+      if (!skipProfileCheck) {
+        const supabaseMod = await import("@/lib/supabase/client");
+        const supabase = supabaseMod.createSupabaseBrowserClient();
+        if (!supabase) {
+          setError("Supabase is not configured (check NEXT_PUBLIC_SUPABASE_URL / ANON KEY).");
+          return;
+        }
+        const {
+          data: { user },
+          error: userErr,
+        } = await supabase.auth.getUser();
 
-      if (userErr) {
-        setError(userErr.message);
-        return;
+        if (userErr) {
+          setError(userErr.message);
+          return;
+        }
+
+        if (!user) {
+          setError("No authenticated user found. Please try again.");
+          return;
+        }
+
+        const { data: profile, error: profileErr } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (profileErr) {
+          setError(`Profile load failed: ${profileErr.message}. Check RLS policies on profiles.`);
+          return;
+        }
+
+        const role = profile?.role as UserRole | undefined;
+        if (role !== "admin" && role !== "client") {
+          setError(
+            "Your account has no client/admin profile in this database. Run: npm run seed:18avenue (or add a profiles row for your user).",
+          );
+          return;
+        }
+        target = role === "admin" ? "/admin" : "/dashboard";
       }
+      const destination = redirectPath && redirectPath.startsWith("/") ? redirectPath : target;
 
-      if (!user) {
-        setError("No authenticated user found. Please try again.");
-        return;
-      }
-
-      const { data: profile, error: profileErr } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (profileErr) {
-        setError(`Profile load failed: ${profileErr.message}. Check RLS policies on profiles.`);
-        return;
-      }
-
-      const role = profile?.role as UserRole | undefined;
-      if (role !== "admin" && role !== "client") {
-        setError(
-          "Your account has no client/admin profile in this database. Run: npm run seed:18avenue (or add a profiles row for your user).",
-        );
-        return;
-      }
-      const target = role === "admin" ? "/admin" : "/dashboard";
-
-      // If redirectPath is present and looks like an internal route, use it.
-      if (redirectPath && redirectPath.startsWith("/")) {
-        router.push(redirectPath);
-      } else {
-        router.push(target);
-      }
-    } catch {
-      setError("Invalid credentials");
+      // Use client navigation first, then hard-redirect as a fallback to avoid
+      // cases where local dev/session middleware doesn't reflect auth immediately.
+      router.replace(destination);
+      router.refresh();
+      setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname !== destination) {
+          window.location.assign(destination);
+        }
+      }, 120);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Invalid credentials";
+      setError(message || "Invalid credentials");
     } finally {
       setIsLoading(false);
     }

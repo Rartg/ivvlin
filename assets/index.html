@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vaani Lead Capture Demo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,650&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <section class="hero">
+        <p class="eyebrow">Ivvlin Demo Lab</p>
+        <h1>From ad click to Vaani in under 60 seconds.</h1>
+        <p class="hero-copy">
+          Show both Meta Lead Forms and Click-to-WhatsApp journeys in one clean
+          demo: the buyer sees an ad, shares intent, and Vaani receives a
+          structured lead ready for follow-up.
+        </p>
+        <p class="hero-copy">
+          API target:
+          <code id="apiBaseHint">https://ivvlyn-dashboard.vercel.app</code>
+        </p>
+      </section>
+
+      <section class="demo-grid">
+        <article class="phone-frame" aria-label="Instagram lead ad preview">
+          <div class="phone-top"></div>
+          <div class="insta-card">
+            <div class="brand-row">
+              <div class="logo-mark">SS</div>
+              <div>
+                <strong>Sarthak Singapore Group</strong>
+                <span>Sponsored</span>
+              </div>
+            </div>
+            <div class="ad-visual">
+              <span class="badge">New Launch</span>
+              <h2>Singapore Marina</h2>
+              <p>Premium 3 & 4 BHK residences near Vijay Nagar, Indore.</p>
+            </div>
+            <div class="ad-body">
+              <strong>Luxury homes with rooftop amenities</strong>
+              <p id="adCtaCopy">Get brochure, pricing, and site visit assistance from Vaani.</p>
+              <button id="openLeadForm" type="button">Continue</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="form-card interaction-card">
+          <div class="card-heading">
+            <span>Acquisition Route</span>
+            <h2>Choose how the ad captures the lead</h2>
+          </div>
+          <div class="mode-switch" role="tablist" aria-label="Lead capture type">
+            <button class="mode-btn active" type="button" data-mode="form">Meta Lead Form</button>
+            <button class="mode-btn" type="button" data-mode="whatsapp">Click to WhatsApp</button>
+          </div>
+
+          <div id="leadFormPanel" class="mode-panel">
+            <p class="panel-copy">
+              Buyer fills Meta's instant form. Meta sends `leadgen_id`; Vaani
+              fetches the field data and normalizes it.
+            </p>
+            <form id="leadForm">
+              <label>
+                Full name
+                <input name="full_name" value="Rahul Sharma" required />
+              </label>
+              <label>
+                Phone number
+                <input name="phone_number" value="9876543210" required />
+              </label>
+              <label>
+                Email
+                <input name="email" value="rahul@example.com" />
+              </label>
+              <label>
+                Interested project
+                <select name="project">
+                  <option>Singapore Marina</option>
+                  <option>Singapore Miracle</option>
+                  <option>Singapore One Street</option>
+                  <option>Singapore Oracle City</option>
+                  <option>The Grand Virasat</option>
+                  <option>Luxuria</option>
+                </select>
+              </label>
+              <label>
+                Budget
+                <select name="budget">
+                  <option>1 Cr - 2 Cr</option>
+                  <option>2 Cr - 3 Cr</option>
+                  <option>3 Cr+</option>
+                  <option>Not sure yet</option>
+                </select>
+              </label>
+              <label>
+                Looking for
+                <select name="purpose">
+                  <option>Self use</option>
+                  <option>Investment</option>
+                  <option>Commercial space</option>
+                </select>
+              </label>
+              <label>
+                Planning for site visit
+                <select name="site_visit_plan">
+                  <option>Immediately</option>
+                  <option>In a week</option>
+                  <option>In a month</option>
+                  <option>Between 2-3 months</option>
+                </select>
+              </label>
+              <button class="submit-btn" type="submit">Submit Meta Lead</button>
+            </form>
+          </div>
+
+          <div id="whatsappPanel" class="mode-panel hidden">
+            <p class="panel-copy">
+              Buyer taps the ad CTA. WhatsApp opens with pre-filled text, and
+              Vaani captures the first inbound message.
+            </p>
+            <label>
+              WhatsApp number
+              <input id="waNumber" value="917354279290" />
+            </label>
+            <label>
+              Interested project
+              <select id="waProject">
+                <option>Singapore Marina</option>
+                <option>Singapore Miracle</option>
+                <option>Singapore One Street</option>
+                <option>Singapore Oracle City</option>
+                <option>The Grand Virasat</option>
+                <option>Luxuria</option>
+              </select>
+            </label>
+            <label>
+              Prefilled WhatsApp text
+              <textarea id="waText" rows="4">Hi, I am interested in Singapore Marina. Please share brochure and site visit details.</textarea>
+            </label>
+            <button class="submit-btn whatsapp-btn" id="openWhatsapp" type="button">
+              Open WhatsApp with Prefilled Text
+            </button>
+          </div>
+        </article>
+
+        <article class="vaani-panel">
+          <div class="panel-head">
+            <div>
+              <span>Vaani Dashboard</span>
+              <h2>Captured Lead</h2>
+            </div>
+            <strong id="leadStatus">Waiting</strong>
+          </div>
+          <div id="emptyState" class="empty-state">
+            Submit the Meta form to see the lead arrive here.
+          </div>
+          <div id="leadOutput" class="lead-output hidden"></div>
+          <div id="replyBox" class="reply-box hidden"></div>
+        </article>
+      </section>
+    </main>
+
+    <script>
+      window.VAANI_DEMO_API_BASE = "https://ivvlyn-dashboard.vercel.app";
+      const hint = document.getElementById("apiBaseHint");
+      if (hint) hint.textContent = window.VAANI_DEMO_API_BASE;
+    </script>
+    <script src="./app.js"></script>
+  </body>
+</html>

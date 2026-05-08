@@ -13,6 +13,7 @@
     "db:push": "node scripts/db-push.mjs",
     "supabase:cli": "node scripts/supabase-cli.mjs",
     "seed:18avenue": "node scripts/seed-18avenue-client-login.mjs",
+    "seed:ssp": "node scripts/seed-ssp-client-login.mjs",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {

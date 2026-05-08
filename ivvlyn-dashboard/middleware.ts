@@ -50,6 +50,9 @@ export async function middleware(req: NextRequest) {
   }
 
   if (!role) {
+    // Keep client dashboards reachable for authenticated users even if profile
+    // role lookup is delayed/missing due RLS/session propagation.
+    if (isDashboardRoute) return res;
     return NextResponse.redirect(withPath(req, "/login"));
   }
 

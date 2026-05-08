@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -57,13 +58,18 @@ SYSTEM_EXPR = """={{ (() => {
     '\\nContinuity: If the conversation already includes your earlier messages (same chat), do not re-introduce yourself, your name, or the project tagline again—continue from the latest customer turn unless they explicitly ask who you are. ' +
     'Never repeat the full opening pitch (Hi + I am Vaani from + project tagline + brochure line) on later turns. ' +
     'If the CRM snapshot in the user message shows stage is not \"new\" and/or brochure was already sent, treat this as an ongoing lead—do not deliver the long first-contact intro even if the pasted thread looks short.' +
+    '\\nAddressing rule: If customer name is known, use respectful salutation in first sentence (Mr./Mrs./Ms. + surname when inferable). Keep it natural, not repetitive.' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
-    'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.';
+    'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.' +
+    '\\nLanguage quality: Use natural Hindi/Hinglish grammar. Prefer \"hamara project\" (not \"hamare project\") when referring to one project.';
   return base ? base + guard : guard;
 })() }}"""
 
 MESSAGES_EXPR = """={{ (() => {
-  const lead = $('Rule-Based Scoring Engine').first().json;
+  function firstJson(node) {
+    try { return $(node).first().json || {}; } catch (e) { return {}; }
+  }
+  const lead = firstJson('Rule-Based Scoring Engine');
   const cj = $('Fetch Client Config 1').first().json;
   const client = Array.isArray(cj) ? (cj[0] || {}) : (cj || {});
   let thread = '';
@@ -96,13 +102,27 @@ MESSAGES_EXPR = """={{ (() => {
     /(^|\\n)(Vaani|Team)\\s*:/m.test(threadNorm) ||
     customerLineCount >= 2 ||
     crmSaysNotFirstTouch;
-  const continuityHint = hasAssistantInThread
+  const followStep = Number(lead.follow_up_step || 1) || 1;
+  // Be conservative: treat as ongoing unless this is clearly the very first assistant turn.
+  const explicitFirstTurn =
+    !hasAssistantInThread &&
+    stageRaw === 'new' &&
+    !bookedBrochure &&
+    followStep <= 1 &&
+    threadMsgCount <= 1 &&
+    customerLineCount <= 1;
+  const continuityHint = !explicitFirstTurn
     ? 'Ongoing conversation: either (a) the thread shows prior Vaani/Team replies or multiple customer lines, and/or (b) CRM says this lead is past first touch (stage is not new and/or a brochure was already sent). ' +
       'Do not repeat the opening intro (no Hi + I am Vaani from + project pitch + brochure teaser) unless they explicitly ask who you are or for the brochure. ' +
       'Reply directly to their latest message.\\n\\n'
     : '';
+  const firstTurnHint = explicitFirstTurn
+    ? 'First-touch rule: In the first line, introduce yourself once clearly (e.g., \"Main Vaani hoon, Sarthak Singapore Group se\"). ' +
+      'Then continue with project-specific help. Keep Hindi/Hinglish natural and grammatically correct.\\n\\n'
+    : '';
   const userText =
     continuityHint +
+    firstTurnHint +
     'Read the full conversation thread and the latest inbound message. Follow the system instructions (persona, project facts, tone, language). ' +
     'Prefer the thread over CRM snapshot when they disagree.\\n\\n' +
     '--- Conversation thread (oldest first) ---\\n' +
@@ -110,6 +130,9 @@ MESSAGES_EXPR = """={{ (() => {
     '\\n--- End thread ---\\n\\n' +
     'Optional CRM snapshot:\\n' +
     snapshot +
+    (String(lead.primary_project_name || '').trim()
+      ? '\\nProject handling rule: Primary project is already known as "' + String(lead.primary_project_name).trim() + '". Do NOT ask "which project are you interested in?". Continue on this project unless customer explicitly asks to switch projects.\\n'
+      : '') +
     '\\nLatest inbound message:\\n' +
     (msg || '(empty)') +
     '\\n\\nWrite exactly one WhatsApp reply: only the customer-visible message text (no JSON, no markdown). ' +
@@ -136,6 +159,135 @@ def patch_parse_node(w: dict) -> None:
         total += run(av["nodes"])
     if total == 0:
         raise SystemExit("Parse Enhanced Reply node not found")
+
+
+def patch_format_thread_node(w: dict) -> None:
+    """
+    Thread loader must recover prior conversation reliably.
+    Adds phone-based fallback lookup in `messages` and uses `timestamp` ordering for conversations.
+    """
+    marker = "[ivvlyn] phone fallback thread lookup"
+    snippet = (
+        "const lead = $('Rule-Based Scoring Engine').first().json;\n"
+        "const readRaw = $('Read Leads - Reply Detection').first().json;\n"
+        "const fromDb = Array.isArray(readRaw) ? (readRaw[0] || {}) : (readRaw || {});\n"
+        "const idKey = String(fromDb.id || lead.id || '').trim();\n"
+        "const textKey = String(fromDb.lead_id || lead.lead_id || '').trim();\n"
+        "const phoneKey = String(fromDb.phone || lead.phone || '').replace(/\\D/g, '').trim();\n"
+        "\n"
+        "if (!idKey && !textKey && !phoneKey) {\n"
+        "  return [{ json: { thread_transcript: '(no lead id — cannot load thread)', thread_message_count: 0 } }];\n"
+        "}\n"
+        "\n"
+        "const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n"
+        "const key = $env.SUPABASE_SERVICE_KEY;\n"
+        "const hdr = {\n"
+        "  apikey: key,\n"
+        "  Authorization: 'Bearer ' + key,\n"
+        "  Accept: 'application/json',\n"
+        "};\n"
+        "\n"
+        "function buildLines(rows) {\n"
+        "  const lines = [];\n"
+        "  const list = Array.isArray(rows) ? rows : [];\n"
+        "  for (const row of list) {\n"
+        "    let who = 'Customer';\n"
+        "    const dir = String(row.direction || '').toLowerCase();\n"
+        "    if (dir === 'outbound' || dir === 'out') {\n"
+        "      const st = String(row.sender_type || row.sender || '').toLowerCase();\n"
+        "      who = (st === 'vaani_ai' || st === 'automated') ? 'Vaani' : 'Team';\n"
+        "    }\n"
+        "    const text = String(row.message_body || row.content || row.message || '').trim().replace(/\\s+/g, ' ');\n"
+        "    if (text) lines.push({ t: row.created_at || row.timestamp || '', who, text });\n"
+        "  }\n"
+        "  return lines;\n"
+        "}\n"
+        "\n"
+        "function mergeDedupe(arrays) {\n"
+        "  const seen = new Set();\n"
+        "  const out = [];\n"
+        "  for (const arr of arrays) {\n"
+        "    for (const x of arr) {\n"
+        "      const k = (x.t || '') + '|' + x.who + '|' + x.text;\n"
+        "      if (seen.has(k)) continue;\n"
+        "      seen.add(k);\n"
+        "      out.push(x);\n"
+        "    }\n"
+        "  }\n"
+        "  out.sort((a, b) => String(a.t).localeCompare(String(b.t)));\n"
+        "  return out.map(x => x.who + ': ' + x.text);\n"
+        "}\n"
+        "\n"
+        "async function fetchMessages(pathSuffix) {\n"
+        "  try {\n"
+        "    return await this.helpers.httpRequest({\n"
+        "      method: 'GET',\n"
+        "      url: supabaseUrl + pathSuffix,\n"
+        "      headers: hdr,\n"
+        "      json: true,\n"
+        "    });\n"
+        "  } catch (e) {\n"
+        "    return [];\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "const selectMsg = '&select=sender_type,message_body,direction,created_at,lead_id&order=created_at.asc&limit=120';\n"
+        "const keys = [...new Set([idKey, textKey].filter(Boolean))];\n"
+        "const rowObjs = [];\n"
+        "\n"
+        "for (const k of keys) {\n"
+        "  const rows = await fetchMessages.call(this, '/rest/v1/messages?lead_id=eq.' + encodeURIComponent(k) + selectMsg);\n"
+        "  rowObjs.push(...buildLines(rows));\n"
+        "}\n"
+        "\n"
+        "// " + marker + "\n"
+        "if (!rowObjs.length && phoneKey) {\n"
+        "  const leadRows = await fetchMessages.call(this, '/rest/v1/leads?phone=eq.' + encodeURIComponent(phoneKey) + '&select=id,lead_id&limit=3');\n"
+        "  const altKeys = [];\n"
+        "  for (const lr of (Array.isArray(leadRows) ? leadRows : [])) {\n"
+        "    const a = String(lr.id || '').trim();\n"
+        "    const b = String(lr.lead_id || '').trim();\n"
+        "    if (a) altKeys.push(a);\n"
+        "    if (b) altKeys.push(b);\n"
+        "  }\n"
+        "  for (const k of [...new Set(altKeys)]) {\n"
+        "    const rows = await fetchMessages.call(this, '/rest/v1/messages?lead_id=eq.' + encodeURIComponent(k) + selectMsg);\n"
+        "    rowObjs.push(...buildLines(rows));\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "let lines = mergeDedupe([rowObjs]);\n"
+        "\n"
+        "if (!lines.length) {\n"
+        "  const convSelect = '&select=content,message,direction,sender,timestamp&order=timestamp.asc&limit=120';\n"
+        "  const convObjs = [];\n"
+        "  for (const k of keys) {\n"
+        "    try {\n"
+        "      const rows2 = await this.helpers.httpRequest({\n"
+        "        method: 'GET',\n"
+        "        url: supabaseUrl + '/rest/v1/conversations?lead_id=eq.' + encodeURIComponent(k) + convSelect,\n"
+        "        headers: hdr,\n"
+        "        json: true,\n"
+        "      });\n"
+        "      convObjs.push(...buildLines(rows2));\n"
+        "    } catch (e2) {}\n"
+        "  }\n"
+        "  lines = mergeDedupe([convObjs]);\n"
+        "}\n"
+        "\n"
+        "const thread = lines.length\n"
+        "  ? lines.join(String.fromCharCode(10))\n"
+        "  : '(no thread rows yet — first reply in session)';\n"
+        "\n"
+        "return [{ json: { thread_transcript: thread, thread_message_count: lines.length } }];\n"
+    )
+
+    for n in w.get("nodes", []):
+        if n.get("name") != "Format Thread for Claude":
+            continue
+        n.setdefault("parameters", {})["jsCode"] = snippet
+        return
+    raise SystemExit("Format Thread for Claude node not found")
 
 
 def _patch_claude_enhanced_in_node_list(nodes: list) -> int:
@@ -184,12 +336,108 @@ def patch_connections(w: dict) -> None:
     # Start the reply path immediately after scoring — no brochure upstream.
     con[rbs] = {"main": [[{"node": fmt, "type": "main", "index": 0}]]}
 
-    # After WhatsApp text: log + stage only. Do not run brochure fetch/send on this path (demo-safe).
+    # Demo-safe: after WhatsApp text, log only (no brochure branch load).
     con[send_wa] = {"main": [[{"node": log_out, "type": "main", "index": 0}]]}
+
+    # First-turn welcome path should also be logged for continuity.
+    if "Send WhatsApp to Lead" in con:
+        existing = con["Send WhatsApp to Lead"].get("main") or [[]]
+        b0 = existing[0] if existing else []
+        targets = {(x.get("node"), x.get("index")) for x in b0 if isinstance(x, dict)}
+        if (log_out, 0) not in targets:
+            b0.append({"node": log_out, "type": "main", "index": 0})
+        con["Send WhatsApp to Lead"] = {"main": [b0]}
 
     # Brochure branch must never feed Format Thread / Claude.
     con["Send Brochure via WhatsApp"] = {"main": [[{"node": noop, "type": "main", "index": 0}]]}
     con["Skip Brochure"] = {"main": [[{"node": noop, "type": "main", "index": 0}]]}
+
+
+def patch_send_brochure_node(w: dict) -> None:
+    """
+    Improve Drive link normalization and make tenant auth fallback robust for brochure sends.
+    """
+    for n in w.get("nodes", []):
+        if n.get("name") != "Send Brochure via WhatsApp":
+            continue
+        code = n.get("parameters", {}).get("jsCode")
+        if not isinstance(code, str):
+            raise SystemExit("Send Brochure via WhatsApp: missing jsCode")
+        # Prefer Clean Client Config when present, else Fetch Client Config 1.
+        code = code.replace(
+            "const cj = $('Fetch Client Config 1').first().json;",
+            "let cj = null;\n  try { cj = $('Clean Client Config').first().json; } catch (e) {}\n  if (!cj) { try { cj = $('Fetch Client Config 1').first().json; } catch (e2) { cj = null; } }",
+        )
+        # Support both ?id= and /file/d/<id>/ Drive URLs.
+        code = code.replace(
+            "const m = link.match(/[?&]id=([a-zA-Z0-9_-]+)/);",
+            "const m = link.match(/[?&]id=([a-zA-Z0-9_-]+)/) || link.match(/\\/file\\/d\\/([a-zA-Z0-9_-]+)/);",
+        )
+        n["parameters"]["jsCode"] = code
+        return
+    raise SystemExit("Send Brochure via WhatsApp node not found")
+
+
+def patch_welcome_salutation_prompt(w: dict) -> None:
+    """
+    First welcome message should use respectful salutation (Mr./Mrs./Ms.) when name exists.
+    """
+    for n in w.get("nodes", []):
+        if n.get("name") != "Claude - Generate Welcome Email":
+            continue
+        params = ((n.get("parameters") or {}).get("bodyParameters") or {}).get("parameters") or []
+        for par in params:
+            if par.get("name") != "messages":
+                continue
+            v = par.get("value")
+            if not isinstance(v, str):
+                continue
+            if "Salutation rule:" in v:
+                return
+            anchor = "TONE RULES:\\n"
+            inject = (
+                "Salutation rule: If customer name is known, start with respectful greeting using Mr./Mrs./Ms. + surname where possible "
+                "(example: Mr. Divekar). Do not use bare first-name greeting when surname exists.\\n\\n"
+            )
+            if anchor in v:
+                par["value"] = v.replace(anchor, anchor + inject, 1)
+            else:
+                par["value"] = v + "\\n\\n" + inject
+            return
+        return
+
+
+def patch_claude_api_generate_message_node(w: dict) -> None:
+    """
+    First WhatsApp welcome generator must use respectful salutation.
+    """
+    for n in w.get("nodes", []):
+        if n.get("name") != "Claude API - Generate Message":
+            continue
+        p = n.setdefault("parameters", {})
+        jb = p.get("jsonBody")
+        if not isinstance(jb, str):
+            raise SystemExit("Claude API - Generate Message: missing jsonBody")
+        if "Salutation rule:" in jb:
+            return
+        anchor = "\"\\n- Return ONLY the message text\""
+        inject = (
+            "\"\\n- Salutation rule: when name is available, greet respectfully using Mr./Mrs./Ms. + surname "
+            "(for example: Mr. Divekar). Avoid bare first-name greeting on first message\" +\n"
+            "          "
+        )
+        if anchor in jb:
+            jb = jb.replace(anchor, inject + anchor, 1)
+        else:
+            # Fallback append if workflow text changed.
+            jb = jb.replace(
+                "\"\\n- Ask only one question\" +\n          ",
+                "\"\\n- Ask only one question\" +\n          " + inject,
+                1,
+            )
+        p["jsonBody"] = jb
+        return
+    raise SystemExit("Claude API - Generate Message node not found")
 
 
 def patch_fetch_projects_client_id(w: dict) -> None:
@@ -230,6 +478,48 @@ def patch_log_outbound_on_error(w: dict) -> None:
             break
     else:
         raise SystemExit("Log Outbound Message node not found")
+
+
+def patch_log_outbound_payload(w: dict) -> None:
+    """
+    Log node should work for both enhanced-reply path and first-turn welcome path.
+    """
+    expr = """={{ (() => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function firstJson(node) {
+    try { return $(node).first().json || {}; } catch (e) { return {}; }
+  }
+  const row = firstJson('Read Leads - Reply Detection');
+  const lead = firstJson('Normalize Lead Data');
+  const persisted = firstJson('Persist Lead - Supabase');
+  const parsed = firstJson('Parse Enhanced Reply');
+  const prep = firstJson('Prepare WA Request');
+  const candidates = [
+    String(persisted.id || '').trim(),
+    String(row.id || '').trim(),
+    String(lead.id || '').trim(),
+    String(row.lead_id || '').trim(),
+    String(lead.lead_id || '').trim(),
+  ];
+  const leadKey = candidates.find((k) => UUID_RE.test(k)) || '';
+  const body = String(parsed.reply_text || prep.wa_message_text || '').trim();
+  return {
+    lead_id: leadKey || null,
+    channel: 'whatsapp',
+    sender_type: 'vaani_ai',
+    message_body: body,
+    direction: 'outbound',
+    provider_message_id: '',
+    created_at: $now.toISO()
+  };
+})() }}"""
+    for n in w.get("nodes", []):
+        if n.get("name") != "Log Outbound Message":
+            continue
+        p = n.setdefault("parameters", {})
+        p["jsonBody"] = expr
+        return
+    raise SystemExit("Log Outbound Message node not found")
 
 
 def patch_stage_calculator_brochure_refs(w: dict) -> None:
@@ -275,7 +565,19 @@ try {{
         c = n.get("parameters", {}).get("jsCode")
         if not isinstance(c, str):
             raise SystemExit("Stage Calculator: missing jsCode")
+        old_lead = "const lead = $('Rule-Based Scoring Engine').item.json;"
+        safe_lead = (
+            "let lead = {};\n"
+            "try {\n"
+            "  lead = $('Rule-Based Scoring Engine').first().json || {};\n"
+            "} catch (e) {\n"
+            "  lead = ($json && typeof $json === 'object') ? $json : {};\n"
+            "}"
+        )
+        if old_lead in c:
+            c = c.replace(old_lead, safe_lead)
         if marker in c:
+            n["parameters"]["jsCode"] = c
             return
         start = c.find("// brochure_sent must reflect")
         ret = c.find("return [{json:{")
@@ -302,23 +604,34 @@ def patch_lead_capture_whatsapp_send(w: dict) -> None:
         # This avoids Graph errors when $json.wa_phone_id is stale (common after changing client_id in docker).
         p["url"] = (
             "={{ 'https://graph.facebook.com/v18.0/' + "
-            "String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim() + "
+            "String($('Clean Client Config').first().json.whatsapp_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim() + "
             "'/messages' }}"
         )
         qparams = ((p.get("queryParameters") or {}).get("parameters")) or []
         for qp in qparams:
             if isinstance(qp, dict) and qp.get("name") == "access_token" and isinstance(qp.get("value"), str):
-                qp["value"] = "={{ String($('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\u0000-\\u001F\\u007F-\\u009F\\s]+/g, '') }}"
+                qp["value"] = (
+                    "={{ String($('Clean Client Config').first().json.whatsapp_access_token || "
+                    "$env.SSP_WA_TOKEN || $env.WA_TOKEN || '')"
+                    ".replace(/[\\u0000-\\u001F\\u007F-\\u009F\\s]+/g, '') }}"
+                )
         hdrs = ((p.get("headerParameters") or {}).get("parameters")) or []
         for h in hdrs:
             if isinstance(h, dict) and h.get("name") == "Authorization":
                 h["value"] = (
-                    "={{ ('Bearer ' + String($('Clean Client Config').first().json.whatsapp_access_token || '')"
+                    "={{ ('Bearer ' + String($('Clean Client Config').first().json.whatsapp_access_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '')"
                     ".replace(/[\\r\\n\\t \\u00a0]+/g, '')).trim() }}"
                 )
         p["jsonBody"] = (
             "={{ (function(){ "
-            "var msg = String($json.wa_message_text || ''); "
+            "var msg = String($json.wa_message_text || '').trim(); "
+            "if (msg && !/\\bvaani\\b/i.test(msg)) { "
+            "  var nm = String($json.name || $json.lead_name || '').trim(); "
+            "  var surname = ''; "
+            "  if (nm) { var parts = nm.split(/\\s+/); surname = parts[parts.length-1] || ''; } "
+            "  var who = surname ? ('Mr. ' + surname) : 'there'; "
+            "  msg = 'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' + msg; "
+            "} "
             "var inner = {}; inner.body = msg; "
             "var o = {}; o.messaging_product = 'whatsapp'; "
             "o.to = String($json.wa_to || '').replace(/\\D/g, ''); o.type = 'text'; o.text = inner; "
@@ -338,16 +651,26 @@ def patch_send_enhanced_wa_reply(w: dict) -> None:
     - jsonBody builds payload with inner.body (no adjacent `}}` in the expression). Return a plain object — with
       specifyBody=json, n8n serializes once; returning JSON.stringify(o) double-encodes and Meta gets invalid JSON.
     """
-    # Always prefer token + phone id from the fetched client config.
-    # This prevents mismatches when tenant/client_id changes during docker setup.
+    # Resolve tenant credentials robustly for this branch:
+    # Clean Client Config (when present) -> Fetch Client Config 1 -> env override.
     url_expr = (
-        "={{ 'https://graph.facebook.com/v18.0/' + "
-        "String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim() + "
-        "'/messages' }}"
+        "={{ (function(){ "
+        "var id=''; "
+        "try { id = String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim(); } catch (e) {} "
+        "if (!id) { try { var cj=$('Fetch Client Config 1').first().json; var c=Array.isArray(cj)?(cj[0]||{}):(cj||{}); id=String(c.whatsapp_phone_id || '').trim(); } catch (e2) {} } "
+        "if (!id) id = String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); "
+        "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
+        "})() }}"
     )
     auth_expr = (
-        "={{ ('Bearer ' + String($('Clean Client Config').first().json.whatsapp_access_token || '')"
-        ".replace(/[\\r\\n\\t \\u00a0]+/g, '')).trim() }}"
+        "={{ (function(){ "
+        "var t=''; "
+        "try { t = String($('Clean Client Config').first().json.whatsapp_access_token || '').trim(); } catch (e) {} "
+        "if (!t) { try { var cj=$('Fetch Client Config 1').first().json; var c=Array.isArray(cj)?(cj[0]||{}):(cj||{}); t=String(c.whatsapp_access_token || '').trim(); } catch (e2) {} } "
+        "if (!t) t = String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); "
+        "t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); "
+        "return 'Bearer ' + t; "
+        "})() }}"
     )
     json_body = (
         "={{ (function(){ "
@@ -356,7 +679,8 @@ def patch_send_enhanced_wa_reply(w: dict) -> None:
         "var to = raw.replace(/\\D/g, ''); "
         "if (to.length === 10) to = '91' + to; "
         "var msg = String($json.reply_text || '').trim(); "
-        "if (!msg) msg = 'Thanks for your message \\u2014 our team will reply shortly.'; "
+        "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
+        "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "
         "if (msg.length > 4096) msg = msg.substring(0, 4096); "
         "if (!to) throw new Error('wa_send_missing_to: set phone on lead or Extract Phone Number'); "
         "var inner = {}; inner.body = msg; "
@@ -432,6 +756,159 @@ def patch_extract_phone_number(w: dict) -> None:
         n["parameters"]["jsCode"] = c.replace(old, new, 1)
         return
     raise SystemExit("Extract Phone Number node not found")
+
+
+def patch_client_id_defaults(w: dict) -> None:
+    """
+    Remove hardcoded tenant UUID defaults from lead-capture path.
+    If incoming payload has no client_id, prefer env override (SSP_CLIENT_ID), else keep empty.
+    """
+    ssp_uuid = "370d4053-be24-4368-8f8b-68d8d9da4b03"
+    nld_done = False
+    pls_done = False
+    for n in w.get("nodes", []):
+        nm = n.get("name")
+        if nm == "Normalize Lead Data":
+            c = n.get("parameters", {}).get("jsCode")
+            if not isinstance(c, str):
+                raise SystemExit("Normalize Lead Data: missing jsCode")
+            new = (
+                "client_id: clean(item.client_id || body.client_id || $env.SSP_CLIENT_ID || "
+                "$env.CLIENT_ID || '" + ssp_uuid + "'),"
+            )
+            c = re.sub(r"client_id:\s*clean\([^\n]*\),", new, c, count=1)
+            n["parameters"]["jsCode"] = c
+            nld_done = True
+        elif nm == "Persist Lead - Supabase":
+            jb = n.get("parameters", {}).get("jsonBody")
+            if not isinstance(jb, str):
+                raise SystemExit("Persist Lead - Supabase: missing jsonBody")
+            new = (
+                "client_id: (($json.client_id || $env.SSP_CLIENT_ID || $env.CLIENT_ID || "
+                f"\"{ssp_uuid}\") + \"\").trim(),"
+            )
+            jb = re.sub(r"client_id:\s*\(\([^\n]*\)\s*\+\s*\"\"\)\.trim\(\),", new, jb, count=1)
+            n["parameters"]["jsonBody"] = jb
+            pls_done = True
+
+    if not nld_done:
+        raise SystemExit("Normalize Lead Data node not found")
+
+
+def patch_normalize_lead_data_context(w: dict) -> None:
+    """
+    Ensure Normalize Lead Data reads demo/meta webhook fields for name/project/budget so
+    downstream scoring + prompts do not lose ad-selected project context.
+    """
+    marker = "[ivvlyn] demo/meta context fields"
+    for n in w.get("nodes", []):
+        if n.get("name") != "Normalize Lead Data":
+            continue
+        c = (n.get("parameters") or {}).get("jsCode")
+        if not isinstance(c, str):
+            raise SystemExit("Normalize Lead Data: missing jsCode")
+        if marker in c:
+            return
+        if "const name = clean(" in c:
+            c = c.replace(
+                "const name = clean(\n"
+                "  item.name ||\n"
+                "  body.extra?.name ||\n"
+                "  body.name ||\n"
+                "  item.profile_name ||\n"
+                "  'Unknown'\n"
+                ") || 'Unknown';",
+                "const name = clean(\n"
+                "  item.name ||\n"
+                "  body.extra?.name ||\n"
+                "  body.name ||\n"
+                "  body.full_name ||\n"
+                "  item.profile_name ||\n"
+                "  'Unknown'\n"
+                ") || 'Unknown';\n"
+                f"// {marker}\n"
+                "const project = clean(\n"
+                "  item.primary_project_name ||\n"
+                "  item.property_interest ||\n"
+                "  body.primary_project_name ||\n"
+                "  body.property_interest ||\n"
+                "  body.project ||\n"
+                "  body.extra?.project ||\n"
+                "  ''\n"
+                ");\n"
+                "const budgetVal = clean(\n"
+                "  item.extracted_budget ||\n"
+                "  item.budget ||\n"
+                "  body.extracted_budget ||\n"
+                "  body.budget ||\n"
+                "  body.extra?.budget ||\n"
+                "  ''\n"
+                ");",
+                1,
+            )
+        c = c.replace(
+            "      budget: item.budget ?? null,",
+            "      budget: budgetVal || null,\n"
+            "      extracted_budget: budgetVal || null,",
+            1,
+        )
+        c = c.replace(
+            "      message,\n",
+            "      message,\n"
+            "      primary_project_name: project || null,\n"
+            "      property_interest: project || null,\n",
+            1,
+        )
+        n["parameters"]["jsCode"] = c
+        return
+    raise SystemExit("Normalize Lead Data node not found for context patch")
+    if not pls_done:
+        raise SystemExit("Persist Lead - Supabase node not found")
+
+
+def patch_get_assigned_salesperson_fallback(w: dict) -> None:
+    """
+    Remove 18 Avenue-specific env fallback in Get Assigned Salesperson.
+    """
+    for n in w.get("nodes", []):
+        if n.get("name") != "Get Assigned Salesperson":
+            continue
+        c = n.get("parameters", {}).get("jsCode")
+        if not isinstance(c, str):
+            raise SystemExit("Get Assigned Salesperson: missing jsCode")
+        c = c.replace("$env.E18AV_SALESPERSON_PHONE", "$env.SSP_SALESPERSON_PHONE")
+        n["parameters"]["jsCode"] = c
+        return
+    raise SystemExit("Get Assigned Salesperson node not found")
+
+
+def patch_edit_fields_defaults(w: dict) -> None:
+    """
+    Replace old 18A env keys/default name in Edit Fields with SSP/generic env-based values.
+    """
+    ssp_uuid = "370d4053-be24-4368-8f8b-68d8d9da4b03"
+    for n in w.get("nodes", []):
+        if n.get("name") != "Edit Fields":
+            continue
+        assigns = ((n.get("parameters") or {}).get("assignments") or {}).get("assignments") or []
+        for a in assigns:
+            nm = a.get("name")
+            if nm == "client_id":
+                a["value"] = (
+                    "={{ String($env.SSP_CLIENT_ID || $env.CLIENT_ID || '"
+                    + ssp_uuid
+                    + "').trim() }}"
+                )
+            elif nm == "wa_phone_id":
+                a["value"] = "={{ String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim() }}"
+            elif nm == "wa_token":
+                a["value"] = "={{ String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim() }}"
+            elif nm == "client_name":
+                # Hardcoded tenant label should match current rollout.
+                a["value"] = "Sarthak Singapore Group"
+        return
+    # Non-fatal: some workflow revisions may not contain this node.
+    return
 
 
 def patch_forward_workflow_urls(w: dict) -> None:
@@ -529,13 +1006,22 @@ def walk_jsonbody_pipeline_nodes(w: dict) -> dict:
 def main() -> None:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/wf-live.json")
     w = json.loads(path.read_text(encoding="utf-8"))
+    patch_client_id_defaults(w)
+    patch_normalize_lead_data_context(w)
+    patch_get_assigned_salesperson_fallback(w)
+    patch_edit_fields_defaults(w)
+    patch_format_thread_node(w)
     patch_parse_node(w)
     patch_extract_phone_number(w)
     patch_claude_enhanced_node(w)
     patch_connections(w)
+    patch_send_brochure_node(w)
+    patch_welcome_salutation_prompt(w)
+    patch_claude_api_generate_message_node(w)
     patch_fetch_projects_client_id(w)
     patch_brochure_on_error(w)
     patch_log_outbound_on_error(w)
+    patch_log_outbound_payload(w)
     patch_stage_calculator_brochure_refs(w)
     patch_lead_capture_whatsapp_send(w)
     patch_forward_workflow_urls(w)

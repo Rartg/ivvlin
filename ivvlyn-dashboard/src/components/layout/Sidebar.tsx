@@ -7,6 +7,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
+  Beaker,
   CalendarCheck2,
   House,
   Inbox,
@@ -34,6 +35,7 @@ const navItems: NavItem[] = [
   { label: "Messaging ops", href: "/dashboard/messaging", icon: Activity, adminOnly: true },
   { label: "Automation", href: "/dashboard/automation", icon: Webhook },
   { label: "Site Visits", href: "/dashboard/visits", icon: CalendarCheck2 },
+  { label: "API Testing", href: "/dashboard/api-testing", icon: Beaker },
   { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },
   { label: "CRM Sync", href: "/dashboard/crm-sync", icon: Workflow },
   { label: "Settings", href: "/dashboard/settings", icon: Settings, adminOnly: true },
