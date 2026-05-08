@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, ChevronDown, Sparkles } from "lucide-react";
+import { Bell, ChevronDown, LogOut, Sparkles } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import type { DashboardNotificationItem } from "@/app/api/dashboard/notifications/route";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Props = {
   clientName: string;
@@ -16,6 +17,7 @@ export default function Topbar({ clientName }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [items, setItems] = useState<DashboardNotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -49,6 +51,21 @@ export default function Topbar({ clientName }: Props) {
       else setItems([]);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+    } finally {
+      router.replace("/login");
+      router.refresh();
+      setLoggingOut(false);
     }
   }
 
@@ -154,6 +171,16 @@ export default function Topbar({ clientName }: Props) {
               </div>
             ) : null}
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3 text-[11px] font-medium text-[#d4d4d4] transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            <LogOut className="size-4" />
+            {loggingOut ? "Logging out..." : "Logout"}
+          </button>
 
           <div className="hidden h-8 w-px bg-white/[0.08] sm:block" />
 
