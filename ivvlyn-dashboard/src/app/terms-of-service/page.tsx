@@ -3,8 +3,9 @@ import LegalPageTemplate from "@/components/marketing/LegalPageTemplate";
 import { createMarketingMetadata } from "@/lib/marketing/seo";
 
 export const metadata: Metadata = createMarketingMetadata({
-  title: "Terms of Service | Ivvlin",
-  description: "Read Ivvlin's Terms of Service governing the use of our website and automation platform.",
+  title: "Terms of Service",
+  description:
+    "Ivvlin Terms of Service for our website and Vaani AI platform: acceptable use, intellectual property, liability limits, and how to reach us.",
   path: "/terms-of-service",
   keywords: ["terms of service ivvlin", "user agreement"],
 });

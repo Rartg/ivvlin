@@ -1,5 +1,17 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import LoginForm from "./LoginForm";
+import { createMarketingMetadata } from "@/lib/marketing/seo";
+
+export const metadata: Metadata = {
+  ...createMarketingMetadata({
+    title: "Client Login",
+    description:
+      "Sign in to your Ivvlin client dashboard to manage leads, conversations, site visits, and Vaani AI sales automation for your real estate business.",
+    path: "/login",
+  }),
+  robots: { index: false, follow: false },
+};
 
 export default async function LoginPage({
   searchParams,

@@ -3,7 +3,7 @@ import LegalPageTemplate from "@/components/marketing/LegalPageTemplate";
 import { createMarketingMetadata } from "@/lib/marketing/seo";
 
 export const metadata: Metadata = createMarketingMetadata({
-  title: "User Data Deletion | Ivvlin",
+  title: "User Data Deletion",
   description:
     "Request deletion of your Ivvlin account and associated personal data by following the process listed on this page.",
   path: "/user-data-deletion",

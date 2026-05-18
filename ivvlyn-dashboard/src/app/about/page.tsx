@@ -3,9 +3,9 @@ import MarketingHtmlPage from "@/components/marketing/MarketingHtmlPage";
 import { createMarketingMetadata } from "@/lib/marketing/seo";
 
 export const metadata: Metadata = createMarketingMetadata({
-  title: "About Ivvlin | AI Automation Agency India",
+  title: "About — AI Automation Agency India",
   description:
-    "Ivvlin is an AI automation agency founded by Harshit Divekar, building India's first human-like AI sales employees for real estate developers.",
+    "Ivvlin is an AI automation agency from India building AI employees for businesses. Meet the team behind Vaani — the AI sales employee for real estate.",
   path: "/about",
   keywords: ["Ivvlin AI agency Bhopal"],
 });

@@ -3,9 +3,9 @@ import LegalPageTemplate from "@/components/marketing/LegalPageTemplate";
 import { createMarketingMetadata } from "@/lib/marketing/seo";
 
 export const metadata: Metadata = createMarketingMetadata({
-  title: "Privacy Policy | Ivvlin",
+  title: "Privacy Policy",
   description:
-    "Read Ivvlin's Privacy Policy to understand what information we collect, how we use it, and your rights over your data.",
+    "Ivvlin Privacy Policy: what data we collect from Vaani and our website, how we use it, retention, security, and your rights. Contact founder@ivvlin.com.",
   path: "/privacy-policy",
   keywords: ["privacy policy ivvlin", "data privacy"],
 });

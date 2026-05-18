@@ -43,23 +43,29 @@ export function createMarketingMetadata({
     url: marketingOgImageUrl,
     width: 1200,
     height: 630,
+    type: "image/jpeg",
   };
+  const fullTitle = title.includes("| Ivvlin") ? title : `${title} | Ivvlin`;
+
   return {
-    title,
+    title: { absolute: fullTitle },
     description,
     keywords,
     alternates: { canonical },
     robots: marketingRobots,
     openGraph: {
-      title,
+      title: fullTitle,
       description,
       url: canonical,
       type: "website",
+      locale: "en_IN",
       images: [ogImage],
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      site: "@ivvlin",
+      creator: "@ivvlin",
+      title: fullTitle,
       description: twDesc,
       images: [marketingOgImageUrl],
     },
