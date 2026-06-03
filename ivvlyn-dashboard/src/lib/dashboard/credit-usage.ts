@@ -1,5 +1,6 @@
 import { endOfMonth, startOfMonth } from "date-fns";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 
 export type ClientCreditUsage = {
   used: number;
@@ -58,10 +59,7 @@ export async function fetchClientCreditUsage(
 
   const usedThisMonth = monthCount ?? 0;
   const totalLeads = totalCount ?? 0;
-  const limit =
-    typeof client?.lead_credit_limit === "number" && client.lead_credit_limit > 0
-      ? client.lead_credit_limit
-      : DEFAULT_LEAD_CREDIT_LIMIT;
+  const limit = resolveLeadCreditLimit(client?.lead_credit_limit);
   const extraThisMonth = Math.max(usedThisMonth - limit, 0);
   const used = usedThisMonth;
   const pctUsed = formatPct(usedThisMonth, limit);

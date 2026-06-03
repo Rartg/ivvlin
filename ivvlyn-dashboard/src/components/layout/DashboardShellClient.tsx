@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Sidebar from "@/components/layout/Sidebar";
 import Topbar from "@/components/layout/Topbar";
 
 type Props = {
+  clientId: string | null;
   clientName: string;
   planName?: string;
   creditsUsed?: number;
@@ -19,38 +20,76 @@ type Props = {
 };
 
 export default function DashboardShellClient({
-  clientName,
-  planName = "Premium Plan",
-  creditsUsed = 0,
-  creditsLimit = 200,
-  totalLeads = 0,
-  inboxUnread = 0,
-  extraLeadsThisMonth = 0,
-  usagePercent = 0,
-  usageAlert = "none",
+  clientId,
+  clientName: initialClientName,
+  planName: initialPlanName = "Premium Plan",
+  creditsUsed: initialCreditsUsed = 0,
+  creditsLimit: initialCreditsLimit = 200,
+  totalLeads: initialTotalLeads = 0,
+  inboxUnread: initialInboxUnread = 0,
+  extraLeadsThisMonth: initialExtra = 0,
+  usagePercent: initialPct = 0,
+  usageAlert: initialAlert = "none",
   children,
 }: Props) {
   const pathname = usePathname();
   const isFullBleedPage =
     pathname?.startsWith("/dashboard/conversations") || pathname?.startsWith("/dashboard/leads");
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [clientName, setClientName] = useState(initialClientName);
+  const [planName, setPlanName] = useState(initialPlanName);
+  const [creditsUsed, setCreditsUsed] = useState(initialCreditsUsed);
+  const [creditsLimit, setCreditsLimit] = useState(initialCreditsLimit);
+  const [totalLeads, setTotalLeads] = useState(initialTotalLeads);
+  const [inboxUnread, setInboxUnread] = useState(initialInboxUnread);
+  const [extraLeadsThisMonth, setExtraLeadsThisMonth] = useState(initialExtra);
+  const [usagePercent, setUsagePercent] = useState(initialPct);
+  const [usageAlert, setUsageAlert] = useState(initialAlert);
+
+  useEffect(() => {
+    if (!clientId) return;
+    let cancelled = false;
+    fetch("/api/dashboard/shell", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok) return;
+        if (data.clientName) setClientName(data.clientName);
+        if (data.planName) setPlanName(data.planName);
+        if (typeof data.creditsUsed === "number") setCreditsUsed(data.creditsUsed);
+        if (typeof data.creditsLimit === "number") setCreditsLimit(data.creditsLimit);
+        if (typeof data.totalLeads === "number") setTotalLeads(data.totalLeads);
+        if (typeof data.inboxUnread === "number") setInboxUnread(data.inboxUnread);
+        if (typeof data.extraLeadsThisMonth === "number") setExtraLeadsThisMonth(data.extraLeadsThisMonth);
+        if (typeof data.usagePercent === "number") setUsagePercent(data.usagePercent);
+        if (data.usageAlert) setUsageAlert(data.usageAlert);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
+  const shell = (
+    <Sidebar
+      clientName={clientName}
+      planName={planName}
+      creditsUsed={creditsUsed}
+      creditsLimit={creditsLimit}
+      totalLeads={totalLeads}
+      inboxUnread={inboxUnread}
+      extraLeadsThisMonth={extraLeadsThisMonth}
+      usagePercent={usagePercent}
+      usageAlert={usageAlert}
+      mobileOpen={mobileNavOpen}
+      onCloseMobile={() => setMobileNavOpen(false)}
+    />
+  );
 
   if (isFullBleedPage) {
     return (
       <div className="h-screen overflow-hidden bg-black text-white">
-        <Sidebar
-          clientName={clientName}
-          planName={planName}
-          creditsUsed={creditsUsed}
-          creditsLimit={creditsLimit}
-          totalLeads={totalLeads}
-          inboxUnread={inboxUnread}
-          extraLeadsThisMonth={extraLeadsThisMonth}
-          usagePercent={usagePercent}
-          usageAlert={usageAlert}
-          mobileOpen={mobileNavOpen}
-          onCloseMobile={() => setMobileNavOpen(false)}
-        />
+        {shell}
         <div className="flex h-full min-h-0 flex-col overflow-hidden lg:pl-[220px]">
           <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
           <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
@@ -61,19 +100,7 @@ export default function DashboardShellClient({
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <Sidebar
-        clientName={clientName}
-        planName={planName}
-        creditsUsed={creditsUsed}
-        creditsLimit={creditsLimit}
-        totalLeads={totalLeads}
-        inboxUnread={inboxUnread}
-        extraLeadsThisMonth={extraLeadsThisMonth}
-        usagePercent={usagePercent}
-        usageAlert={usageAlert}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-      />
+      {shell}
       <div className="flex min-h-screen min-w-0 flex-col lg:pl-[220px]">
         <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 sm:py-8">{children}</main>

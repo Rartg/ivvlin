@@ -7,6 +7,7 @@ import {
 } from "date-fns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import { istMonthKey } from "@/lib/site-visits/ist-time";
 
 export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
@@ -156,10 +157,7 @@ export async function fetchLeadCreditsReport(
   const subscriptionStartRaw =
     client?.billing_cycle_start ?? client?.created_at ?? now.toISOString();
   const subscriptionStart = startOfMonth(new Date(subscriptionStartRaw));
-  const monthlyLimit =
-    typeof client?.lead_credit_limit === "number" && client.lead_credit_limit > 0
-      ? client.lead_credit_limit
-      : MONTHLY_LEAD_CREDIT_LIMIT;
+  const monthlyLimit = resolveLeadCreditLimit(client?.lead_credit_limit);
   const planName = "Premium Plan";
 
   const [{ data: leadRows }, { data: visitRows }] = await Promise.all([

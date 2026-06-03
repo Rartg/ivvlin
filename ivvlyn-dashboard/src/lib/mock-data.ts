@@ -5,6 +5,7 @@ export type DashboardStat = {
   trend: string;
   trendUp: boolean;
   valueColor?: string;
+  href?: string;
   /** Normalized 0–1 heights for mini chart (7 points typical). */
   sparkline?: number[];
   /** SVG stroke for sparkline. */

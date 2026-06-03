@@ -5,6 +5,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ["lucide-react", "framer-motion", "recharts", "date-fns"],
+  },
   /** Hide the floating “N” dev route indicator (bottom-left) in development */
   devIndicators: false,
   async redirects() {

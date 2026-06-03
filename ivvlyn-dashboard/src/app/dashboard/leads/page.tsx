@@ -14,6 +14,8 @@ import {
 
 type LeadsFilterKey = PipelineBucket | "all" | "cold";
 
+export const dynamic = "force-dynamic";
+
 export default async function LeadsPage({
   searchParams,
 }: {

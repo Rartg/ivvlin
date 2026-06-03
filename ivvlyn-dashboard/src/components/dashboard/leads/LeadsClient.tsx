@@ -6,6 +6,7 @@ import { MessageCircle } from "lucide-react";
 import type { Lead, Channel } from "@/lib/types";
 import {
   classifyLeadBucket,
+  parseLeadsBucketParam,
   PIPELINE_BUCKET_LABEL,
   PIPELINE_BUCKET_STYLE,
   type PipelineBucket,
@@ -142,14 +143,23 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
     router.replace(qs ? `/dashboard/leads?${qs}` : "/dashboard/leads", { scroll: false });
   }
 
-  const [filter, setFilterState] = useState<FilterKey>(initialBucket);
+  const filterFromUrl = useMemo((): FilterKey => {
+    const bucket = parseLeadsBucketParam(searchParams.get("bucket") ?? undefined);
+    if (bucket) return bucket;
+    if (searchParams.get("filter")?.trim().toLowerCase() === "cold") return "cold";
+    const fromFilter = parseLeadsBucketParam(searchParams.get("filter") ?? undefined);
+    if (fromFilter) return fromFilter;
+    return initialBucket;
+  }, [searchParams, initialBucket]);
+
+  const [filter, setFilterState] = useState<FilterKey>(filterFromUrl);
   const [channelFilter, setChannelFilter] = useState<ChannelKey>("all");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    setFilterState(initialBucket);
-  }, [initialBucket]);
+    setFilterState(filterFromUrl);
+  }, [filterFromUrl]);
 
   function onFilterClick(next: FilterKey) {
     setFilterState(next);

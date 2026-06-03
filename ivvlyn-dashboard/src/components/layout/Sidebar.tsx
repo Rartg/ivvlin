@@ -113,6 +113,7 @@ export default function Sidebar({
               <Link
                 key={item.label}
                 href={item.href}
+                prefetch
                 onClick={onCloseMobile}
                 className="group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] text-[#737373] transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
               >

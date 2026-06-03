@@ -70,6 +70,17 @@ def _patch_demo_followup_stages(w: dict) -> dict:
     return mod.patch_demo_followup_stages(w)
 
 
+def _patch_vaani_engagement_gate(w: dict) -> dict:
+    """CTWA allowlist + vaani_managed cohort; legacy inbound stays silent."""
+    path = ROOT / "scripts" / "patch_vaani_engagement_gate.py"
+    spec = importlib.util.spec_from_file_location("patch_vaani_engagement_gate", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_vaani_engagement_gate.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_vaani_engagement_gate(w)
+
+
 def _patch_interakt_integration(w: dict) -> dict:
     """Interakt inbound webhook + dual-provider outbound send (Graph or Interakt API)."""
     path = ROOT / "scripts" / "patch_interakt_integration.py"
@@ -1343,6 +1354,7 @@ def main() -> None:
     w = walk_jsonbody_pipeline_nodes(w)
     patch_send_enhanced_wa_reply(w)
     w = _patch_interakt_integration(w)
+    w = _patch_vaani_engagement_gate(w)
     w = _patch_followup_whatsapp_only(w)
     w = _patch_whatsapp_templates(w)
     w = _patch_welcome_first_touch(w)

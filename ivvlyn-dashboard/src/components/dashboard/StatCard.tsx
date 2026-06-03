@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import type { DashboardStat } from "@/lib/mock-data";
 
@@ -9,10 +10,14 @@ type Props = {
   delay?: number;
 };
 
-function useCountUp(target: number, durationMs = 1200) {
+function useCountUp(target: number, durationMs = 600) {
   const [value, setValue] = useState(0);
 
   useEffect(() => {
+    if (target <= 0) {
+      setValue(0);
+      return;
+    }
     let frame = 0;
     const totalFrames = Math.max(1, Math.round((durationMs / 1000) * 60));
     const timer = setInterval(() => {
@@ -48,13 +53,8 @@ export default function StatCard({ stat, delay = 0 }: Props) {
   const line = stat.sparkline?.length ? sparkPath(stat.sparkline) : "";
   const stroke = stat.sparkColor ?? (stat.trendUp ? "#34d399" : "#f87171");
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: "easeOut", delay }}
-      className="rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#333]"
-    >
+  const inner = (
+    <>
       <p className="text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]">{stat.label}</p>
       <p className="mt-2 text-[42px] font-light leading-none text-white" style={{ color: stat.valueColor ?? "#FFFFFF" }}>
         {valueText}
@@ -68,11 +68,7 @@ export default function StatCard({ stat, delay = 0 }: Props) {
         </defs>
         {line ? (
           <>
-            <path
-              d={`${line} L 120 36 L 0 36 Z`}
-              fill={`url(#g-${gradId})`}
-              stroke="none"
-            />
+            <path d={`${line} L 120 36 L 0 36 Z`} fill={`url(#g-${gradId})`} stroke="none" />
             <path d={line} stroke={stroke} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
           </>
         ) : (
@@ -82,6 +78,25 @@ export default function StatCard({ stat, delay = 0 }: Props) {
       <p className="mt-2 text-[11px] leading-snug text-[#9a9a9a]" style={{ color: stat.trendUp ? "#6ee7b7" : "#fca5a5" }}>
         {stat.trend}
       </p>
+    </>
+  );
+
+  const className =
+    "block rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#333]";
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2, ease: "easeOut", delay: Math.min(delay, 0.12) }}
+    >
+      {stat.href ? (
+        <Link href={stat.href} prefetch className={`${className} cursor-pointer`}>
+          {inner}
+        </Link>
+      ) : (
+        <div className={className}>{inner}</div>
+      )}
     </motion.div>
   );
 }

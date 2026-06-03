@@ -388,7 +388,7 @@ export async function fetchLiveDashboardOverview(
       .select(CONVERSATIONS_LIST_SELECT)
       .eq("client_id", clientId)
       .order("timestamp", { ascending: false, nullsFirst: false })
-      .limit(800),
+      .limit(350),
     db
       .from("conversations")
       .select("lead_id, direction, metadata, timestamp")
@@ -588,6 +588,7 @@ export async function fetchLiveDashboardOverview(
       trend: "Score ≥ 70",
       trendUp: true,
       valueColor: "#FF6B35",
+      href: "/dashboard/leads?bucket=hot",
       sparkline: sparklineToward(hotLeads ?? 0),
       sparkColor: "#fb923c",
     },

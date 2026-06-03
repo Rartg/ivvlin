@@ -35,8 +35,8 @@ export default async function ClientHomePage() {
       <VaaniHeroCard briefingItems={live.briefingItems} delay={0} />
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {live.stats.map((stat, index) => (
-          <StatCard key={stat.label} stat={stat} delay={0.08 * (index + 1)} />
+        {live.stats.map((stat) => (
+          <StatCard key={stat.label} stat={stat} delay={0} />
         ))}
       </section>
 
@@ -45,24 +45,25 @@ export default async function ClientHomePage() {
           pipeline={live.pipeline}
           conversionRate={live.conversionRate}
           conversionTrend={live.conversionTrend}
-          delay={0.16}
+          delay={0}
         />
-        <LiveInbox leads={live.leads} delay={0.24} />
+        <LiveInbox leads={live.leads} delay={0} />
       </div>
 
-      <SiteVisitsTable visits={live.siteVisits} delay={0.32} />
+      <SiteVisitsTable visits={live.siteVisits} delay={0} />
 
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
-        <LeadSources sources={live.leadSources} delay={0.4} />
-        <AIActivity activity={live.aiActivity} delay={0.48} />
-        <CRMSync crmSync={live.crmSync} delay={0.56} />
+        <LeadSources sources={live.leadSources} delay={0} />
+        <AIActivity activity={live.aiActivity} delay={0} />
+        <CRMSync crmSync={live.crmSync} delay={0} />
       </div>
 
-      <ActivityTimeline items={live.activities} delay={0.64} />
+      <ActivityTimeline items={live.activities} delay={0} />
 
       <div className="flex justify-end">
         <Link
-          href="/dashboard/leads?filter=hot"
+          href="/dashboard/leads?bucket=hot"
+          prefetch
           className="inline-flex h-9 items-center rounded-md border border-[#6C5CE7] bg-transparent px-4 text-[12px] text-white transition-colors hover:bg-[#6C5CE7]"
         >
           View Hot Leads
