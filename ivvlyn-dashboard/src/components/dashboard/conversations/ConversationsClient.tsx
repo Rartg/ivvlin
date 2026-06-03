@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Settings2, Star } from "lucide-react";
 import type { Channel } from "@/lib/types";
@@ -12,15 +11,16 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { isLatestConversationResolved, leadNeedsReply } from "@/lib/inbox/lead-filters";
 import { cn } from "@/lib/utils";
-import type { MessagingInsights } from "@/lib/inbox/messaging-insights";
-import type { OutboundJobQueueCounts } from "@/lib/inbox/messaging-queue-counts";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
+import RelativeTime from "@/components/ui/relative-time";
 
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 export { parseInboxFilter, buildConversationsPath } from "@/lib/conversations/inbox-filter";
 
 type LeadThreadListItem = {
   lead_id: string;
+  /** `leads.id` uuid for n8n `messages` live subscription */
+  lead_uuid?: string | null;
   lead_name: string | null;
   phone: string | null;
   email: string | null;
@@ -47,8 +47,6 @@ type Props = {
   team: TeamMember[];
   currentUserId: string | null;
   inboxFilter: InboxQueueFilter;
-  /** Server-provided queue + lag + webhook/dead samples (service role + tenant). */
-  messagingInsights?: MessagingInsights | null;
 };
 
 const CHANNEL_OPTIONS = [
@@ -59,11 +57,7 @@ const CHANNEL_OPTIONS = [
 
 const QUEUE_CHIPS: { value: InboxQueueFilter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "unassigned", label: "Unassigned" },
-  { value: "mine", label: "Mine" },
   { value: "pinned", label: "Pinned" },
-  { value: "open", label: "Open" },
-  { value: "resolved", label: "Resolved" },
   { value: "unread", label: "Unread" },
   { value: "human", label: "Human" },
   { value: "automation", label: "AI" },
@@ -72,12 +66,11 @@ const QUEUE_CHIPS: { value: InboxQueueFilter; label: string }[] = [
 export default function ConversationsClient({
   clientId,
   items,
-  activeLeadId,
+  activeLeadId: initialActiveLeadId,
   threadMessages,
   team,
   currentUserId,
   inboxFilter,
-  messagingInsights = null,
 }: Props) {
   const router = useRouter();
 
@@ -85,37 +78,15 @@ export default function ConversationsClient({
   const [query, setQuery] = useState("");
   const [channelTab, setChannelTab] = useState<"all" | "whatsapp" | "instagram">("all");
   const [queueFilter, setQueueFilter] = useState<InboxQueueFilter>(inboxFilter);
-  const [activeId, setActiveId] = useState<string | null>(activeLeadId);
+  const [activeId, setActiveId] = useState<string | null>(initialActiveLeadId);
   const [threadByLead, setThreadByLead] = useState<Record<string, ThreadMessage[]>>(() =>
-    activeLeadId ? { [activeLeadId]: threadMessages } : {}
+    initialActiveLeadId ? { [initialActiveLeadId]: threadMessages } : {}
   );
   const [loadingThread, setLoadingThread] = useState(false);
-  const [liveInsights, setLiveInsights] = useState<MessagingInsights | null>(() => messagingInsights ?? null);
   const [deepSearchLeadIds, setDeepSearchLeadIds] = useState<Set<string> | null>(null);
   const [searchingHistory, setSearchingHistory] = useState(false);
-  const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(activeLeadId));
+  const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(initialActiveLeadId));
   const [showMobileTeamPanel, setShowMobileTeamPanel] = useState(false);
-
-  useEffect(() => {
-    setLiveInsights(messagingInsights ?? null);
-  }, [messagingInsights]);
-
-  const refreshMessagingInsights = useCallback(async () => {
-    if (clientId === "demo-client" || !currentUserId) return;
-    const res = await fetch("/api/inbox/messaging-insights", { credentials: "include" });
-    const d = (await res.json().catch(() => ({}))) as { ok?: boolean; insights?: MessagingInsights };
-    if (res.ok && d.ok && d.insights) setLiveInsights(d.insights);
-  }, [clientId, currentUserId]);
-
-  useEffect(() => {
-    if (clientId === "demo-client" || !currentUserId) return;
-    const id = window.setInterval(() => void refreshMessagingInsights(), 45_000);
-    const t0 = window.setTimeout(() => void refreshMessagingInsights(), 8_000);
-    return () => {
-      window.clearInterval(id);
-      window.clearTimeout(t0);
-    };
-  }, [clientId, currentUserId, refreshMessagingInsights]);
 
   useEffect(() => {
     setListItems(items);
@@ -157,12 +128,28 @@ export default function ConversationsClient({
   }, [inboxFilter]);
 
   useEffect(() => {
-    setActiveId(activeLeadId);
-    setShowMobileThread(Boolean(activeLeadId));
-    if (activeLeadId) {
-      setThreadByLead((prev) => ({ ...prev, [activeLeadId]: threadMessages }));
+    setActiveId(initialActiveLeadId);
+    setShowMobileThread(Boolean(initialActiveLeadId));
+    if (initialActiveLeadId) {
+      setThreadByLead((prev) => ({ ...prev, [initialActiveLeadId]: threadMessages }));
     }
-  }, [activeLeadId, threadMessages]);
+  }, [initialActiveLeadId, threadMessages]);
+
+  const refreshActiveThread = useCallback(async () => {
+    if (!activeId || clientId === "demo-client") return;
+    const res = await fetch(`/api/inbox/thread?leadId=${encodeURIComponent(activeId)}`, {
+      credentials: "include",
+    });
+    const d = (await res.json().catch(() => ({}))) as { ok?: boolean; messages?: ThreadMessage[] };
+    if (!res.ok || !d.ok || !Array.isArray(d.messages)) return;
+    setThreadByLead((prev) => ({ ...prev, [activeId]: d.messages! }));
+  }, [activeId, clientId]);
+
+  useEffect(() => {
+    if (!activeId || clientId === "demo-client") return;
+    const id = window.setInterval(() => void refreshActiveThread(), 2000);
+    return () => window.clearInterval(id);
+  }, [activeId, clientId, refreshActiveThread]);
 
   useEffect(() => {
     if (clientId === "demo-client" || !currentUserId) return;
@@ -202,7 +189,30 @@ export default function ConversationsClient({
     });
   }, [listItems, query, channelTab, queueFilter, currentUserId, deepSearchLeadIds]);
 
-  const active = listItems.find((i) => i.lead_id === activeId) ?? null;
+  const activeLead =
+    listItems.find((i) => i.lead_id === activeId) ??
+    (activeId
+      ? {
+          lead_id: activeId,
+          lead_uuid: null,
+          lead_name: "Lead",
+          phone: null,
+          email: null,
+          channel: "whatsapp" as Channel,
+          preview: null,
+          created_at: new Date().toISOString(),
+          score: null,
+          mode: "ai" as const,
+          assigned_to_user_id: null,
+          inbox_starred: false,
+          first_response_due_at: null,
+          inbox_locked_until: null,
+          inbox_locked_by: null,
+          last_customer_message_at: null,
+          last_agent_response_at: null,
+          latest_conversation_status: null,
+        }
+      : null);
   const activeThread = activeId ? threadByLead[activeId] ?? [] : [];
 
   function navigateFilter(next: InboxQueueFilter) {
@@ -262,109 +272,12 @@ export default function ConversationsClient({
     router.refresh();
   }
 
-  const qc: OutboundJobQueueCounts | null = liveInsights?.counts ?? null;
-  const lagSec = liveInsights?.pending_lag_seconds;
-  const avgSendSec = liveInsights?.avg_enqueue_to_sent_seconds ?? null;
-  const p95SendSec = liveInsights?.p95_enqueue_to_sent_seconds ?? null;
-  const deliveryFreshSec = liveInsights?.delivery_status_freshness_seconds ?? null;
-  const queueAttention =
-    qc &&
-    (qc.failed > 0 ||
-      qc.dead > 0 ||
-      qc.pending > 15 ||
-      qc.processing > 5 ||
-      (typeof lagSec === "number" && lagSec > 120) ||
-      (typeof p95SendSec === "number" && p95SendSec > 25));
-
   return (
-    <div className="flex h-[calc(100dvh)] max-h-[calc(100dvh)] w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
-      {qc ? (
-        <div
-          className={`mb-3 shrink-0 rounded-xl border px-3 py-2.5 text-[11px] ${
-            queueAttention
-              ? "border-amber-700/40 bg-amber-500/10 text-amber-100/90 backdrop-blur-xl"
-              : "border-white/10 bg-white/5 text-[#c2c2c2] backdrop-blur-xl"
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className={queueAttention ? "font-medium text-amber-50/95" : "text-[#ccc]"}>Outbound queue</span>
-            <span>
-              pending <strong className="font-medium text-white">{qc.pending}</strong>
-            </span>
-            <span>
-              processing <strong className="font-medium text-white">{qc.processing}</strong>
-            </span>
-            <span>
-              failed <strong className="font-medium text-white">{qc.failed}</strong>
-            </span>
-            <span>
-              dead <strong className="font-medium text-white">{qc.dead}</strong>
-            </span>
-            {typeof lagSec === "number" ? (
-              <span title="Age of oldest pending job">
-                lag <strong className="font-medium text-white">{lagSec}s</strong>
-              </span>
-            ) : (
-              <span className="text-[#666]">lag —</span>
-            )}
-            {typeof avgSendSec === "number" ? (
-              <span title="Average enqueue to sent (recent sample)">
-                avg send <strong className="font-medium text-white">{avgSendSec}s</strong>
-              </span>
-            ) : (
-              <span className="text-[#666]">avg send —</span>
-            )}
-            {typeof p95SendSec === "number" ? (
-              <span title="95th percentile enqueue to sent (recent sample)">
-                p95 send <strong className="font-medium text-white">{p95SendSec}s</strong>
-              </span>
-            ) : (
-              <span className="text-[#666]">p95 send —</span>
-            )}
-            {typeof deliveryFreshSec === "number" ? (
-              <span title="Age of most recent delivery status update">
-                status freshness <strong className="font-medium text-white">{deliveryFreshSec}s</strong>
-              </span>
-            ) : (
-              <span className="text-[#666]">status freshness —</span>
-            )}
-            <Link
-              href="/dashboard/messaging"
-              className="ml-auto rounded-lg border border-violet-900/40 bg-violet-950/20 px-2.5 py-1 text-[10px] text-violet-200/90 hover:border-violet-700/50 hover:bg-violet-950/35"
-            >
-              DLQ &amp; webhooks
-            </Link>
-          </div>
-          {liveInsights &&
-          (liveInsights.recent_failed.length > 0 ||
-            liveInsights.webhook_events_24h.some((w) => w.outcome !== "ok")) ? (
-            <details className="mt-2 border-t border-[#2a2a2a] pt-2 text-[10px] text-[#aaa]">
-              <summary className="cursor-pointer text-[#888]">Recent failures &amp; webhook skips</summary>
-              <ul className="mt-1 space-y-1 font-mono">
-                {liveInsights.recent_failed.slice(0, 4).map((j) => (
-                  <li key={j.id}>
-                    job {j.id.slice(0, 8)}… lead {j.lead_id}{" "}
-                    {j.last_error ? <span className="text-amber-200/90">— {j.last_error.slice(0, 120)}</span> : null}
-                  </li>
-                ))}
-                {liveInsights.webhook_events_24h
-                  .filter((w) => w.outcome !== "ok")
-                  .slice(0, 6)
-                  .map((w) => (
-                    <li key={w.id}>
-                      {w.source} {w.event_kind} ({w.outcome})
-                      {w.error_message ? ` — ${w.error_message.slice(0, 80)}` : ""}
-                    </li>
-                  ))}
-              </ul>
-            </details>
-          ) : null}
-        </div>
-      ) : null}
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden sm:gap-4 lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
         <aside
           className={cn(
-            "flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
+            "flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
             showMobileThread ? "hidden lg:flex" : "flex"
           )}
         >
@@ -404,9 +317,9 @@ export default function ConversationsClient({
 
             <div>
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
-                Inbox
+                Filter
               </div>
-              <div className="flex max-h-[72px] flex-wrap gap-1.5 overflow-y-auto pr-0.5 [-ms-overflow-style:none] [scrollbar-width:thin]">
+              <div className="flex flex-wrap gap-1.5">
                 {QUEUE_CHIPS.map(({ value, label }) => (
                   <button
                     key={value}
@@ -463,7 +376,7 @@ export default function ConversationsClient({
                         ) : null}
                       </div>
                       <div className="whitespace-nowrap text-[11px] text-[#888]">
-                        {typeof i.score === "number" ? i.score : "—"}
+                        <RelativeTime at={i.created_at} />
                       </div>
                     </div>
                     <div className="mt-1 truncate text-[12px] text-[#777]">{i.preview ?? "—"}</div>
@@ -474,9 +387,14 @@ export default function ConversationsClient({
           </ScrollArea>
         </aside>
 
-        <div className={cn("min-h-0 flex-col gap-2 sm:gap-4 lg:flex lg:flex-row lg:gap-4", showMobileThread ? "flex" : "hidden lg:flex")}>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
-            <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5 lg:hidden">
+        <div
+          className={cn(
+            "flex h-full min-h-0 min-w-0 flex-col overflow-hidden gap-2 sm:gap-4 lg:flex-row lg:gap-4",
+            showMobileThread ? "flex" : "hidden lg:flex",
+          )}
+        >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-2 py-1.5 lg:hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -497,31 +415,32 @@ export default function ConversationsClient({
                 Actions
               </button>
             </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ConversationThread
               clientId={clientId}
               lead={
-                active
+                activeLead
                   ? {
-                      lead_id: active.lead_id,
-                      lead_name: active.lead_name,
-                      phone: active.phone,
-                      email: active.email,
-                      channel: active.channel,
-                      last_customer_message_at: active.last_customer_message_at,
+                      lead_id: activeLead.lead_id,
+                      lead_uuid: activeLead.lead_uuid ?? null,
+                      lead_name: activeLead.lead_name,
+                      phone: activeLead.phone,
+                      email: activeLead.email,
+                      channel: activeLead.channel,
+                      last_customer_message_at: activeLead.last_customer_message_at,
                     }
                   : null
               }
               messages={activeThread}
-              mode={active?.mode ?? "ai"}
+              mode={activeLead?.mode ?? "ai"}
               loading={loadingThread}
               onMessageSent={(leadId, preview) => {
                 setListItems((prev) => prev.map((x) => (x.lead_id === leadId ? { ...x, preview } : x)));
               }}
-              onMessagingActivity={() => void refreshMessagingInsights()}
               onLeadPatched={(patch) => {
                 setListItems((prev) =>
                   prev.map((x) =>
-                    x.lead_id === active?.lead_id
+                    x.lead_id === activeLead?.lead_id
                       ? {
                           ...x,
                           ...(patch.mode ? { mode: patch.mode } : {}),
@@ -532,23 +451,24 @@ export default function ConversationsClient({
               }}
               onLeadUpdated={refreshLeadData}
             />
+            </div>
           </div>
-          <div className="hidden w-full shrink-0 lg:block lg:w-[300px] lg:min-h-0">
+          <div className="hidden min-h-0 shrink-0 lg:block lg:w-[300px] lg:min-h-0">
             <InboxTeamPanel
               clientId={clientId}
-              leadId={active?.lead_id ?? null}
+              leadId={activeLead?.lead_id ?? null}
               currentUserId={currentUserId}
               team={team}
-              assignedToUserId={active?.assigned_to_user_id ?? null}
-              inboxStarred={active?.inbox_starred ?? false}
-              latestConversationStatus={active?.latest_conversation_status ?? null}
-              firstResponseDueAt={active?.first_response_due_at ?? null}
-              inboxLockedUntil={active?.inbox_locked_until ?? null}
-              inboxLockedBy={active?.inbox_locked_by ?? null}
+              assignedToUserId={activeLead?.assigned_to_user_id ?? null}
+              inboxStarred={activeLead?.inbox_starred ?? false}
+              latestConversationStatus={activeLead?.latest_conversation_status ?? null}
+              firstResponseDueAt={activeLead?.first_response_due_at ?? null}
+              inboxLockedUntil={activeLead?.inbox_locked_until ?? null}
+              inboxLockedBy={activeLead?.inbox_locked_by ?? null}
               onLeadPatched={(patch) => {
                 setListItems((prev) =>
                   prev.map((x) =>
-                    x.lead_id === active?.lead_id
+                    x.lead_id === activeLead?.lead_id
                       ? {
                           ...x,
                           ...(patch.inbox_starred !== undefined ? { inbox_starred: patch.inbox_starred } : {}),
@@ -582,19 +502,19 @@ export default function ConversationsClient({
             <div className="max-h-[70dvh] overflow-y-auto">
               <InboxTeamPanel
                 clientId={clientId}
-                leadId={active?.lead_id ?? null}
+                leadId={activeLead?.lead_id ?? null}
                 currentUserId={currentUserId}
                 team={team}
-                assignedToUserId={active?.assigned_to_user_id ?? null}
-                inboxStarred={active?.inbox_starred ?? false}
-                latestConversationStatus={active?.latest_conversation_status ?? null}
-                firstResponseDueAt={active?.first_response_due_at ?? null}
-                inboxLockedUntil={active?.inbox_locked_until ?? null}
-                inboxLockedBy={active?.inbox_locked_by ?? null}
+                assignedToUserId={activeLead?.assigned_to_user_id ?? null}
+                inboxStarred={activeLead?.inbox_starred ?? false}
+                latestConversationStatus={activeLead?.latest_conversation_status ?? null}
+                firstResponseDueAt={activeLead?.first_response_due_at ?? null}
+                inboxLockedUntil={activeLead?.inbox_locked_until ?? null}
+                inboxLockedBy={activeLead?.inbox_locked_by ?? null}
                 onLeadPatched={(patch) => {
                   setListItems((prev) =>
                     prev.map((x) =>
-                      x.lead_id === active?.lead_id
+                      x.lead_id === activeLead?.lead_id
                         ? {
                             ...x,
                             ...(patch.inbox_starred !== undefined ? { inbox_starred: patch.inbox_starred } : {}),

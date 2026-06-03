@@ -8,7 +8,6 @@ import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime
 import { leads as demoLeads } from "@/lib/mock-data";
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { loadMergedThreadForLead } from "@/lib/conversations/load-thread";
-import { fetchMessagingInsights, type MessagingInsights } from "@/lib/inbox/messaging-insights";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export default async function ConversationsPage({
@@ -190,6 +189,7 @@ export default async function ConversationsPage({
   const leadMetaById = new Map<
     string,
     {
+      lead_uuid: string | null;
       lead_name: string | null;
       phone: string | null;
       email: string | null;
@@ -207,6 +207,7 @@ export default async function ConversationsPage({
   >();
   for (const l of leadsTyped) {
     leadMetaById.set(l.lead_id, {
+      lead_uuid: l.id ?? null,
       lead_name: l.name,
       phone: l.phone,
       email: l.email,
@@ -228,6 +229,7 @@ export default async function ConversationsPage({
       const meta = leadMetaById.get(leadId);
       return {
         lead_id: leadId,
+        lead_uuid: meta?.lead_uuid ?? null,
         lead_name: meta?.lead_name ?? null,
         phone: meta?.phone ?? null,
         email: meta?.email ?? null,
@@ -277,6 +279,7 @@ export default async function ConversationsPage({
 
     hydratedItems = recentLeads.map((l) => ({
       lead_id: l.lead_id,
+      lead_uuid: l.id,
       lead_name: l.name,
       phone: l.phone,
       email: l.email,
@@ -341,21 +344,65 @@ export default async function ConversationsPage({
     }
   }
 
+  if (activeLeadId && !hydratedItems.some((i) => i.lead_id === activeLeadId)) {
+    const { data: deepLinkLead } = await supabase
+      .from("leads")
+      .select(`${leadSelect}, created_at`)
+      .eq("client_id", clientId)
+      .eq("lead_id", activeLeadId)
+      .maybeSingle();
+
+    const l = deepLinkLead as {
+      id: string;
+      lead_id: string;
+      name: string | null;
+      phone: string | null;
+      email: string | null;
+      score: number | null;
+      mode: "ai" | "human";
+      channel: Channel;
+      created_at: string;
+      assigned_to_user_id: string | null;
+      inbox_status: string | null;
+      first_response_due_at: string | null;
+      sla_breached_at: string | null;
+      last_customer_message_at: string | null;
+      last_agent_response_at: string | null;
+    } | null;
+
+    if (l) {
+      hydratedItems = [
+        {
+          lead_id: l.lead_id,
+          lead_uuid: l.id,
+          lead_name: l.name,
+          phone: l.phone,
+          email: l.email,
+          channel: l.channel,
+          preview: null,
+          created_at: l.last_customer_message_at ?? l.created_at,
+          score: l.score,
+          mode: l.mode,
+          assigned_to_user_id: l.assigned_to_user_id ?? null,
+          inbox_starred: l.inbox_status === "pinned",
+          first_response_due_at: l.first_response_due_at ?? null,
+          inbox_locked_until: null,
+          inbox_locked_by: null,
+          last_customer_message_at: l.last_customer_message_at ?? null,
+          last_agent_response_at: l.last_agent_response_at ?? null,
+          latest_conversation_status: null,
+        },
+        ...hydratedItems,
+      ];
+    }
+  }
+
   const resolvedActiveLeadId = activeLeadId ?? (hydratedItems[0]?.lead_id ?? null);
 
   let threadMessages: ThreadMessage[] = [];
   if (resolvedActiveLeadId) {
     const merged = await loadMergedThreadForLead(supabase, svc, clientId, resolvedActiveLeadId);
     threadMessages = merged as ThreadMessage[];
-  }
-
-  let messagingInsights: MessagingInsights | null = null;
-  if (svc && clientId) {
-    try {
-      messagingInsights = await fetchMessagingInsights(svc, clientId);
-    } catch {
-      messagingInsights = null;
-    }
   }
 
   return (
@@ -369,7 +416,6 @@ export default async function ConversationsPage({
         team={team}
         currentUserId={user.id}
         inboxFilter={inboxFilter}
-        messagingInsights={messagingInsights}
       />
     </>
   );

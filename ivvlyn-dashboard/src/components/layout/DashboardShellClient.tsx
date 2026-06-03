@@ -7,28 +7,53 @@ import Topbar from "@/components/layout/Topbar";
 
 type Props = {
   clientName: string;
+  planName?: string;
+  creditsUsed?: number;
+  creditsLimit?: number;
+  totalLeads?: number;
+  inboxUnread?: number;
+  extraLeadsThisMonth?: number;
+  usagePercent?: number;
+  usageAlert?: "none" | "50" | "80" | "100";
   children: React.ReactNode;
 };
 
-export default function DashboardShellClient({ clientName, children }: Props) {
+export default function DashboardShellClient({
+  clientName,
+  planName = "Premium Plan",
+  creditsUsed = 0,
+  creditsLimit = 200,
+  totalLeads = 0,
+  inboxUnread = 0,
+  extraLeadsThisMonth = 0,
+  usagePercent = 0,
+  usageAlert = "none",
+  children,
+}: Props) {
   const pathname = usePathname();
-  const isInboxPage = pathname?.startsWith("/dashboard/conversations");
+  const isFullBleedPage =
+    pathname?.startsWith("/dashboard/conversations") || pathname?.startsWith("/dashboard/leads");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  if (isInboxPage) {
+  if (isFullBleedPage) {
     return (
-      <div className="min-h-screen bg-black text-white">
+      <div className="h-screen overflow-hidden bg-black text-white">
         <Sidebar
           clientName={clientName}
-          planName="Premium Plan"
-          creditsUsed={247}
-          creditsLimit={500}
+          planName={planName}
+          creditsUsed={creditsUsed}
+          creditsLimit={creditsLimit}
+          totalLeads={totalLeads}
+          inboxUnread={inboxUnread}
+          extraLeadsThisMonth={extraLeadsThisMonth}
+          usagePercent={usagePercent}
+          usageAlert={usageAlert}
           mobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
         />
-        <div className="flex min-h-screen min-w-0 flex-col lg:pl-[220px]">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden lg:pl-[220px]">
           <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
-          <div className="min-h-0 min-w-0 flex-1">{children}</div>
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
         </div>
       </div>
     );
@@ -38,9 +63,14 @@ export default function DashboardShellClient({ clientName, children }: Props) {
     <div className="min-h-screen bg-black text-white">
       <Sidebar
         clientName={clientName}
-        planName="Premium Plan"
-        creditsUsed={247}
-        creditsLimit={500}
+        planName={planName}
+        creditsUsed={creditsUsed}
+        creditsLimit={creditsLimit}
+        totalLeads={totalLeads}
+        inboxUnread={inboxUnread}
+        extraLeadsThisMonth={extraLeadsThisMonth}
+        usagePercent={usagePercent}
+        usageAlert={usageAlert}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
       />

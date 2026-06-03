@@ -30,7 +30,7 @@ type NavItem = {
 const navItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: House },
   { label: "Leads", href: "/dashboard/leads", icon: Users },
-  { label: "Inbox", href: "/dashboard/conversations", icon: Inbox, badge: 4 },
+  { label: "Inbox", href: "/dashboard/conversations", icon: Inbox },
   { label: "Campaigns", href: "/dashboard/campaigns", icon: Megaphone },
   { label: "Messaging ops", href: "/dashboard/messaging", icon: Activity, adminOnly: true },
   { label: "Automation", href: "/dashboard/automation", icon: Webhook },
@@ -46,6 +46,11 @@ type Props = {
   planName: string;
   creditsUsed: number;
   creditsLimit: number;
+  totalLeads?: number;
+  inboxUnread?: number;
+  extraLeadsThisMonth?: number;
+  usagePercent?: number;
+  usageAlert?: "none" | "50" | "80" | "100";
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 };
@@ -55,11 +60,22 @@ export default function Sidebar({
   planName,
   creditsUsed,
   creditsLimit,
+  totalLeads = 0,
+  inboxUnread = 0,
+  extraLeadsThisMonth = 0,
+  usagePercent = 0,
+  usageAlert = "none",
   mobileOpen = false,
   onCloseMobile,
 }: Props) {
   const pathname = usePathname() ?? "";
-  const visibleNav = navItems.filter((item) => !item.adminOnly);
+  const visibleNav = navItems
+    .filter((item) => !item.adminOnly)
+    .map((item) =>
+      item.href === "/dashboard/conversations" && inboxUnread > 0
+        ? { ...item, badge: inboxUnread }
+        : item,
+    );
 
   const initials = clientName
     .split(" ")
@@ -123,7 +139,13 @@ export default function Sidebar({
         </nav>
 
         <div className="mt-auto space-y-4">
-          <CreditUsageBar used={creditsUsed} limit={creditsLimit} />
+          <CreditUsageBar
+            used={creditsUsed}
+            limit={creditsLimit}
+            extraThisMonth={extraLeadsThisMonth}
+            usagePercent={usagePercent}
+            usageAlert={usageAlert}
+          />
 
           <div className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4">
             <p className="text-[10px] uppercase tracking-[0.12em] text-[#444]">VAANI</p>

@@ -118,8 +118,17 @@
 
     const project = String(waProjectInput.value || "").trim();
     const text = String(waTextInput.value || "").trim();
-    const number = String(waNumberInput.value || "").replace(/\D/g, "");
-    const waLink = "https://wa.me/" + number + "?text=" + encodeURIComponent(text);
+    const wa = window.VaaniWaOpen;
+    const number = wa ? wa.normalizeWaPhone(waNumberInput.value || "") : "";
+    const waLink = wa ? wa.buildWaMeUrl(number, text) : null;
+
+    if (!waLink) {
+      setStatus("Invalid number", "warn");
+      replyBox.classList.remove("hidden");
+      replyBox.textContent =
+        "Enter a valid India WhatsApp number (10-digit mobile or 91XXXXXXXXXX). Example: 916265447844.";
+      return;
+    }
 
     const payload = {
       mode: "ctwa_click",
@@ -143,7 +152,19 @@
       setStatus("Partial", "warn");
     }
 
-    window.open(waLink, "_blank", "noopener,noreferrer");
+    if (wa && wa.openWhatsAppFromDemo) {
+      wa.openWhatsAppFromDemo(number, text);
+    } else {
+      window.open(waLink, "_blank", "noopener,noreferrer");
+    }
+
+    replyBox.classList.remove("hidden");
+    replyBox.innerHTML =
+      "Opening WhatsApp to <strong>+" +
+      number +
+      '</strong>. If the app shows an error, <a href="' +
+      waLink +
+      '" target="_blank" rel="noopener noreferrer">tap this wa.me link</a> instead.';
   });
 
   setMode("form");

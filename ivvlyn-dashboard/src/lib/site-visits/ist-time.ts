@@ -1,0 +1,82 @@
+/** Site visit times are always India Standard Time (UTC+5:30, no DST). */
+
+export const SITE_VISIT_TZ = "Asia/Kolkata";
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+export type IstDateParts = {
+  year: number;
+  month: number;
+  day: number;
+};
+
+export type IstTimeParts = {
+  hour12: number;
+  minute: number;
+  period: "AM" | "PM";
+};
+
+function readParts(isoOrDate: Date | string, keys: Intl.DateTimeFormatPartTypes[]) {
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: SITE_VISIT_TZ,
+    ...(keys.includes("year") ? { year: "numeric" as const } : {}),
+    ...(keys.includes("month") ? { month: "2-digit" as const } : {}),
+    ...(keys.includes("day") ? { day: "2-digit" as const } : {}),
+    ...(keys.includes("hour") ? { hour: "numeric" as const, hour12: true as const } : {}),
+    ...(keys.includes("minute") ? { minute: "2-digit" as const } : {}),
+  }).formatToParts(d);
+}
+
+export function istDateParts(isoOrDate: Date | string): IstDateParts {
+  const parts = readParts(isoOrDate, ["year", "month", "day"]);
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? 0);
+  const month = Number(parts.find((p) => p.type === "month")?.value ?? 0);
+  const day = Number(parts.find((p) => p.type === "day")?.value ?? 0);
+  return { year, month, day };
+}
+
+export function istTimeParts(isoOrDate: Date | string): IstTimeParts {
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: SITE_VISIT_TZ,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(d);
+  const hourRaw = parts.find((p) => p.type === "hour")?.value ?? "12";
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  const period = (parts.find((p) => p.type === "dayPeriod")?.value?.toUpperCase() === "PM" ? "PM" : "AM") as
+    | "AM"
+    | "PM";
+  const hourNum = Number(hourRaw);
+  const hour12 = hourNum > 12 ? hourNum - 12 : hourNum === 0 ? 12 : hourNum;
+  return { hour12, minute, period };
+}
+
+/** Wall clock in IST → UTC ISO for Supabase storage. */
+export function istWallClockToUtcIso(
+  year: number,
+  month: number,
+  day: number,
+  hour24: number,
+  minute: number,
+): string {
+  const utcMs = Date.UTC(year, month - 1, day, hour24, minute, 0, 0) - IST_OFFSET_MS;
+  return new Date(utcMs).toISOString();
+}
+
+/** Human-readable slot for dashboard + WhatsApp prompts. */
+export function formatSiteVisitIst(isoOrDate: Date | string, withTz = false): string {
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return "";
+  const formatted = new Intl.DateTimeFormat("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: SITE_VISIT_TZ,
+  }).format(d);
+  return withTz ? `${formatted} IST` : formatted;
+}

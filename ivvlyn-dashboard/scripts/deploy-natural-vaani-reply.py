@@ -37,6 +37,122 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _vaani_voice_helpers_n8n() -> str:
+    """Shared JS helpers for n8n ={{ }} expressions ($1 → $$1)."""
+    spec = importlib.util.spec_from_file_location(
+        "vaani_voice_js", ROOT / "scripts" / "vaani_voice_js.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return re.sub(r"\$(\d)", r"$$\1", mod.VAANI_VOICE_HELPERS_JS)
+
+
+def _patch_followup_whatsapp_only(w: dict) -> dict:
+    """Follow-up: WhatsApp + Email only; email step also sends WA nudge."""
+    path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
+    spec = importlib.util.spec_from_file_location("patch_followup_whatsapp_only", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_followup_whatsapp_only.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_followup_whatsapp_only(w)
+
+
+def _patch_demo_followup_stages(w: dict) -> dict:
+    """Temporary demo webhook: send all follow-up stages in sequence."""
+    path = ROOT / "scripts" / "patch_demo_followup_stages.py"
+    spec = importlib.util.spec_from_file_location("patch_demo_followup_stages", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_demo_followup_stages.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_demo_followup_stages(w)
+
+
+def _patch_interakt_integration(w: dict) -> dict:
+    """Interakt inbound webhook + dual-provider outbound send (Graph or Interakt API)."""
+    path = ROOT / "scripts" / "patch_interakt_integration.py"
+    spec = importlib.util.spec_from_file_location("patch_interakt_integration", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_interakt_integration.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_interakt_integration(w)
+
+
+def _patch_message_logging(w: dict) -> dict:
+    """Log inbound + intro video to Supabase messages (full thread on dashboard)."""
+    path = ROOT / "scripts" / "patch_message_logging.py"
+    spec = importlib.util.spec_from_file_location("patch_message_logging", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_message_logging.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_message_logging(w)
+
+
+def _patch_site_visit_record(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_site_visit_record.py"
+    spec = importlib.util.spec_from_file_location("patch_site_visit_record", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_site_visit_record.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_site_visit_record(w)
+
+
+def _patch_visit_map_send(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_visit_map_send.py"
+    spec = importlib.util.spec_from_file_location("patch_visit_map_send", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_visit_map_send.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_visit_map_send(w)
+
+
+def _patch_visit_followup(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_visit_followup.py"
+    spec = importlib.util.spec_from_file_location("patch_visit_followup", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_visit_followup.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_visit_followup(w)
+
+
+def _patch_meta_webhook_verify(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_meta_webhook_verify.py"
+    spec = importlib.util.spec_from_file_location("patch_meta_webhook_verify", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_meta_webhook_verify.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_meta_webhook_verify(w)
+
+
+def _patch_welcome_first_touch(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_welcome_first_touch.py"
+    spec = importlib.util.spec_from_file_location("patch_welcome_first_touch", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_welcome_first_touch.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_welcome_first_touch(w)
+
+
+def _patch_whatsapp_templates(w: dict) -> dict:
+    """Meta WhatsApp templates + 24h session window send logic."""
+    path = ROOT / "scripts" / "patch_whatsapp_templates.py"
+    spec = importlib.util.spec_from_file_location("patch_whatsapp_templates", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_whatsapp_templates.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_whatsapp_templates(w)
+
+
 def _patch_notify_graph_http(w: dict) -> dict:
     """Load sibling script — salesperson WhatsApp Graph nodes use live token + dynamic `to`."""
     path = ROOT / "scripts" / "patch_notify_graph_http.py"
@@ -58,7 +174,8 @@ SYSTEM_EXPR = """={{ (() => {
     '\\nContinuity: If the conversation already includes your earlier messages (same chat), do not re-introduce yourself, your name, or the project tagline again—continue from the latest customer turn unless they explicitly ask who you are. ' +
     'Never repeat the full opening pitch (Hi + I am Vaani from + project tagline + brochure line) on later turns. ' +
     'If the CRM snapshot in the user message shows stage is not \"new\" and/or brochure was already sent, treat this as an ongoing lead—do not deliver the long first-contact intro even if the pasted thread looks short.' +
-    '\\nAddressing rule: If customer name is known, use respectful salutation in first sentence (Mr./Mrs./Ms. + surname when inferable). Keep it natural, not repetitive.' +
+    '\\nAddressing rule: Greet by first name when the CRM name is a real name (e.g. Hi Harshit). Do NOT use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead — omit the name or say Hi there.' +
+    '\\nVaani is female: use feminine Hindi/Hinglish for herself (karti hoon, bheji, karungi, sakti hoon — never karta/bheja/sakta when Vaani speaks).' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
     'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.' +
     '\\nLanguage quality: Use natural Hindi/Hinglish grammar. Prefer \"hamara project\" (not \"hamare project\") when referring to one project.';
@@ -135,7 +252,8 @@ MESSAGES_EXPR = """={{ (() => {
       : '') +
     '\\nLatest inbound message:\\n' +
     (msg || '(empty)') +
-    '\\n\\nWrite exactly one WhatsApp reply: only the customer-visible message text (no JSON, no markdown). ' +
+    '\\n\\nName greeting rule: If Lead name above is a real first name, greet with that first name only (e.g. Hi Harshit). Never use Mr./Mrs./Ms. with a single word or placeholder like Test.\\n' +
+    '\\nWrite exactly one WhatsApp reply: only the customer-visible message text (no JSON, no markdown). ' +
     'No internal monologue, no preamble, no lines about your goals or plan—start as if the customer will read the first character.';
 
   return [{ role: 'user', content: userText }];
@@ -379,9 +497,15 @@ def patch_send_brochure_node(w: dict) -> None:
 
 
 def patch_welcome_salutation_prompt(w: dict) -> None:
-    """
-    First welcome message should use respectful salutation (Mr./Mrs./Ms.) when name exists.
-    """
+    """First welcome uses first-name greeting, not Mr./Ms. + surname."""
+    old = (
+        "Salutation rule: If customer name is known, start with respectful greeting using Mr./Mrs./Ms. + surname where possible "
+        "(example: Mr. Divekar). Do not use bare first-name greeting when surname exists.\\n\\n"
+    )
+    new = (
+        "Greeting rule: Use the customer's first name only when it is a real name (e.g. Hi Harshit). "
+        "Never use Mr./Mrs./Ms. with placeholders like Test or WhatsApp Lead.\\n\\n"
+    )
     for n in w.get("nodes", []):
         if n.get("name") != "Claude - Generate Welcome Email":
             continue
@@ -392,13 +516,13 @@ def patch_welcome_salutation_prompt(w: dict) -> None:
             v = par.get("value")
             if not isinstance(v, str):
                 continue
-            if "Salutation rule:" in v:
+            if old in v:
+                par["value"] = v.replace(old, new, 1)
+                return
+            if "Greeting rule:" in v:
                 return
             anchor = "TONE RULES:\\n"
-            inject = (
-                "Salutation rule: If customer name is known, start with respectful greeting using Mr./Mrs./Ms. + surname where possible "
-                "(example: Mr. Divekar). Do not use bare first-name greeting when surname exists.\\n\\n"
-            )
+            inject = new
             if anchor in v:
                 par["value"] = v.replace(anchor, anchor + inject, 1)
             else:
@@ -407,10 +531,167 @@ def patch_welcome_salutation_prompt(w: dict) -> None:
         return
 
 
+def patch_budget_matcher_project_list(w: dict) -> None:
+    """
+    Fetch Projects returns one n8n item per row; .first().json is a single object, not an array.
+    Empty projectList broke brochure URLs on first-touch welcome.
+    """
+    marker = "[ivvlyn] budget matcher all projects"
+    js = r"""const lead = $('Normalize Lead Data').item.json;
+const fetched = $('Fetch Projects - Supabase').all().map((i) => i.json).filter((p) => p && (p.name || p.id));
+const projectList = fetched.length
+  ? fetched
+  : (() => {
+      const one = $('Fetch Projects - Supabase').first().json;
+      return Array.isArray(one) ? one : one && one.name ? [one] : [];
+    })();
+
+function parseBudgetCrores(text) {
+  if (!text) return null;
+  const t = text.toString().toLowerCase().replace(/,/g,'');
+  const crMatch = t.match(/(\d+\.?\d*)\s*(cr|crore|crores)/);
+  if (crMatch) return parseFloat(crMatch[1]);
+  const lkMatch = t.match(/(\d+\.?\d*)\s*(l|lakh|lakhs|lac)/);
+  if (lkMatch) return parseFloat(lkMatch[1]) / 100;
+  const numMatch = t.match(/^(\d+\.?\d*)$/);
+  if (numMatch) {
+    const n = parseFloat(numMatch[1]);
+    if (n > 100) return n / 100;
+    if (n > 0) return n;
+  }
+  return null;
+}
+
+function brochureUrl(p) {
+  if (!p) return '';
+  return String(p.brochure_url || p.drive_link || p.google_drive_link || p.brochure_drive_link || '').trim();
+}
+
+function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+
+const BROCHURE_FALLBACK = {
+  'singapore-one-street': 'https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing',
+  'singapore-marina': 'https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing',
+  'singapore-miracle': 'https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing',
+  'oracle-city': 'https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing',
+  'the-grand-virasat': 'https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing',
+  '18th-avenue': 'https://lljcjhustpnrnozrlazd.supabase.co/storage/v1/object/public/brochures/18thAvenue%20Bro.pdf',
+};
+
+const PROJECT_HINTS = [
+  [/oracle\\s*city|singapore\\s*oracle/i, 'oracle-city'],
+  [/grand\\s*virasat|virasat/i, 'the-grand-virasat'],
+  [/one\\s*street/i, 'singapore-one-street'],
+  [/marina/i, 'singapore-marina'],
+  [/miracle/i, 'singapore-miracle'],
+  [/luxuria/i, 'luxuria'],
+  [/18th\\s*avenue|18\\s*avenue/i, '18th-avenue'],
+];
+
+const budgetText = lead.budget || '';
+const budgetCr = parseBudgetCrores(budgetText);
+const adProject = lead.ad_project || lead.project || lead.project_interest || lead.primary_project_name || '';
+const interestHay = norm([lead.message, lead.project, lead.project_interest, adProject, lead.property_interest].filter(Boolean).join(' '));
+const isCommercial = /\b(commercial|showroom|shop|office|retail)\b/.test(interestHay);
+
+let primaryProject = null;
+let alternateProject = null;
+let projectMatch = 'none';
+
+if (projectList.length > 0) {
+  if (adProject) {
+    const ap = norm(adProject);
+    primaryProject = projectList.find((p) => {
+      const pn = norm(p.name);
+      const pd = norm(p.display_name);
+      return pn.includes(ap) || pd.includes(ap) || ap.includes(pn) || ap.includes(pd);
+    });
+  }
+  if (!primaryProject && interestHay) {
+    for (const [re, slug] of PROJECT_HINTS) {
+      if (!re.test(interestHay)) continue;
+      primaryProject = projectList.find((p) => norm(p.name) === slug || norm(p.name).includes(slug.replace(/-/g, ' ')));
+      if (primaryProject) break;
+      if (BROCHURE_FALLBACK[slug]) {
+        primaryProject = { name: slug, display_name: slug.replace(/-/g, ' '), brochure_url: BROCHURE_FALLBACK[slug] };
+        break;
+      }
+    }
+    if (!primaryProject) {
+      primaryProject = projectList.find((p) => {
+        const hay = norm([p.name, p.display_name, p.description, p.location_text].join(' '));
+        const dn = norm(p.display_name);
+        const pn = norm(p.name).replace(/-/g, ' ');
+        return interestHay.includes(dn) || interestHay.includes(pn) || dn.includes(interestHay.slice(0, 12));
+      });
+    }
+  }
+  if (!primaryProject && isCommercial) {
+    primaryProject = projectList.find((p) => /one\s*street/.test(norm(p.name + ' ' + p.display_name)));
+  }
+  if (!primaryProject) {
+    primaryProject = projectList.find((p) => p.is_primary) || projectList[0];
+  }
+
+  if (budgetCr && primaryProject) {
+    const min = parseFloat(primaryProject.min_price_cr || 0);
+    const max = parseFloat(primaryProject.max_price_cr || 999);
+    if (budgetCr >= min && budgetCr <= max) projectMatch = 'primary';
+    else {
+      alternateProject = projectList.find((p) => {
+        if (!p || p.id === primaryProject.id) return false;
+        const pmin = parseFloat(p.min_price_cr || 0);
+        const pmax = parseFloat(p.max_price_cr || 999);
+        return budgetCr >= pmin && budgetCr <= pmax;
+      });
+      projectMatch = alternateProject ? 'alternate' : 'none';
+    }
+  } else if (!budgetCr && primaryProject) {
+    projectMatch = 'primary_no_budget';
+  }
+}
+
+const primaryName = primaryProject?.name || '';
+let primaryBrochure = brochureUrl(primaryProject);
+if (!primaryBrochure && primaryName && BROCHURE_FALLBACK[primaryName]) {
+  primaryBrochure = BROCHURE_FALLBACK[primaryName];
+}
+
+return [{json:{
+  ...lead,
+  budget_cr: budgetCr,
+  primary_project: primaryProject || null,
+  alternate_project: alternateProject || null,
+  project_match: projectMatch,
+  has_budget: !!budgetCr,
+  primary_project_name: primaryName,
+  primary_brochure_url: primaryBrochure,
+  primary_map_link: primaryProject?.map_link || '',
+  alternate_project_name: alternateProject?.name || '',
+  alternate_brochure_url: brochureUrl(alternateProject),
+  price_range_display: primaryProject?.price_range_display || ''
+}}];"""
+    for n in w.get("nodes", []):
+        if n.get("name") != "Budget Matcher":
+            continue
+        if marker in (n.get("parameters", {}).get("jsCode") or ""):
+            return
+        n.setdefault("parameters", {})["jsCode"] = f"// {marker}\n" + js
+        return
+    raise SystemExit("Budget Matcher node not found")
+
+
 def patch_claude_api_generate_message_node(w: dict) -> None:
-    """
-    First WhatsApp welcome generator must use respectful salutation.
-    """
+    """First WhatsApp welcome generator uses first-name greeting."""
+    old_inject = (
+        "\"\\n- Salutation rule: when name is available, greet respectfully using Mr./Mrs./Ms. + surname "
+        "(for example: Mr. Divekar). Avoid bare first-name greeting on first message\" +\n"
+        "          "
+    )
+    new_inject = (
+        "\"\\n- Greeting rule: use first name only when real (e.g. Hi Harshit). Never Mr./Ms. with Test or placeholders\" +\n"
+        "          "
+    )
     for n in w.get("nodes", []):
         if n.get("name") != "Claude API - Generate Message":
             continue
@@ -418,23 +699,15 @@ def patch_claude_api_generate_message_node(w: dict) -> None:
         jb = p.get("jsonBody")
         if not isinstance(jb, str):
             raise SystemExit("Claude API - Generate Message: missing jsonBody")
-        if "Salutation rule:" in jb:
+        if old_inject in jb:
+            jb = jb.replace(old_inject, new_inject, 1)
+        elif "Greeting rule:" in jb:
+            p["jsonBody"] = jb
             return
-        anchor = "\"\\n- Return ONLY the message text\""
-        inject = (
-            "\"\\n- Salutation rule: when name is available, greet respectfully using Mr./Mrs./Ms. + surname "
-            "(for example: Mr. Divekar). Avoid bare first-name greeting on first message\" +\n"
-            "          "
-        )
-        if anchor in jb:
-            jb = jb.replace(anchor, inject + anchor, 1)
         else:
-            # Fallback append if workflow text changed.
-            jb = jb.replace(
-                "\"\\n- Ask only one question\" +\n          ",
-                "\"\\n- Ask only one question\" +\n          " + inject,
-                1,
-            )
+            anchor = "\"\\n- Return ONLY the message text\""
+            if anchor in jb:
+                jb = jb.replace(anchor, new_inject + anchor, 1)
         p["jsonBody"] = jb
         return
     raise SystemExit("Claude API - Generate Message node not found")
@@ -588,6 +861,29 @@ try {{
     raise SystemExit("Stage Calculator node not found")
 
 
+def patch_stage_calculator_fast_visit(w: dict) -> None:
+    """When lead gives day/time in one message, jump straight to site_visit_booked."""
+    marker = "// [ivvlyn] fast-path site visit booked"
+    insert = f"""{marker}
+if (signals.site_visit_requested && nextStage !== 'blocked' && nextStage !== 'lost') {{
+  nextStage = 'site_visit_booked';
+}}
+
+"""
+    needle = "// Hard overrides\nif (signals.remove_requested || signals.spam_or_abuse) nextStage = 'blocked';\nif (intent === 'not_interested' && signals.not_interested) nextStage = 'lost';\n\n"
+    for n in w.get("nodes", []):
+        if n.get("name") != "Stage Calculator":
+            continue
+        c = n.get("parameters", {}).get("jsCode") or ""
+        if marker in c:
+            return
+        if needle not in c:
+            raise SystemExit("Stage Calculator: hard overrides block not found for fast visit patch")
+        n.setdefault("parameters", {})["jsCode"] = c.replace(needle, needle + insert, 1)
+        return
+    raise SystemExit("Stage Calculator node not found")
+
+
 def patch_lead_capture_whatsapp_send(w: dict) -> None:
     """
     Lead Capture runs Clean Client Config / Fetch Client Config — NOT Fetch Client Config 1.
@@ -624,14 +920,9 @@ def patch_lead_capture_whatsapp_send(w: dict) -> None:
                 )
         p["jsonBody"] = (
             "={{ (function(){ "
-            "var msg = String($json.wa_message_text || '').trim(); "
-            "if (msg && !/\\bvaani\\b/i.test(msg)) { "
-            "  var nm = String($json.name || $json.lead_name || '').trim(); "
-            "  var surname = ''; "
-            "  if (nm) { var parts = nm.split(/\\s+/); surname = parts[parts.length-1] || ''; } "
-            "  var who = surname ? ('Mr. ' + surname) : 'there'; "
-            "  msg = 'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' + msg; "
-            "} "
+            + _vaani_voice_helpers_n8n()
+            + "var nm = String($json.name || $json.lead_name || '').trim(); "
+            "var msg = polishVaaniMessage(String($json.wa_message_text || '').trim(), nm); "
             "var inner = {}; inner.body = msg; "
             "var rawTo = String($json.wa_to || $json.phone || $json.phone_number || '').trim(); "
             "var to = rawTo.replace(/\\D/g, ''); "
@@ -1038,17 +1329,29 @@ def main() -> None:
     patch_connections(w)
     patch_send_brochure_node(w)
     patch_welcome_salutation_prompt(w)
+    patch_budget_matcher_project_list(w)
     patch_claude_api_generate_message_node(w)
     patch_fetch_projects_client_id(w)
     patch_brochure_on_error(w)
     patch_log_outbound_on_error(w)
     patch_log_outbound_payload(w)
     patch_stage_calculator_brochure_refs(w)
+    patch_stage_calculator_fast_visit(w)
     patch_lead_capture_whatsapp_send(w)
     patch_forward_workflow_urls(w)
     w = fix_jsonbody_recursively(w)
     w = walk_jsonbody_pipeline_nodes(w)
     patch_send_enhanced_wa_reply(w)
+    w = _patch_interakt_integration(w)
+    w = _patch_followup_whatsapp_only(w)
+    w = _patch_whatsapp_templates(w)
+    w = _patch_welcome_first_touch(w)
+    w = _patch_site_visit_record(w)
+    w = _patch_visit_map_send(w)
+    w = _patch_visit_followup(w)
+    w = _patch_meta_webhook_verify(w)
+    w = _patch_message_logging(w)
+    w = _patch_demo_followup_stages(w)
     w = _patch_notify_graph_http(w)
     slim = strip_for_put(w)
     sys.stdout.write(json.dumps(slim))

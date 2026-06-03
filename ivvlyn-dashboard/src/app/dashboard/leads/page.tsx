@@ -1,10 +1,24 @@
+import { Suspense } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
+import {
+  classifyLeadBucket,
+  countLeadsByBucket,
+  parseLeadsBucketParam,
+  type PipelineBucket,
+} from "@/lib/dashboard/pipeline-buckets";
 
-export default async function LeadsPage() {
+type LeadsFilterKey = PipelineBucket | "all" | "cold";
+
+export default async function LeadsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ bucket?: string; filter?: string }>;
+}) {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return (
@@ -43,44 +57,67 @@ export default async function LeadsPage() {
     );
   }
 
-  const { data: leadsRows } = await supabase
-    .from("leads")
-    .select(
-      "id, lead_id, name, phone, email, score, status, stage, channel, primary_source, sources, created_at, last_contact_at, last_reply_at, bhk_preference, location_preference, budget, property_interest, mode, assigned_to, next_follow_up, message, preferred_lang, follow_up_step, follow_up_paused, dnd, instagram_psid"
-    )
-    .eq("client_id", clientId)
-    .order("created_at", { ascending: false })
-    .limit(500);
+  const db = createServiceRoleClient() ?? supabase;
+
+  const [{ data: leadsRows }, { data: visitRows }] = await Promise.all([
+    db
+      .from("leads")
+      .select(
+        "id, lead_id, name, phone, email, score, status, stage, channel, primary_source, sources, created_at, last_contact_at, last_reply_at, bhk_preference, location_preference, budget, property_interest, mode, assigned_to, next_follow_up, message, preferred_lang, follow_up_step, follow_up_paused, dnd, instagram_psid",
+      )
+      .eq("client_id", clientId)
+      .order("created_at", { ascending: false })
+      .limit(500),
+    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
+  ]);
+
+  const siteVisitLeadIds = new Set<string>();
+  for (const v of visitRows ?? []) {
+    const id = (v as { lead_id?: string | null }).lead_id;
+    if (id) siteVisitLeadIds.add(id);
+  }
 
   const leads = (leadsRows ?? []).map((r) => mapDbLeadRowToLead(r as Record<string, unknown>, clientId)) as Lead[];
 
-  // Pre-calc counts for tabs.
-  const hotCount = leads.filter((l) => l.status === "hot" || (typeof l.score === "number" && l.score >= 70)).length;
-  const warmCount = leads.filter(
-    (l) =>
-      l.status === "warm" ||
-      (typeof l.score === "number" && l.score >= 50 && l.score < 70)
-  ).length;
+  const bucketCounts = countLeadsByBucket(leads, siteVisitLeadIds);
+
+  const hotCount = bucketCounts.hot;
+  const warmCount = bucketCounts.warm;
   const coldCount = leads.filter(
-    (l) => l.status === "cold" || (typeof l.score === "number" && l.score < 50)
+    (l) => l.status === "cold" || (typeof l.score === "number" && l.score < 50 && classifyLeadBucket(l, siteVisitLeadIds) === "new"),
   ).length;
-  const lostCount = leads.filter((l) => l.status === "lost").length;
+
+  const resolved = searchParams ? await searchParams : undefined;
+  const initialBucket = ((): LeadsFilterKey => {
+    if (resolved?.filter?.trim().toLowerCase() === "cold") return "cold";
+    const fromBucket = parseLeadsBucketParam(resolved?.bucket);
+    if (fromBucket) return fromBucket;
+    const fromFilter = parseLeadsBucketParam(resolved?.filter);
+    if (fromFilter) return fromFilter;
+    return "all";
+  })();
 
   return (
     <>
       <DashboardRealtime clientId={clientId} />
-      <div className="hidden border-b border-white/[0.06] px-4 pb-4 pt-2 text-white sm:px-8 sm:pb-6 md:block">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
-        <h1 className="mt-2 text-[24px] font-semibold tracking-tight">Leads</h1>
-        <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[#a3a3a3]">
-          {leads.length} leads synced for your workspace — filter by temperature, channel, and recency.
-        </p>
-      </div>
-      <LeadsClient
-        leads={leads}
-        counts={{ all: leads.length, hot: hotCount, warm: warmCount, cold: coldCount, lost: lostCount }}
-      />
+      <Suspense fallback={<div className="p-8 text-white">Loading leads…</div>}>
+        <LeadsClient
+          leads={leads}
+          siteVisitLeadIds={[...siteVisitLeadIds]}
+          initialBucket={initialBucket}
+          counts={{
+            all: leads.length,
+            hot: hotCount,
+            warm: warmCount,
+            cold: coldCount,
+            site_visit: bucketCounts.site_visit,
+            lost: leads.filter((l) => l.status === "lost").length,
+            new: bucketCounts.new,
+            qualified: bucketCounts.qualified,
+            closed: bucketCounts.closed,
+          }}
+        />
+      </Suspense>
     </>
   );
 }
-

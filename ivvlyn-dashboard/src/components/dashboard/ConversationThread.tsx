@@ -1,13 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { AlertCircle, Check, CheckCheck, Clock3, ImageIcon, Loader2, Mic, Send, Square } from "lucide-react";
 import type { Channel } from "@/lib/types";
+import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
+import { n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
+import {
+  bubbleBgClass,
+  bubbleGroupMeta,
+  bubbleGroupSpacing,
+  bubbleShapeClass,
+  normalizeMessageWhitespace,
+  WhatsAppMessageText,
+} from "@/lib/messaging/whatsapp-message-text";
 import { isWhatsAppSessionActive } from "@/lib/messaging/whatsapp-session-window";
 import {
   loadWaTemplatePresets,
@@ -30,6 +39,8 @@ type Props = {
   clientId: string;
   lead: {
     lead_id: string;
+    /** `leads.id` uuid — required for live `messages` subscription */
+    lead_uuid?: string | null;
     lead_name: string | null;
     phone: string | null;
     email: string | null;
@@ -113,13 +124,39 @@ function parseMessage(message: string): ParsedMessage {
   }
 }
 
-function bubbleBg(direction: "inbound" | "outbound") {
-  if (direction === "inbound") return "bg-white/10 border border-white/15 backdrop-blur-sm";
-  return "bg-emerald-500/10 border border-emerald-300/25 backdrop-blur-sm";
-}
-
 function bubbleAlign(direction: "inbound" | "outbound") {
   return direction === "inbound" ? "justify-start" : "justify-end";
+}
+
+function bubbleRowPadding(direction: "inbound" | "outbound") {
+  return direction === "inbound" ? "pl-1 pr-6" : "pl-6 pr-1";
+}
+
+function leadInitials(name: string | null | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatLeadPhone(phone: string | null | undefined): string | null {
+  const raw = String(phone ?? "").replace(/\D/g, "");
+  if (!raw) return null;
+  if (raw.length === 12 && raw.startsWith("91")) {
+    return `+91 ${raw.slice(2, 7)} ${raw.slice(7)}`;
+  }
+  if (raw.length === 10) {
+    return `+91 ${raw.slice(0, 5)} ${raw.slice(5)}`;
+  }
+  return raw.startsWith("+") ? raw : `+${raw}`;
+}
+
+function channelLabel(channel: Channel): string {
+  if (channel === "whatsapp") return "WhatsApp";
+  if (channel === "instagram") return "Instagram";
+  if (channel === "facebook") return "Facebook";
+  if (channel === "sms") return "SMS";
+  return "Email";
 }
 
 export default function ConversationThread({
@@ -340,13 +377,50 @@ export default function ConversationThread({
             })
           );
         }
-      )
-      .subscribe();
+      );
+
+    const leadUuid = lead.lead_uuid?.trim();
+    if (leadUuid) {
+      const appendMessageRow = (row: N8nMessageRow) => {
+        const tm = n8nMessageToThreadMessage(row, 0);
+        setLocalMessages((prev) => {
+          if (prev.some((m) => m.id === tm.id)) return prev;
+          const dupe = prev.some(
+            (m) =>
+              m.created_at === tm.created_at &&
+              m.direction === tm.direction &&
+              m.message === tm.message
+          );
+          if (dupe) return prev;
+          return [...prev, tm].sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
+      };
+
+      channel
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "messages", filter: `lead_id=eq.${leadUuid}` },
+          (payload) => {
+            appendMessageRow(payload.new as N8nMessageRow);
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "messages", filter: `lead_id=eq.${leadUuid}` },
+          (payload) => {
+            appendMessageRow(payload.new as N8nMessageRow);
+          }
+        );
+    }
+
+    channel.subscribe();
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [lead?.lead_id]);
+  }, [lead?.lead_id, lead?.lead_uuid]);
 
   useEffect(() => {
     if (!scrollRef.current) return;
@@ -1078,27 +1152,57 @@ export default function ConversationThread({
     }
   }
 
+  const displayPhone = formatLeadPhone(lead?.phone);
+
   return (
-    <div className="flex h-full min-h-0 flex-col p-3 sm:p-5">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Conversation</div>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[#8b8b8b]">
-        <span>{lead?.lead_name ?? "Lead"}</span>
-        <span>•</span>
-        <span>{lead?.phone ?? "No phone"}</span>
-        <span>•</span>
-        <span>{lead?.email ?? "No email"}</span>
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-white/10 bg-white/[0.03] px-4 py-3">
+        {lead?.lead_id ? (
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-[14px] font-semibold text-violet-100 ring-1 ring-violet-400/25">
+              {leadInitials(lead.lead_name)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-[15px] font-medium text-white">{lead.lead_name ?? "Lead"}</h2>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
+                    localMode === "human"
+                      ? "bg-sky-500/15 text-sky-200 ring-1 ring-sky-400/25"
+                      : "bg-violet-500/15 text-violet-200 ring-1 ring-violet-400/25"
+                  }`}
+                >
+                  {localMode === "human" ? "Human" : "Vaani AI"}
+                </span>
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[#888]">
+                {displayPhone ? <span>{displayPhone}</span> : null}
+                {displayPhone ? <span className="text-[#555]">·</span> : null}
+                <span>{channelLabel(lead.channel)}</span>
+                {isTyping && typingSince ? (
+                  <>
+                    <span className="text-[#555]">·</span>
+                    <span className="text-violet-300/90">typing…</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="py-1 text-[13px] text-[#777]">Select a conversation from the list</div>
+        )}
+
+        {sessionClosedHuman ? (
+          <div className="mt-3 rounded-lg border border-amber-700/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100/95">
+            WhatsApp 24h window closed — use an approved template below to message this lead.
+          </div>
+        ) : null}
       </div>
-      <div className="mt-1 h-4 text-[11px] text-[#6f6f6f]">{isTyping && typingSince ? "Typing..." : ""}</div>
 
-      {sessionClosedHuman ? (
-        <div className="mt-3 rounded-lg border border-amber-700/50 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100/95 backdrop-blur-sm">
-          Outside the WhatsApp customer care window (no inbound message in the last 24h). Plain text from manual mode
-          will not send — use <strong className="font-medium">Send approved WhatsApp template</strong> below (Meta-approved
-          template name + language).
-        </div>
-      ) : null}
-
-      <div ref={scrollRef} className="mt-2 min-h-0 flex-1 space-y-3 overflow-auto pr-1 pb-4">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 space-y-0 overflow-y-auto overflow-x-hidden px-2 py-3"
+      >
         {loading ? (
           <div className="rounded-xl border border-white/10 bg-white/5 p-8 text-center text-[13px] text-[#bbb] backdrop-blur-sm">
             Loading conversation…
@@ -1110,31 +1214,33 @@ export default function ConversationThread({
               : "Select a conversation to view messages."}
           </div>
         ) : (
-          localMessages.map((m) => {
+          localMessages.map((m, index) => {
             const align = bubbleAlign(m.direction);
             const readByReply = isReadByReply(localMessages, m);
+            const group = bubbleGroupMeta(localMessages, index);
+            const spacing = bubbleGroupSpacing(localMessages, index);
+            const shape = bubbleShapeClass(m.direction, group);
+            const bg = bubbleBgClass(m.direction);
+            const showMeta = group.isLast;
             return (
-              <div key={m.id} className={`flex ${align}`}>
-                <div className={`max-w-[min(520px,92%)] rounded-2xl px-4 py-2.5 ${bubbleBg(m.direction)}`}>
+              <div key={m.id} className={`flex ${align} ${bubbleRowPadding(m.direction)} ${spacing}`}>
+                <div className={`relative max-w-[min(420px,88%)] px-2.5 py-1.5 shadow-sm ${shape} ${bg}`}>
                   {(() => {
                     const parsed = parseMessage(m.message);
                     if (parsed.kind === "text") {
+                      const body = normalizeMessageWhitespace(parsed.text);
                       return (
-                        <div
-                          className={`text-[13px] leading-relaxed ${m.direction === "inbound" ? "text-[#eaeaea]" : "text-[#e8f5e9]"}`}
-                        >
-                          {parsed.text}
+                        <div className="text-[14px] leading-[1.4] text-[#ececec]">
+                          <WhatsAppMessageText text={body} direction={m.direction} />
                         </div>
                       );
                     }
                     return (
                       <div className="space-y-2">
-                        <div className={`text-[11px] ${m.direction === "inbound" ? "text-[#9a9a9a]" : "text-[#b8d4c4]"}`}>
-                          {parsed.fallbackText}
-                        </div>
+                        <div className="text-[13px] text-[#e9edef]/90">{parsed.fallbackText}</div>
                         {parsed.mediaType === "image" ? (
                           <a href={parsed.url} target="_blank" rel="noreferrer" className="block">
-                            <img src={parsed.url} alt={parsed.name} className="max-h-[220px] w-auto rounded-md border border-black/10" />
+                            <img src={parsed.url} alt={parsed.name} className="max-h-[220px] w-auto rounded-md" />
                           </a>
                         ) : null}
                         {parsed.mediaType === "audio" ? (
@@ -1143,23 +1249,27 @@ export default function ConversationThread({
                           </audio>
                         ) : null}
                         {parsed.mediaType === "video" ? (
-                          <video controls className="max-h-[220px] w-auto max-w-full rounded-md border border-black/10">
+                          <video controls className="max-h-[220px] w-auto max-w-full rounded-md">
                             <source src={parsed.url} />
                           </video>
                         ) : null}
                       </div>
                     );
                   })()}
-                  <div className={`mt-1.5 flex items-center text-[11px] ${m.direction === "inbound" ? "text-[#6b6b75]" : "text-[#9bc4a8]"}`}>
-                    {formatDistanceToNow(new Date(m.created_at), { addSuffix: false })} ago
-                    {m.direction === "outbound" && m.delivery_state ? (
-                      <span className="ml-2 inline-flex items-center gap-1">
-                        <span>•</span>
-                        {receiptIcon(m, readByReply)}
-                        <span>{receiptLabel(m, readByReply)}</span>
-                      </span>
-                    ) : null}
-                  </div>
+                  {showMeta ? (
+                    <div
+                      className={`mt-0.5 flex items-center justify-end gap-1 text-[10px] leading-none ${
+                        m.direction === "inbound" ? "text-[#777]" : "text-emerald-200/70"
+                      }`}
+                    >
+                      <RelativeTime at={m.created_at} />
+                      {m.direction === "outbound" && m.delivery_state ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          {receiptIcon(m, readByReply)}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {m.direction === "outbound" && m.delivery_state === "failed" ? (
                     <button
                       type="button"
@@ -1186,10 +1296,10 @@ export default function ConversationThread({
         )}
       </div>
 
-      <div className="space-y-3 border-t border-white/10 pt-4">
-        <div className="flex items-center justify-between">
-          <div className="text-[13px] text-[#9a9a9a]">
-            {localMode === "ai" ? "Vaani is handling this conversation." : "Manual mode enabled."}
+      <div className="shrink-0 space-y-3 border-t border-white/10 bg-white/[0.03] px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-[12px] text-[#888]">
+            {localMode === "ai" ? "Vaani is replying automatically" : "You’re in manual mode"}
           </div>
           <button
             type="button"
@@ -1201,8 +1311,8 @@ export default function ConversationThread({
         </div>
 
         {showTemplateComposer ? (
-          <details className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 backdrop-blur-sm">
-            <summary className="cursor-pointer text-[12px] text-[#c4c4c4] select-none marker:text-[#666]">
+          <details className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
+            <summary className="cursor-pointer text-[12px] text-[#bbb] select-none marker:text-[#666]">
               Send approved WhatsApp template
             </summary>
             <div className="mt-3 space-y-2 pb-1">

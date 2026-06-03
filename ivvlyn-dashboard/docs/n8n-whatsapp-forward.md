@@ -4,7 +4,7 @@ Use when **Meta’s webhook points at n8n** (not at this app). Forward inbound m
 
 ---
 
-## Workflow map (Vaani / Ivvlyn)
+## Workflow map (Vaani / Ivvlin)
 
 | # | Workflow |
 |---|----------|

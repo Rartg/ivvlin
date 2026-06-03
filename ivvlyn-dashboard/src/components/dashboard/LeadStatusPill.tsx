@@ -1,60 +1,80 @@
 import type { LeadStatus } from "@/lib/types";
 
 type Props = {
-  status: LeadStatus;
+  status: LeadStatus | "hot" | "warm" | "new" | "cold";
+  compact?: boolean;
 };
 
-export default function LeadStatusPill({ status }: Props) {
+const compactBase =
+  "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium uppercase tracking-wide";
+const compactSize = "px-1.5 py-0.5 text-[9px]";
+const defaultSize = "gap-2 px-3 py-1 text-[12px]";
+
+export default function LeadStatusPill({ status, compact = false }: Props) {
+  const size = compact ? compactSize : defaultSize;
+  const dot = compact ? "h-1.5 w-1.5" : "h-2 w-2";
+
   if (status === "hot") {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] bg-[#0D2818] text-[#16A34A] border border-[#10311f] rounded-full px-3 py-1">
-        <span className="h-2 w-2 rounded-full bg-[#16A34A]" aria-hidden="true" />
-        HOT
+      <span
+        className={`${compactBase} ${size} border-[#FF6B35]/45 bg-[#FF6B35]/15 text-[#FF8A5C]`}
+      >
+        <span className={`${dot} rounded-full bg-[#FF6B35]`} aria-hidden="true" />
+        Hot
       </span>
     );
   }
 
   if (status === "warm") {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] bg-[#2A1F0A] text-[#D97706] border border-[#3A2A0C] rounded-full px-3 py-1">
-        <span className="h-2 w-2 rounded-full bg-[#D97706]" aria-hidden="true" />
-        WARM
+      <span
+        className={`${compactBase} ${size} border-amber-500/40 bg-amber-500/15 text-amber-200`}
+      >
+        <span className={`${dot} rounded-full bg-amber-500`} aria-hidden="true" />
+        Warm
       </span>
     );
   }
 
   if (status === "cold") {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] bg-[#0D1A2A] text-[#3B82F6] border border-[#12304f] rounded-full px-3 py-1">
-        <span className="h-2 w-2 rounded-full bg-[#3B82F6]" aria-hidden="true" />
-        COLD
+      <span
+        className={`${compactBase} ${size} border-sky-500/40 bg-sky-500/15 text-sky-200`}
+      >
+        <span className={`${dot} rounded-full bg-sky-500`} aria-hidden="true" />
+        Cold
       </span>
     );
   }
 
   if (status === "lost") {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] bg-[#2A0D0D] text-[#DC2626] border border-[#3A0C0C] rounded-full px-3 py-1">
-        <span className="h-2 w-2 rounded-full bg-[#DC2626]" aria-hidden="true" />
-        LOST
+      <span
+        className={`${compactBase} ${size} border-red-500/40 bg-red-500/15 text-red-300`}
+      >
+        <span className={`${dot} rounded-full bg-red-500`} aria-hidden="true" />
+        Lost
       </span>
     );
   }
 
   if (status === "closed") {
     return (
-      <span className="inline-flex items-center gap-2 text-[12px] bg-[#0F3A22] text-[#16A34A] border border-[#10311f] rounded-full px-3 py-1">
-        <span className="h-2 w-2 rounded-full bg-[#16A34A]" aria-hidden="true" />
-        CLOSED
+      <span
+        className={`${compactBase} ${size} border-emerald-500/40 bg-emerald-500/15 text-emerald-200`}
+      >
+        <span className={`${dot} rounded-full bg-emerald-500`} aria-hidden="true" />
+        Closed
       </span>
     );
   }
 
-  // default "new"
   return (
-    <span className="inline-flex items-center gap-2 text-[12px] bg-[#F4F4F2] text-[#555555] border border-[#E8E8E8] rounded-full px-3 py-1">
-      <span className="h-2 w-2 rounded-full bg-[#888888]" aria-hidden="true" />
-      NEW
+    <span
+      className={`${compactBase} ${size} border-violet-400/45 bg-violet-500/20 text-violet-100`}
+    >
+      <span className={`${dot} rounded-full bg-violet-400`} aria-hidden="true" />
+      New
     </span>
   );
 }

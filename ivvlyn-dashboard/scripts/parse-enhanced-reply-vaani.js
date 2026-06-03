@@ -98,13 +98,50 @@ function stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount) {
   return rest !== t ? rest : t;
 }
 
-function toRespectfulName(rawName) {
+function toDisplayName(rawName) {
   const n = String(rawName || "").trim().replace(/\s+/g, " ");
   if (!n) return "";
-  const parts = n.split(" ");
-  const last = parts.length > 1 ? parts[parts.length - 1] : parts[0];
-  if (!last) return "";
-  return `Mr. ${last}`;
+  const low = n.toLowerCase();
+  if (/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low)) return "";
+  const first = n.split(" ")[0] || "";
+  if (/^(test|followup|demo)$/i.test(first)) return "";
+  return first;
+}
+
+function fixVaaniHindiFeminine(text) {
+  let t = String(text || "");
+  t = t.replace(/\bsocha aapko touch karta hoon\b/gi, "socha aapko touch karti hoon");
+  t = t.replace(/\btouch karta hoon\b/gi, "touch karti hoon");
+  t = t.replace(/\bkarwa deta hoon\b/gi, "karwa deti hoon");
+  t = t.replace(/\barrange karwa deta\b/gi, "arrange karwa deti");
+  t = t.replace(/\bkar sakta hoon\b/gi, "kar sakti hoon");
+  t = t.replace(/\bkar dunga\b/gi, "kar dungi");
+  t = t.replace(/\bMaine aapke email par([^\n]+?) bheja hai\b/gi, "Maine aapke email par$1 bheji hai");
+  t = t.replace(/\bMaine aapko([^\n]+?) bheja hai\b/gi, "Maine aapko$1 bheji hai");
+  return t;
+}
+
+function fixBadSalutation(text, rawName) {
+  let t = String(text || "").trim();
+  const first = toDisplayName(rawName);
+  t = t.replace(/^((?:hi|hey|hello|hii|namaste)[!,.\s]*)+mr\.?\/?ms\.?\s+\S+[!,.\s]*/i, first ? `$1${first}! ` : "$1");
+  if (!first) {
+    t = t.replace(/^((?:hi|hey|hello|hii|namaste)[!,.\s]*)(followup|follow-up|test|demo|user|lead|customer)\s*[!,.]?\s*/i, "$1");
+  } else {
+    t = t.replace(/^((?:hi|hey|hello|hii|namaste)[!,.\s]*)(followup|follow-up|test|demo)\s*[!,.]?\s*/i, `$1${first}! `);
+  }
+  return fixVaaniHindiFeminine(t);
+}
+
+function stripLeadingGreeting(text, rawName) {
+  let t = String(text || "").trim();
+  if (!t) return t;
+  const first = toDisplayName(rawName);
+  if (first) {
+    const esc = first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    t = t.replace(new RegExp(`^((?:hi|hey|hello|hii|namaste)[!,.\s]*)+${esc}[,!.\s]*`, "i"), "").trim();
+  }
+  return t.replace(/^((?:hi|hey|hello|hii|namaste)[!,.\s]*)+/i, "").trim();
 }
 
 function enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount) {
@@ -117,9 +154,10 @@ function enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount) {
   const explicitFirstTurn = !hasAssistant && stageRaw === "new" && !brochure && threadMsgCount <= 1 && customerLines <= 1;
   if (!explicitFirstTurn) return t;
   if (/\bvaani\b/i.test(t)) return t;
-  const who = toRespectfulName(lead?.name) || "there";
+  const who = toDisplayName(lead?.name) || "there";
+  const body = stripLeadingGreeting(t, lead?.name);
   const intro = `Hi ${who}! 😊 Main Vaani hoon, Sarthak Singapore Group se.`;
-  return `${intro}\n\n${t}`;
+  return body ? `${intro}\n\n${body}` : intro;
 }
 
 let response = $input.first().json;
@@ -196,6 +234,7 @@ try {
   /* node not in this execution */
 }
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
+text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
 let merge = {};
 try {

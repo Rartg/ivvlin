@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatDistanceToNow } from "date-fns";
 import { Loader2, Lock, Star } from "lucide-react";
+import RelativeTime from "@/components/ui/relative-time";
 
 export type TeamMember = {
   id: string;
@@ -225,7 +225,7 @@ export default function InboxTeamPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col space-y-4 rounded-2xl border border-white/10 bg-white/5 p-3 sm:p-4 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/70">Team inbox</div>
+      <div className="text-[13px] font-medium text-white">Lead actions</div>
 
       {clientId === "demo-client" ? (
         <p className="text-[12px] text-[#666]">Sign in with a client account to use assignment, SLA, and notes.</p>
@@ -238,9 +238,14 @@ export default function InboxTeamPanel({
           }`}
         >
           SLA:{" "}
-          {firstResponseDueAt
-            ? `${slaBreached ? "Breached · " : ""}${formatDistanceToNow(new Date(firstResponseDueAt), { addSuffix: true })}`
-            : "—"}
+          {firstResponseDueAt ? (
+            <>
+              {slaBreached ? "Breached · " : ""}
+              <RelativeTime at={firstResponseDueAt} addSuffix />
+            </>
+          ) : (
+            "—"
+          )}
         </div>
         <button
           type="button"
@@ -335,7 +340,7 @@ export default function InboxTeamPanel({
           {!loadingNotes && notes.length === 0 ? <div className="text-[#555]">No notes yet.</div> : null}
           {notes.map((n) => (
             <div key={n.id} className="rounded-md border border-white/10 bg-white/5 px-2 py-1.5">
-              <div className="text-[#666] text-[10px]">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</div>
+              <RelativeTime at={n.created_at} addSuffix className="text-[#666] text-[10px]" />
               <div className="text-[#ccc] mt-0.5 whitespace-pre-wrap">{n.body}</div>
             </div>
           ))}

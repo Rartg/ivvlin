@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { format } from "date-fns";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { fetchTenantUsageSummary } from "@/lib/admin/client-usage";
 
 type Props = {
   clientId: string;
@@ -19,7 +20,7 @@ export default async function AdminClientOverview({ clientId }: Props) {
 
   const { data: clientRow, error: clientErr } = await supabase
     .from("clients")
-    .select("id, name, business_name, industry, status, city, whatsapp_phone_id, created_at")
+    .select("id, name, business_name, industry, status, city, whatsapp_phone_id, created_at, plan")
     .eq("id", clientId)
     .maybeSingle();
 
@@ -44,6 +45,7 @@ export default async function AdminClientOverview({ clientId }: Props) {
     city: string | null;
     whatsapp_phone_id: string | null;
     created_at: string;
+    plan: string | null;
   };
 
   const startOfToday = new Date();
@@ -89,6 +91,7 @@ export default async function AdminClientOverview({ clientId }: Props) {
   const visitsCount = visitsUpcoming.error ? 0 : num(visitsUpcoming.count);
 
   const qs = `?clientId=${encodeURIComponent(clientId)}`;
+  const usage = await fetchTenantUsageSummary(supabase, clientId, client.plan);
 
   return (
     <div className="p-8 pt-0 space-y-8">
@@ -116,6 +119,12 @@ export default async function AdminClientOverview({ clientId }: Props) {
             Conversations
           </Link>
           <Link
+            href={`/admin/credits/logs${qs}`}
+            className="rounded-lg border border-[#E8E8E8] bg-white px-3 py-1.5 hover:bg-[#F4F4F2]"
+          >
+            API usage
+          </Link>
+          <Link
             href={`/admin/webhooks`}
             className="rounded-lg border border-[#E8E8E8] bg-white px-3 py-1.5 hover:bg-[#F4F4F2]"
           >
@@ -135,6 +144,31 @@ export default async function AdminClientOverview({ clientId }: Props) {
         <Stat label="Visits from today" value={visitsCount} />
         <Stat label="WA phone id" valueShort={client.whatsapp_phone_id ? "Set" : "—"} />
       </div>
+
+      <section className="space-y-3 rounded-xl border border-[#E8E8E8] bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#888]">
+            API &amp; usage — {format(new Date(), "MMMM yyyy")}
+          </h2>
+          <Link href={`/admin/credits${qs}`} className="text-[13px] text-[#0A0A0A] underline underline-offset-4">
+            Full credits dashboard
+          </Link>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+          <UsageStat label="Claude calls" value={String(usage.claudeCalls)} />
+          <UsageStat label="Tokens" value={usage.tokens.toLocaleString("en-IN")} />
+          <UsageStat label="Claude cost" value={`₹${usage.claudeCostInr.toFixed(2)}`} />
+          <UsageStat label="WA msgs" value={String(usage.waMessages)} />
+          <UsageStat label="SMS" value={String(usage.smsMessages)} />
+          <UsageStat label="Total cost" value={`₹${usage.totalCostInr.toFixed(2)}`} />
+          <UsageStat label="Plan" value={`₹${usage.planPriceInr.toLocaleString("en-IN")}`} />
+          <UsageStat
+            label="Margin"
+            value={`₹${usage.marginInr.toFixed(2)}`}
+            tone={usage.marginInr >= 0 ? "positive" : "negative"}
+          />
+        </div>
+      </section>
 
       <section className="space-y-2">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#888]">Recent campaigns</h2>
@@ -188,6 +222,25 @@ function Stat({
       <div className="mt-1 text-[18px] font-medium tabular-nums text-[#0A0A0A]">
         {valueShort !== undefined ? valueShort : value ?? 0}
       </div>
+    </div>
+  );
+}
+
+function UsageStat({
+  label,
+  value,
+  tone = "neutral",
+}: {
+  label: string;
+  value: string;
+  tone?: "neutral" | "positive" | "negative";
+}) {
+  const color =
+    tone === "positive" ? "text-[#15803d]" : tone === "negative" ? "text-[#b91c1c]" : "text-[#0A0A0A]";
+  return (
+    <div className="rounded-lg border border-[#ECECEA] bg-[#FAFAF8] px-3 py-2.5">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#888]">{label}</div>
+      <div className={`mt-1 text-[15px] font-medium tabular-nums ${color}`}>{value}</div>
     </div>
   );
 }

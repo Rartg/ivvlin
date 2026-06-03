@@ -124,9 +124,10 @@
               Vaani captures the first inbound message.
             </p>
             <label>
-              WhatsApp number
-              <input id="waNumber" value="917354279290" />
+              WhatsApp number (CTWA business line, digits only)
+              <input id="waNumber" value="916265447844" inputmode="numeric" autocomplete="tel" placeholder="916265447844" />
             </label>
+            <p id="waLinkHint" class="panel-copy" style="margin-top: -0.25rem"></p>
             <label>
               Interested project
               <select id="waProject">
@@ -165,8 +166,23 @@
       </section>
     </main>
 
+    <script src="/demo-capture/wa-open.js"></script>
     <script>
       window.VAANI_DEMO_API_BASE = window.location.origin;
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var raw = params.get("wa") || window.VAANI_DEMO_WA_NUMBER || "916265447844";
+        var digits = window.VaaniWaOpen ? window.VaaniWaOpen.normalizeWaPhone(raw) : raw;
+        var input = document.getElementById("waNumber");
+        if (input && digits) input.value = digits;
+        var linkHint = document.getElementById("waLinkHint");
+        if (linkHint && window.VaaniWaOpen) {
+          var preview = window.VaaniWaOpen.buildWaMeUrl(digits, "");
+          linkHint.innerHTML = preview
+            ? 'Test link: <a href="' + preview + '" target="_blank" rel="noopener noreferrer">' + preview + "</a>"
+            : "Enter a valid 10-digit mobile number.";
+        }
+      })();
       const hint = document.getElementById("apiBaseHint");
       if (hint) hint.textContent = window.VAANI_DEMO_API_BASE;
     </script>

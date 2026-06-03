@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import RelativeTime from "@/components/ui/relative-time";
 import { motion } from "framer-motion";
 import type { LeadItem } from "@/lib/mock-data";
-import { getStatusColor } from "@/lib/utils";
+import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
 
 type Props = {
   leads: LeadItem[];
@@ -52,11 +53,11 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
                 </div>
               </div>
               <div className="ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-2">
-                <div className="text-right">
-                  <p className="text-[11px] text-[#444]">{lead.time}</p>
-                  <p className="text-[8px] uppercase tracking-[0.08em] sm:text-[9px]" style={{ color: getStatusColor(lead.status) }}>
-                    {lead.status}
+                <div className="flex flex-col items-end gap-1">
+                  <p className="text-[11px] text-[#888]">
+                    {lead.lastActiveAt ? <RelativeTime at={lead.lastActiveAt} /> : lead.time}
                   </p>
+                  <LeadStatusPill status={lead.status} compact />
                 </div>
                 {lead.unread > 0 ? (
                   <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-[9px] text-black sm:h-5 sm:w-5 sm:text-[10px]">
@@ -112,7 +113,9 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
               <p className="rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2">Email: {selectedLead.email ?? "Not available"}</p>
               <p className="rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2">Latest message: {selectedLead.lastMessage}</p>
               <p className="rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2">Lead score: {selectedLead.score}</p>
-              <p className="rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2 uppercase">Status: {selectedLead.status}</p>
+              <p className="rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2">
+                Status: <LeadStatusPill status={selectedLead.status} compact />
+              </p>
             </div>
             <div className="mt-4">
               <Link

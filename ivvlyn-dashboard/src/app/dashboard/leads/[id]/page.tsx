@@ -5,7 +5,10 @@ import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversatio
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import LeadDetailClient from "@/components/dashboard/LeadDetailClient";
 
-export default async function LeadDetailPage({ params }: { params: { id: string } }) {
+export default async function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: rawId } = await params;
+  const leadId = decodeURIComponent(rawId).trim();
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return (
@@ -45,9 +48,8 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
     );
   }
 
-  const leadId = params.id;
-
-  const { data: leadRow } = await supabase
+  let leadRow: Record<string, unknown> | null = null;
+  const { data: byLeadId } = await supabase
     .from("leads")
     .select(
       "lead_id, name, phone, email, instagram_psid, score, status, stage, channel, source, budget, bhk_preference, location_preference, created_at, last_contact, mode, dnd, preferred_lang, follow_up_step, assigned_to, visit_date, visit_time, property_interest, all_sources, owner_summary, urgency, intent, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at"
@@ -55,6 +57,19 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
     .eq("client_id", clientId)
     .eq("lead_id", leadId)
     .maybeSingle();
+  leadRow = byLeadId as Record<string, unknown> | null;
+
+  if (!leadRow && /^[0-9a-f-]{36}$/i.test(leadId)) {
+    const { data: byUuid } = await supabase
+      .from("leads")
+      .select(
+        "lead_id, name, phone, email, instagram_psid, score, status, stage, channel, source, budget, bhk_preference, location_preference, created_at, last_contact, mode, dnd, preferred_lang, follow_up_step, assigned_to, visit_date, visit_time, property_interest, all_sources, owner_summary, urgency, intent, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at"
+      )
+      .eq("client_id", clientId)
+      .eq("id", leadId)
+      .maybeSingle();
+    leadRow = byUuid as Record<string, unknown> | null;
+  }
 
   const lead = (leadRow ?? null) as unknown as Lead | null;
 
@@ -67,11 +82,13 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
     );
   }
 
+  const canonicalLeadId = lead.lead_id;
+
   const { data: activityRows } = await supabase
     .from("activities")
     .select("id, timestamp, created_at, direction, channel, content, type")
     .eq("client_id", clientId)
-    .eq("lead_id", leadId)
+    .eq("lead_id", canonicalLeadId)
     .order("timestamp", { ascending: true })
     .order("created_at", { ascending: true })
     .limit(200);
@@ -98,7 +115,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
     .from("conversations")
     .select("id, content, message, timestamp, created_at, direction, channel, metadata, sender")
     .eq("client_id", clientId)
-    .eq("lead_id", leadId)
+    .eq("lead_id", canonicalLeadId)
     .order("timestamp", { ascending: true })
     .order("created_at", { ascending: true })
     .limit(200);

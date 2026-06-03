@@ -1,6 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { motion } from "framer-motion";
+import {
+  PIPELINE_BUCKET_HREF,
+  PIPELINE_BUCKET_STYLE,
+  stageLabelToBucket,
+  type PipelineBucket,
+} from "@/lib/dashboard/pipeline-buckets";
+import { cn } from "@/lib/utils";
 
 type Stage = {
   stage: string;
@@ -10,10 +18,17 @@ type Stage = {
 
 type Props = {
   pipeline: Stage[];
+  conversionRate?: number;
+  conversionTrend?: string;
   delay?: number;
 };
 
-export default function LeadPipeline({ pipeline, delay = 0 }: Props) {
+export default function LeadPipeline({
+  pipeline,
+  conversionRate = 0,
+  conversionTrend = "Last 30 days",
+  delay = 0,
+}: Props) {
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
@@ -27,32 +42,59 @@ export default function LeadPipeline({ pipeline, delay = 0 }: Props) {
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-5 sm:grid-cols-6">
-        {pipeline.map((item, index) => (
-          <div key={item.stage} className="flex flex-col items-stretch gap-2">
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.8, ease: "easeOut", delay: delay + 0.15 + index * 0.04 }}
-              className="flex h-[72px] w-full items-center justify-center rounded-lg border bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:h-[88px]"
-              style={{
-                borderColor: item.isActive ? "#FF6B35" : "#1A1A1A",
-                boxShadow: item.isActive ? "0 0 0 1px rgba(255,107,53,0.2) inset" : undefined,
-              }}
-            >
-              <p className="text-center text-[28px] leading-none font-light sm:text-[40px]" style={{ color: item.isActive ? "#FF6B35" : "#FFFFFF" }}>
-                {item.count}
-              </p>
-            </motion.div>
-            <p className="text-center text-[11px] text-[#555]">{item.stage}</p>
-          </div>
-        ))}
+        {pipeline.map((item, index) => {
+          const bucket = stageLabelToBucket(item.stage) ?? ("new" as PipelineBucket);
+          const style = PIPELINE_BUCKET_STYLE[bucket];
+          const href = PIPELINE_BUCKET_HREF[bucket];
+          const disabled = item.count === 0;
+
+          return (
+            <div key={item.stage} className="flex flex-col items-stretch gap-2">
+              <Link
+                href={disabled ? "#" : href}
+                aria-disabled={disabled}
+                onClick={(e) => {
+                  if (disabled) e.preventDefault();
+                }}
+                className={cn(
+                  "group block rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50",
+                  disabled ? "cursor-default opacity-45" : "cursor-pointer",
+                  !disabled && style.glow,
+                )}
+              >
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.8, ease: "easeOut", delay: delay + 0.15 + index * 0.04 }}
+                  className={cn(
+                    "flex h-[72px] w-full items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 sm:h-[88px]",
+                    !disabled && style.bg,
+                    !disabled && style.hoverBorder,
+                    item.isActive && !disabled && "border-[#FF6B35]/40",
+                  )}
+                >
+                  <p
+                    className={cn(
+                      "text-center text-[28px] leading-none font-light transition-colors duration-200 sm:text-[40px]",
+                      item.isActive && !disabled ? "text-[#FF6B35]" : "text-white",
+                      !disabled && style.text,
+                    )}
+                  >
+                    {item.count}
+                  </p>
+                </motion.div>
+              </Link>
+              <p className="text-center text-[11px] text-[#555]">{item.stage}</p>
+            </div>
+          );
+        })}
       </div>
 
       <div className="mt-6 border-t border-[#1A1A1A] pt-4">
-        <p className="text-[11px] text-[#555]">Overall Conversion Rate</p>
+        <p className="text-[11px] text-[#555]">Visit conversion rate</p>
         <div className="mt-1 flex items-end gap-3">
-          <p className="text-[20px] font-light text-white">6.25%</p>
-          <p className="text-[11px] text-[#10B981]">+1.8% vs last 7 days</p>
+          <p className="text-[20px] font-light text-white">{conversionRate.toFixed(2)}%</p>
+          <p className="text-[11px] text-[#10B981]">{conversionTrend}</p>
         </div>
       </div>
     </motion.section>

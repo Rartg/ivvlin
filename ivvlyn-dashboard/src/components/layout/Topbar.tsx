@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, ChevronDown, LogOut, Menu, Sparkles } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import RelativeTime from "@/components/ui/relative-time";
 import { cn } from "@/lib/utils";
 import type { DashboardNotificationItem } from "@/app/api/dashboard/notifications/route";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -72,6 +72,10 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
 
   useEffect(() => {
     void loadNotifications();
+    const timer = setInterval(() => {
+      void loadNotifications();
+    }, 20000);
+    return () => clearInterval(timer);
   }, []);
 
   const actionableCount = items.filter((i) => i.kind !== "system").length;
@@ -160,7 +164,7 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
                             <p className="text-[12px] font-medium text-white">{n.title}</p>
                             <p className="mt-0.5 text-[11px] leading-snug text-[#a3a3a3]">{n.body}</p>
                             <p className="mt-1 text-[10px] text-[#525252]">
-                              {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
+                              <RelativeTime at={n.created_at} />
                             </p>
                           </Link>
                         </li>

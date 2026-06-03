@@ -16,6 +16,7 @@ export function messageTableLeadUuidKeys(keys: string[]): string[] {
 
 /** Rows from `public.messages` (n8n Log Inbound / Log Outbound). */
 export type N8nMessageRow = {
+  id?: string | null;
   lead_id?: string | null;
   message_body?: string | null;
   direction?: string | null;
@@ -32,7 +33,9 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
   const isAuto = direction === "outbound" && (st === "vaani_ai" || st === "automated");
   const created = row.created_at || new Date().toISOString();
   const body = String(row.message_body || "").trim();
-  const id = `n8n-msg-${created}-${idx}-${body.slice(0, 12)}`;
+  const id = row.id
+    ? String(row.id)
+    : `n8n-msg-${created}-${idx}-${body.slice(0, 12)}`;
   return {
     id,
     created_at: created,
@@ -54,7 +57,7 @@ export async function fetchN8nMessagesForLeadKeys(
   if (!keys.length) return [];
   const { data, error } = await svc
     .from("messages")
-    .select("lead_id, message_body, direction, created_at, sender_type, channel")
+    .select("id, lead_id, message_body, direction, created_at, sender_type, channel")
     .in("lead_id", keys)
     .order("created_at", { ascending: true })
     .limit(250);

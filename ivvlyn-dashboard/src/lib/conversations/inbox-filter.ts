@@ -22,9 +22,13 @@ const INBOX_FILTER_VALUES: InboxQueueFilter[] = [
 ];
 
 export function parseInboxFilter(raw: string | undefined): InboxQueueFilter {
-  return raw && INBOX_FILTER_VALUES.includes(raw as InboxQueueFilter)
-    ? (raw as InboxQueueFilter)
-    : "all";
+  const legacyHidden = new Set<InboxQueueFilter>(["unassigned", "mine", "open", "resolved"]);
+  if (raw && INBOX_FILTER_VALUES.includes(raw as InboxQueueFilter)) {
+    const f = raw as InboxQueueFilter;
+    if (legacyHidden.has(f)) return "all";
+    return f;
+  }
+  return "all";
 }
 
 export function buildConversationsPath(leadId: string | null, filter: InboxQueueFilter) {

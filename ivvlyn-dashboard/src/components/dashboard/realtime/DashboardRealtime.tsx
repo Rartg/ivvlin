@@ -24,7 +24,7 @@ export default function DashboardRealtime({ clientId }: Props) {
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
       timeoutRef.current = window.setTimeout(() => {
         router.refresh();
-      }, 300);
+      }, 200);
     };
 
     const channel = supabase
@@ -119,7 +119,6 @@ export default function DashboardRealtime({ clientId }: Props) {
           event: "INSERT",
           schema: "public",
           table: "messages",
-          filter: `client_id=eq.${clientId}`,
         },
         () => {
           scheduleRefresh();
@@ -131,7 +130,6 @@ export default function DashboardRealtime({ clientId }: Props) {
           event: "UPDATE",
           schema: "public",
           table: "messages",
-          filter: `client_id=eq.${clientId}`,
         },
         () => {
           scheduleRefresh();

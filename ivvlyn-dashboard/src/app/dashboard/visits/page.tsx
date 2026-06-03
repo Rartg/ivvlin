@@ -2,6 +2,13 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import SiteVisitsClient, { type SiteVisitRow } from "@/components/dashboard/visits/SiteVisitsClient";
+import { parseRescheduleHistory } from "@/lib/site-visits/reschedule-history";
+import {
+  looksLikeBookingTimestamp,
+  parseProjectFromChat,
+  parseVisitScheduleFromChat,
+  type ChatLine,
+} from "@/lib/site-visits/parse-visit-from-chat";
 
 export default async function VisitsPage() {
   const supabase = await createSupabaseServerClient();
@@ -47,7 +54,7 @@ export default async function VisitsPage() {
   const { data: visitsRows } = await db
     .from("site_visits")
     .select(
-      "id, lead_id, project_name, scheduled_at, status, maps_link, created_at, completed_at, lead_rating, feedback, reschedule_count"
+      "id, lead_id, project_name, scheduled_at, status, maps_link, created_at, completed_at, lead_rating, feedback, reschedule_count, rescheduled_at, reschedule_history, no_show_message_sent"
     )
     .eq("client_id", clientId)
     .order("scheduled_at", { ascending: false })
@@ -55,14 +62,82 @@ export default async function VisitsPage() {
 
   const { data: leadMini } = await db
     .from("leads")
-    .select("lead_id, name, phone")
+    .select("lead_id, id, name, phone, ad_project, primary_project_name, property_interest")
     .eq("client_id", clientId)
     .limit(8000);
 
+  const { data: projectRows } = await db
+    .from("projects")
+    .select("name, display_name, map_link")
+    .eq("client_id", clientId)
+    .eq("is_active", true);
+
+  type ProjectMini = { name: string | null; display_name: string | null; map_link: string | null };
+
+  function mapLinkForProject(name: string | null | undefined): string | null {
+    const norm = String(name ?? "")
+      .toLowerCase()
+      .replace(/-/g, " ")
+      .trim();
+    if (!norm) return null;
+    for (const raw of projectRows ?? []) {
+      const p = raw as ProjectMini;
+      const dn = String(p.display_name ?? p.name ?? "")
+        .toLowerCase()
+        .trim();
+      const nm = String(p.name ?? "")
+        .toLowerCase()
+        .replace(/-/g, " ")
+        .trim();
+      if (dn.includes(norm) || norm.includes(dn) || nm.includes(norm) || norm.includes(nm)) {
+        return p.map_link?.trim() || null;
+      }
+    }
+    return null;
+  }
+
+  type LeadMini = {
+    lead_id: string;
+    id: string;
+    name: string | null;
+    phone: string | null;
+    ad_project: string | null;
+    primary_project_name: string | null;
+    property_interest: string | null;
+  };
+
   const nameByLead = new Map<string, { name: string | null; phone: string | null }>();
+  const uuidByLeadText = new Map<string, string>();
+  const projectByLead = new Map<string, string | null>();
   for (const r of leadMini ?? []) {
-    const row = r as { lead_id: string; name: string | null; phone: string | null };
+    const row = r as LeadMini;
     nameByLead.set(row.lead_id, { name: row.name, phone: row.phone });
+    uuidByLeadText.set(row.lead_id, row.id);
+    projectByLead.set(
+      row.lead_id,
+      row.primary_project_name?.trim() ||
+        row.ad_project?.trim() ||
+        row.property_interest?.trim() ||
+        null,
+    );
+  }
+
+  const leadUuids = [...uuidByLeadText.values()];
+  const messagesByUuid = new Map<string, ChatLine[]>();
+  if (leadUuids.length > 0) {
+    const { data: msgRows } = await db
+      .from("messages")
+      .select("lead_id, message_body, created_at, sender_type, direction")
+      .in("lead_id", leadUuids)
+      .order("created_at", { ascending: true })
+      .limit(12000);
+
+    for (const raw of msgRows ?? []) {
+      const m = raw as ChatLine & { lead_id: string };
+      const list = messagesByUuid.get(m.lead_id) ?? [];
+      list.push(m);
+      messagesByUuid.set(m.lead_id, list);
+    }
   }
 
   const visits: SiteVisitRow[] = (visitsRows ?? []).map((raw) => {
@@ -77,21 +152,43 @@ export default async function VisitsPage() {
       completed_at: string | null;
       lead_rating: number | null;
       reschedule_count: number | null;
+      rescheduled_at: string | null;
+      reschedule_history: unknown;
+      no_show_message_sent: boolean | null;
     };
     const meta = nameByLead.get(v.lead_id);
+    const leadUuid = uuidByLeadText.get(v.lead_id);
+    const chat = leadUuid ? messagesByUuid.get(leadUuid) ?? [] : [];
+
+    let project_name =
+      v.project_name?.trim() ||
+      projectByLead.get(v.lead_id) ||
+      parseProjectFromChat(chat) ||
+      null;
+
+    let scheduled_at = v.scheduled_at;
+    const hasManualSchedule =
+      (v.reschedule_count ?? 0) > 0 || Boolean(v.rescheduled_at?.trim());
+    if (!hasManualSchedule && looksLikeBookingTimestamp(v.scheduled_at, v.created_at)) {
+      const parsed = parseVisitScheduleFromChat(chat, v.created_at);
+      if (parsed) scheduled_at = parsed.toISOString();
+    }
+
     return {
       id: v.id,
       lead_id: v.lead_id,
       lead_name: meta?.name ?? null,
       lead_phone: meta?.phone ?? null,
-      project_name: v.project_name,
-      scheduled_at: v.scheduled_at,
+      project_name,
+      scheduled_at,
       status: v.status,
-      maps_link: v.maps_link,
+      maps_link: v.maps_link?.trim() || mapLinkForProject(project_name) || null,
       created_at: v.created_at,
       completed_at: v.completed_at,
       lead_rating: v.lead_rating,
       reschedule_count: v.reschedule_count,
+      reschedule_history: parseRescheduleHistory(v.reschedule_history),
+      no_show_message_sent: v.no_show_message_sent,
     };
   });
 

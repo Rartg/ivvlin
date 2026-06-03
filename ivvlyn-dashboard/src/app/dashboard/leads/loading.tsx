@@ -1,31 +1,20 @@
 export default function LeadsLoading() {
   return (
-    <div className="p-4 md:p-8 space-y-6 animate-pulse">
-      <div className="flex flex-col md:flex-row gap-3 items-start md:items-center justify-between">
-        <div className="h-10 w-56 bg-white border border-[#E8E8E8] rounded-xl" />
-        <div className="flex gap-3">
-          <div className="h-10 w-52 bg-white border border-[#E8E8E8] rounded-xl" />
-          <div className="h-10 w-64 bg-white border border-[#E8E8E8] rounded-xl" />
-        </div>
-      </div>
-
-      <div className="border border-[#E8E8E8] rounded-xl overflow-hidden">
-        <div className="grid grid-cols-7 gap-0 px-4 py-3 border-b border-[#1E1E1E]">
-          {Array.from({ length: 7 }).map((_, idx) => (
-            <div key={idx} className="h-4 bg-white rounded" />
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4 animate-pulse">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-xl">
+        <div className="mb-4 h-6 w-32 rounded-lg bg-white/10" />
+        <div className="mb-4 h-10 w-full max-w-md rounded-lg bg-white/10" />
+        <div className="mb-4 flex gap-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-8 w-20 rounded-full bg-white/10" />
           ))}
         </div>
-        <div className="divide-y divide-[#1E1E1E]">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-14 px-4 py-2 grid grid-cols-7 items-center">
-              {Array.from({ length: 7 }).map((__, j) => (
-                <div key={j} className="h-3 bg-white rounded w-full" />
-              ))}
-            </div>
+        <div className="space-y-2">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-14 rounded-xl bg-white/[0.06]" />
           ))}
         </div>
       </div>
     </div>
   );
 }
-

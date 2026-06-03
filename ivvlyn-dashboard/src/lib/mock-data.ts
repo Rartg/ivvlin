@@ -19,7 +19,10 @@ export type LeadItem = {
   email?: string;
   source: string;
   lastMessage: string;
+  /** Pre-formatted fallback when `lastActiveAt` is absent */
   time: string;
+  /** ISO timestamp for WhatsApp-style relative display */
+  lastActiveAt?: string;
   score: number;
   status: "hot" | "warm" | "new" | "cold";
   unread: number;
@@ -179,7 +182,7 @@ export const briefingItems: Array<{
 
 export const creditUsage = {
   used: 247,
-  limit: 500,
+  limit: 200,
 };
 
 export const pipeline = [

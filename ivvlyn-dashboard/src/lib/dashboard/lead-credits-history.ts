@@ -1,0 +1,283 @@
+import {
+  addMonths,
+  format,
+  isAfter,
+  parse,
+  startOfMonth,
+} from "date-fns";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+
+export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
+
+const VISIT_STAGES = new Set([
+  "site_visit_booked",
+  "site_visit_completed",
+  "visit_scheduled",
+  "visited",
+  "visit_time_collected",
+  "visit_day_collected",
+  "visit_push",
+  "negotiating",
+  "closed_won",
+]);
+
+const QUALIFIED_STAGES = new Set(["contacted", "qualified", "negotiating"]);
+
+export type LeadCreditDisplayStatus = "hot" | "warm" | "new" | "cold";
+
+export type LeadCreditLeadRow = {
+  lead_id: string;
+  name: string | null;
+  phone: string | null;
+  score: number | null;
+  stage: string | null;
+  status: string | null;
+  channel: string | null;
+  created_at: string;
+  visit_date: string | null;
+  site_visit_booked: boolean;
+  vaani_qualified: boolean;
+  display_status: LeadCreditDisplayStatus;
+};
+
+export type LeadCreditMonth = {
+  monthKey: string;
+  monthLabel: string;
+  isCurrentMonth: boolean;
+  leadsUsed: number;
+  creditsLimit: number;
+  creditsRemaining: number;
+  unusedCredits: number;
+  extraBillable: number;
+  qualifiedCount: number;
+  hotCount: number;
+  siteVisitsFromLeads: number;
+  leads: LeadCreditLeadRow[];
+};
+
+export type LeadCreditsReport = {
+  subscriptionStart: string;
+  subscriptionLabel: string;
+  planName: string;
+  monthlyLimit: number;
+  totalLeadsAllTime: number;
+  totalQualifiedAllTime: number;
+  totalHotAllTime: number;
+  totalSiteVisitsAllTime: number;
+  months: LeadCreditMonth[];
+};
+
+function planLabel(plan: string | null | undefined) {
+  if (!plan?.trim()) return "Premium Plan";
+  const p = plan.trim();
+  return p.charAt(0).toUpperCase() + p.slice(1);
+}
+
+function monthBuckets(from: Date, to: Date): Date[] {
+  const buckets: Date[] = [];
+  let cursor = startOfMonth(from);
+  const end = startOfMonth(to);
+  while (!isAfter(cursor, end)) {
+    buckets.push(cursor);
+    cursor = addMonths(cursor, 1);
+  }
+  return buckets;
+}
+
+function leadHasSiteVisit(
+  stage: string | null,
+  visitDate: string | null,
+  leadId: string,
+  siteVisitLeadIds: Set<string>,
+): boolean {
+  if (stage && VISIT_STAGES.has(stage)) return true;
+  if (visitDate) return true;
+  return siteVisitLeadIds.has(leadId);
+}
+
+/** Option C: score ≥ 50 or progressed stage (contacted / qualified / negotiating). */
+export function leadIsVaaniQualified(
+  stage: string | null,
+  score: number | null,
+): boolean {
+  const stageLower = String(stage ?? "").toLowerCase();
+  if (QUALIFIED_STAGES.has(stageLower)) return true;
+  const s = typeof score === "number" ? score : 0;
+  return s >= 50;
+}
+
+export function leadDisplayStatus(
+  status: string | null,
+  stage: string | null,
+  score: number | null,
+): LeadCreditDisplayStatus {
+  const st = String(status ?? "").toLowerCase();
+  if (st === "hot" || st === "warm" || st === "cold" || st === "new") {
+    return st as LeadCreditDisplayStatus;
+  }
+  const stageLower = String(stage ?? "").toLowerCase();
+  const s = typeof score === "number" ? score : 0;
+  if (stageLower === "new" || stageLower === "contacted" || !stageLower) {
+    if (s < 50) return "new";
+  }
+  if (s >= 70) return "hot";
+  if (s >= 50) return "warm";
+  if (s > 0) return "cold";
+  return "new";
+}
+
+function leadIsHot(status: string | null, score: number | null): boolean {
+  const st = String(status ?? "").toLowerCase();
+  if (st === "hot") return true;
+  return typeof score === "number" && score >= 70;
+}
+
+export async function fetchLeadCreditsReport(
+  supabase: SupabaseClient,
+  clientId: string,
+): Promise<LeadCreditsReport> {
+  const now = new Date();
+  const db = createServiceRoleClient() ?? supabase;
+
+  const { data: clientRow } = await db
+    .from("clients")
+    .select("created_at, billing_cycle_start, lead_credit_limit")
+    .eq("id", clientId)
+    .maybeSingle();
+
+  const client = clientRow as {
+    created_at?: string | null;
+    billing_cycle_start?: string | null;
+    lead_credit_limit?: number | null;
+  } | null;
+
+  const subscriptionStartRaw =
+    client?.billing_cycle_start ?? client?.created_at ?? now.toISOString();
+  const subscriptionStart = startOfMonth(new Date(subscriptionStartRaw));
+  const monthlyLimit =
+    typeof client?.lead_credit_limit === "number" && client.lead_credit_limit > 0
+      ? client.lead_credit_limit
+      : MONTHLY_LEAD_CREDIT_LIMIT;
+  const planName = "Premium Plan";
+
+  const [{ data: leadRows }, { data: visitRows }] = await Promise.all([
+    db
+      .from("leads")
+      .select("lead_id, name, phone, score, stage, status, channel, created_at, visit_date")
+      .eq("client_id", clientId)
+      .gte("created_at", subscriptionStart.toISOString())
+      .order("created_at", { ascending: false })
+      .limit(10000),
+    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(10000),
+  ]);
+
+  const siteVisitLeadIds = new Set<string>();
+  for (const v of visitRows ?? []) {
+    const id = (v as { lead_id?: string | null }).lead_id;
+    if (id) siteVisitLeadIds.add(id);
+  }
+
+  type RawLead = {
+    lead_id: string;
+    name: string | null;
+    phone: string | null;
+    score: number | null;
+    stage: string | null;
+    status: string | null;
+    channel: string | null;
+    created_at: string;
+    visit_date: string | null;
+  };
+
+  const leadsByMonth = new Map<string, LeadCreditLeadRow[]>();
+  let totalSiteVisitsAllTime = 0;
+  let totalQualifiedAllTime = 0;
+  let totalHotAllTime = 0;
+
+  for (const raw of (leadRows ?? []) as RawLead[]) {
+    const booked = leadHasSiteVisit(raw.stage, raw.visit_date, raw.lead_id, siteVisitLeadIds);
+    const qualified = leadIsVaaniQualified(raw.stage, raw.score);
+    const hot = leadIsHot(raw.status, raw.score);
+    if (booked) totalSiteVisitsAllTime += 1;
+    if (qualified) totalQualifiedAllTime += 1;
+    if (hot) totalHotAllTime += 1;
+
+    const row: LeadCreditLeadRow = {
+      lead_id: raw.lead_id,
+      name: raw.name,
+      phone: raw.phone,
+      score: raw.score,
+      stage: raw.stage,
+      status: raw.status,
+      channel: raw.channel,
+      created_at: raw.created_at,
+      visit_date: raw.visit_date,
+      site_visit_booked: booked,
+      vaani_qualified: qualified,
+      display_status: leadDisplayStatus(raw.status, raw.stage, raw.score),
+    };
+
+    const key = format(new Date(raw.created_at), "yyyy-MM", { in: "Asia/Kolkata" });
+    const bucket = leadsByMonth.get(key) ?? [];
+    bucket.push(row);
+    leadsByMonth.set(key, bucket);
+  }
+
+  const currentMonthKey = format(now, "yyyy-MM", { in: "Asia/Kolkata" });
+  const bucketMonths = monthBuckets(subscriptionStart, now);
+
+  const months: LeadCreditMonth[] = bucketMonths
+    .map((monthStart) => {
+      const monthKey = format(monthStart, "yyyy-MM");
+      const leads = (leadsByMonth.get(monthKey) ?? []).sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
+      const leadsUsed = leads.length;
+      const creditsLimit = monthlyLimit;
+      const creditsRemaining = Math.max(creditsLimit - leadsUsed, 0);
+      const extraBillable = Math.max(leadsUsed - creditsLimit, 0);
+      const siteVisitsFromLeads = leads.filter((l) => l.site_visit_booked).length;
+      const qualifiedCount = leads.filter((l) => l.vaani_qualified).length;
+      const hotCount = leads.filter((l) => l.display_status === "hot").length;
+      const isCurrentMonth = monthKey === currentMonthKey;
+
+      return {
+        monthKey,
+        monthLabel: format(monthStart, "MMMM yyyy"),
+        isCurrentMonth,
+        leadsUsed,
+        creditsLimit,
+        creditsRemaining,
+        unusedCredits: creditsRemaining,
+        extraBillable,
+        qualifiedCount,
+        hotCount,
+        siteVisitsFromLeads,
+        leads,
+        _sort: monthStart.getTime(),
+      };
+    })
+    .sort((a, b) => b._sort - a._sort)
+    .map(({ _sort, ...month }) => month);
+
+  return {
+    subscriptionStart: subscriptionStart.toISOString(),
+    subscriptionLabel: format(subscriptionStart, "d MMM yyyy"),
+    planName,
+    monthlyLimit,
+    totalLeadsAllTime: (leadRows ?? []).length,
+    totalQualifiedAllTime,
+    totalHotAllTime,
+    totalSiteVisitsAllTime,
+    months,
+  };
+}
+
+export function parseMonthKey(raw: string | undefined, fallback: string): string {
+  if (raw && /^\d{4}-\d{2}$/.test(raw)) {
+    parse(`${raw}-01`, "yyyy-MM-dd", new Date());
+    return raw;
+  }
+  return fallback;
+}

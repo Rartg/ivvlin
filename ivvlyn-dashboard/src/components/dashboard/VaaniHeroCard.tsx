@@ -6,6 +6,8 @@ import MorningBriefing from "@/components/dashboard/MorningBriefing";
 type BriefingItem = {
   icon: "Moon" | "Calendar" | "RefreshCw" | "PhoneCall" | "Bot";
   text: string;
+  details: string[];
+  href?: string;
 };
 
 type Props = {

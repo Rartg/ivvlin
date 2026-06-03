@@ -17,10 +17,10 @@ export default function ScoreBar({ score }: Props) {
 
   return (
     <div className="flex items-center gap-3">
-      <div className="w-24 h-1.5 bg-[#F4F4F2] rounded-full overflow-hidden border border-[#E8E8E8]">
-        <div className="h-full" style={{ width: `${width}%`, background: c.color }} />
+      <div className="h-1.5 w-24 overflow-hidden rounded-full border border-white/10 bg-white/5">
+        <div className="h-full rounded-full" style={{ width: `${width}%`, background: c.color }} />
       </div>
-      <div className="text-[12px] font-medium" style={{ color: c.color }}>
+      <div className="text-[12px] font-medium tabular-nums" style={{ color: c.color }}>
         {score}
       </div>
     </div>

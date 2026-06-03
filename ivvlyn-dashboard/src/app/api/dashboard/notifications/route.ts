@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { addDays } from "date-fns";
+import { addDays, format } from "date-fns";
+import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
 
@@ -9,7 +10,7 @@ export type DashboardNotificationItem = {
   body: string;
   href: string;
   created_at: string;
-  kind: "lead" | "sync" | "system";
+  kind: "lead" | "sync" | "system" | "visit";
 };
 
 /** Recent items for the client portal notification drawer (tenant-scoped). */
@@ -41,9 +42,51 @@ export async function GET() {
       id: `lead-${row.lead_id}`,
       title: "New lead captured",
       body: `${row.name ?? "Lead"} · score ${row.score ?? "—"}`,
-      href: `/dashboard/leads/${encodeURIComponent(row.lead_id)}`,
+      href: buildConversationsPath(row.lead_id, "all"),
       created_at: row.created_at,
       kind: "lead",
+    });
+  }
+
+  const { data: visitRows } = await supabase
+    .from("site_visits")
+    .select("id, lead_id, project_name, scheduled_at, status, created_at")
+    .eq("client_id", clientId)
+    .gte("created_at", since.toISOString())
+    .order("created_at", { ascending: false })
+    .limit(8);
+
+  const visitLeadIds = [...new Set((visitRows ?? []).map((v) => (v as { lead_id: string }).lead_id))];
+  const visitNameByLead = new Map<string, string | null>();
+  if (visitLeadIds.length) {
+    const { data: visitLeadRows } = await supabase
+      .from("leads")
+      .select("lead_id, name")
+      .eq("client_id", clientId)
+      .in("lead_id", visitLeadIds);
+    for (const lr of visitLeadRows ?? []) {
+      const row = lr as { lead_id: string; name: string | null };
+      visitNameByLead.set(row.lead_id, row.name);
+    }
+  }
+
+  for (const r of visitRows ?? []) {
+    const row = r as {
+      id: string;
+      lead_id: string;
+      project_name: string | null;
+      scheduled_at: string;
+      status: string | null;
+      created_at: string;
+    };
+    const when = row.scheduled_at ? format(new Date(row.scheduled_at), "EEE d MMM · h:mm a") : "TBD";
+    items.push({
+      id: `visit-${row.id}`,
+      title: "Site visit booked",
+      body: `${visitNameByLead.get(row.lead_id) ?? row.lead_id} · ${row.project_name ?? "Project"} · ${when}`,
+      href: "/dashboard/visits",
+      created_at: row.created_at,
+      kind: "visit",
     });
   }
 

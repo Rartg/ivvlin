@@ -1,9 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { MessageCircle } from "lucide-react";
 import type { Lead, Channel } from "@/lib/types";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  classifyLeadBucket,
+  PIPELINE_BUCKET_LABEL,
+  PIPELINE_BUCKET_STYLE,
+  type PipelineBucket,
+} from "@/lib/dashboard/pipeline-buckets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import {
@@ -17,37 +23,74 @@ import {
 import ScoreBar from "@/components/dashboard/ScoreBar";
 import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
 import ChannelBadge from "@/components/dashboard/ChannelBadge";
-import { formatDistanceToNow } from "date-fns";
-import { Button } from "@/components/ui/button";
+import RelativeTime from "@/components/ui/relative-time";
 import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
+import { cn } from "@/lib/utils";
+
+type FilterKey = PipelineBucket | "all" | "cold";
 
 type Props = {
   leads: Lead[];
+  siteVisitLeadIds: string[];
+  initialBucket: FilterKey;
   counts: {
     all: number;
     hot: number;
     warm: number;
     cold: number;
+    site_visit: number;
     lost: number;
+    new?: number;
+    qualified?: number;
+    closed?: number;
   };
 };
 
-type TabKey = "all" | "hot" | "warm" | "cold";
 type SortKey = "newest" | "score" | "last_active" | "visit_date";
 type ChannelKey = "all" | Channel;
+
+const VISIBLE_CHIPS: { value: FilterKey; label: string; countKey: keyof Props["counts"] }[] = [
+  { value: "all", label: "All", countKey: "all" },
+  { value: "hot", label: "Hot", countKey: "hot" },
+  { value: "warm", label: "Warm", countKey: "warm" },
+  { value: "cold", label: "Cold", countKey: "cold" },
+  { value: "site_visit", label: "Site visit", countKey: "site_visit" },
+];
+
+const EXTRA_PIPELINE_CHIPS: PipelineBucket[] = ["new", "qualified", "closed"];
+
+const CHIP_ACTIVE: Partial<Record<FilterKey, string>> = {
+  all: "border-violet-400/45 bg-violet-500/20 text-violet-100",
+  hot: "border-orange-400/45 bg-orange-500/20 text-orange-100",
+  warm: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+  cold: "border-sky-400/45 bg-sky-500/20 text-sky-100",
+  site_visit: "border-emerald-400/45 bg-emerald-500/20 text-emerald-100",
+  new: "border-violet-400/45 bg-violet-500/20 text-violet-100",
+  qualified: "border-sky-400/45 bg-sky-500/20 text-sky-100",
+  closed: "border-neutral-400/45 bg-white/10 text-neutral-200",
+};
+
+const CHANNEL_OPTIONS: { value: ChannelKey; label: string }[] = [
+  { value: "all", label: "All channels" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "instagram", label: "Instagram" },
+];
+
+const inputClass =
+  "h-10 rounded-lg border border-white/15 bg-white/5 text-[13px] text-white placeholder:text-[#8b8b8b] focus-visible:ring-violet-500/30";
 
 function lastContactForLead(lead: Lead) {
   return lead.last_contact ?? lead.last_reply_at ?? lead.created_at ?? null;
 }
 
-function tabMatches(lead: Lead, tab: TabKey) {
-  if (tab === "all") return true;
+function filterMatches(lead: Lead, filter: FilterKey, siteVisitLeadIds: Set<string>) {
+  if (filter === "all") return true;
   const score = typeof lead.score === "number" ? lead.score : 0;
-  if (tab === "hot") return lead.status === "hot" || score >= 70;
-  if (tab === "warm") return lead.status === "warm" || (score >= 50 && score < 70);
-  if (tab === "cold") return lead.status === "cold" || score < 50;
-
-  return true;
+  const bucket = classifyLeadBucket(lead, siteVisitLeadIds);
+  if (filter === "cold") {
+    return lead.status === "cold" || (score < 50 && bucket === "new");
+  }
+  return bucket === filter;
 }
 
 function interestPills(lead: Lead) {
@@ -58,22 +101,64 @@ function interestPills(lead: Lead) {
   ].filter((v): v is string => typeof v === "string");
 }
 
-export default function LeadsClient({ leads, counts }: Props) {
+function leadInitials(name: string | null | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatLeadPhone(phone: string | null | undefined): string | null {
+  const raw = String(phone ?? "").replace(/\D/g, "");
+  if (!raw) return null;
+  if (raw.length === 12 && raw.startsWith("91")) {
+    return `+91 ${raw.slice(2, 7)} ${raw.slice(7)}`;
+  }
+  if (raw.length === 10) {
+    return `+91 ${raw.slice(0, 5)} ${raw.slice(5)}`;
+  }
+  return raw.startsWith("+") ? raw : `+${raw}`;
+}
+
+export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, counts }: Props) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const siteVisitSet = useMemo(() => new Set(siteVisitLeadIds), [siteVisitLeadIds]);
 
   function openInbox(leadId: string) {
     router.push(buildConversationsPath(leadId, "all"));
   }
 
-  const [tab, setTab] = useState<TabKey>("all");
+  function setFilter(next: FilterKey) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "all") {
+      params.delete("bucket");
+      params.delete("filter");
+    } else {
+      params.set("bucket", next);
+      params.delete("filter");
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/dashboard/leads?${qs}` : "/dashboard/leads", { scroll: false });
+  }
+
+  const [filter, setFilterState] = useState<FilterKey>(initialBucket);
   const [channelFilter, setChannelFilter] = useState<ChannelKey>("all");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
   const [query, setQuery] = useState("");
 
+  useEffect(() => {
+    setFilterState(initialBucket);
+  }, [initialBucket]);
+
+  function onFilterClick(next: FilterKey) {
+    setFilterState(next);
+    setFilter(next);
+  }
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-
-    let list = leads.filter((l) => tabMatches(l, tab));
+    let list = leads.filter((l) => filterMatches(l, filter, siteVisitSet));
 
     if (channelFilter !== "all") {
       list = list.filter((l) => l.channel === channelFilter);
@@ -100,240 +185,305 @@ export default function LeadsClient({ leads, counts }: Props) {
         const bv = b.visit_date ? new Date(`${b.visit_date}T00:00:00`).getTime() : 0;
         return bv - av;
       }
-      // newest
       const at = a.created_at ? new Date(a.created_at).getTime() : 0;
       const bt = b.created_at ? new Date(b.created_at).getTime() : 0;
       return bt - at;
     });
 
     return list;
-  }, [leads, tab, channelFilter, sortKey, query]);
+  }, [leads, filter, siteVisitSet, channelFilter, sortKey, query]);
+
+  const extraChips = EXTRA_PIPELINE_CHIPS.filter(
+    (b) => !VISIBLE_CHIPS.some((c) => c.value === b) && (counts[b] ?? 0) > 0,
+  );
 
   return (
-    <div className="p-0 text-white">
-      <div className="sticky top-0 z-10 border-b border-white/[0.06] bg-black/85 px-6 py-4 backdrop-blur-md md:px-8">
-        <div className="mb-4 md:hidden">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Pipeline</p>
-          <h1 className="mt-1 text-[20px] font-semibold">Leads</h1>
-        </div>
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
-          <div className="min-w-0 flex-1">
-            <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-              <TabsList className="h-auto flex-wrap gap-1 bg-transparent p-0">
-                <TabsTrigger
-                  value="all"
-                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
-                >
-                  All ({counts.all})
-                </TabsTrigger>
-                <TabsTrigger
-                  value="hot"
-                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
-                >
-                  Hot ({counts.hot})
-                </TabsTrigger>
-                <TabsTrigger
-                  value="warm"
-                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
-                >
-                  Warm ({counts.warm})
-                </TabsTrigger>
-                <TabsTrigger
-                  value="cold"
-                  className="rounded-full border border-transparent px-3 py-1.5 text-[12px] text-neutral-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-500/40 data-active:border-violet-500/50 data-active:bg-violet-500/20 data-active:text-violet-50 dark:hover:bg-white/10 dark:hover:text-white dark:data-active:bg-violet-500/20 dark:data-active:text-violet-50"
-                >
-                  Cold ({counts.cold})
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <div className="flex w-full flex-col items-stretch gap-3 sm:flex-row sm:items-center md:w-auto">
-            <div className="w-full sm:w-[200px]">
-              <Select value={channelFilter} onValueChange={(v) => setChannelFilter(v as ChannelKey)}>
-                <SelectTrigger className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white hover:bg-[#161616] hover:text-white dark:hover:bg-[#161616]">
-                  <SelectValue placeholder="All Channels" />
-                </SelectTrigger>
-                <SelectContent className="border border-[#2a2a2a] bg-[#141414] text-white">
-                  <SelectItem value="all" className="text-white focus:bg-white/10 focus:text-white">
-                    All Channels
-                  </SelectItem>
-                  <SelectItem value="whatsapp" className="text-white focus:bg-white/10 focus:text-white">
-                    WhatsApp
-                  </SelectItem>
-                  <SelectItem value="instagram" className="text-white focus:bg-white/10 focus:text-white">
-                    Instagram
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+        <div className="shrink-0 space-y-4 border-b border-white/10 bg-white/[0.03] p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h1 className="text-[18px] font-medium text-white">Leads</h1>
+              <p className="mt-0.5 text-[12px] text-[#888]">
+                {counts.all} in pipeline · {filtered.length} shown
+              </p>
             </div>
-
-            <div className="w-full sm:w-[230px]">
+            <div className="w-full sm:w-[220px]">
               <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-                <SelectTrigger className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white hover:bg-[#161616] hover:text-white dark:hover:bg-[#161616]">
-                  <SelectValue placeholder="Newest First" />
+                <SelectTrigger className={inputClass}>
+                  <SelectValue placeholder="Sort by" />
                 </SelectTrigger>
-                <SelectContent className="border border-[#2a2a2a] bg-[#141414] text-white">
-                  <SelectItem value="newest" className="text-white focus:bg-white/10 focus:text-white">
-                    Newest First
-                  </SelectItem>
-                  <SelectItem value="score" className="text-white focus:bg-white/10 focus:text-white">
-                    Score: High to Low
-                  </SelectItem>
-                  <SelectItem value="last_active" className="text-white focus:bg-white/10 focus:text-white">
-                    Last Active
-                  </SelectItem>
-                  <SelectItem value="visit_date" className="text-white focus:bg-white/10 focus:text-white">
-                    Visit Date
-                  </SelectItem>
+                <SelectContent className="border border-white/10 bg-[#111] text-white">
+                  <SelectItem value="newest">Newest first</SelectItem>
+                  <SelectItem value="score">Score: high to low</SelectItem>
+                  <SelectItem value="last_active">Last active</SelectItem>
+                  <SelectItem value="visit_date">Visit date</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+          </div>
 
-            <div className="w-full sm:w-[260px]">
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by name or phone"
-                className="h-10 rounded-xl border-[#2a2a2a] bg-[#111] text-white placeholder:text-[#525252]"
-              />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by name or phone"
+            className={inputClass}
+          />
+
+          <div>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+              Temperature
             </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="px-6 py-6 md:px-8">
-        {filtered.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#0a0a0a] p-12 text-center text-[13px] text-[#737373]">
-            No leads match this view.
-          </div>
-        ) : (
-          <>
-          <div className="hidden md:block">
-          <Table>
-            <TableHeader>
-              <TableRow className="border-b border-white/[0.08] hover:bg-transparent">
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Lead</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Score</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Status</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Channel</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Source</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Last Contact</TableHead>
-                <TableHead className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Interest</TableHead>
-                <TableHead className="text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-[#525252]">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-
-            <TableBody>
-              {filtered.map((l) => {
-                const last = lastContactForLead(l);
-                const timeAgo = last ? formatDistanceToNow(new Date(last), { addSuffix: false }) : "—";
-                const interest = interestPills(l);
+            <div className="flex flex-wrap gap-1.5">
+              {VISIBLE_CHIPS.map(({ value, label, countKey }) => {
+                const bucketStyle =
+                  value !== "all" && value !== "cold"
+                    ? PIPELINE_BUCKET_STYLE[value as PipelineBucket]
+                    : null;
                 return (
-                  <TableRow
-                    key={l.lead_id}
-                    className="cursor-pointer border-white/[0.04] hover:bg-white/[0.03]"
-                    onClick={() => openInbox(l.lead_id)}
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => onFilterClick(value)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-all duration-200",
+                      filter === value
+                        ? CHIP_ACTIVE[value]
+                        : cn(
+                            "border-white/15 bg-white/5 text-[#b4b4b4] hover:text-[#ddd]",
+                            bucketStyle?.hoverBorder,
+                            value === "site_visit" && filter !== value && "hover:border-emerald-500/40 hover:shadow-[0_0_12px_rgba(16,185,129,0.25)]",
+                            value === "hot" && filter !== value && "hover:border-orange-500/40 hover:shadow-[0_0_12px_rgba(255,107,53,0.25)]",
+                            value === "warm" && filter !== value && "hover:border-amber-500/40 hover:shadow-[0_0_12px_rgba(245,158,11,0.25)]",
+                          ),
+                    )}
                   >
-                    <TableCell className="font-medium text-white">
-                      <div>{l.name ?? "Lead"}</div>
-                      <div className="mt-1 text-[12px] text-[#737373]">{l.phone ?? ""}</div>
-                      <div className="mt-0.5 text-[12px] text-[#525252]">{l.email ?? "—"}</div>
-                    </TableCell>
-
-                    <TableCell>
-                      <ScoreBar score={typeof l.score === "number" ? l.score : 0} />
-                    </TableCell>
-
-                    <TableCell>
-                      <LeadStatusPill status={l.status} />
-                    </TableCell>
-
-                    <TableCell>
-                      <ChannelBadge channel={l.channel} />
-                    </TableCell>
-
-                    <TableCell className="text-[#a3a3a3]">{l.source ?? "—"}</TableCell>
-
-                    <TableCell className="text-[#a3a3a3]">{timeAgo} ago</TableCell>
-
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        {interest.slice(0, 3).map((p) => (
-                          <span key={p} className="rounded-full border border-white/[0.1] px-3 py-1 text-[11px] text-[#a3a3a3]">
-                            {p}
-                          </span>
-                        ))}
-                        {interest.length === 0 ? <span className="text-[12px] text-[#525252]">—</span> : null}
-                      </div>
-                    </TableCell>
-
-                    <TableCell className="text-right">
-                      <Button
-                        variant="secondary"
-                        className="rounded-lg border border-violet-500/30 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openInbox(l.lead_id);
-                        }}
-                      >
-                        Open chat →
-                      </Button>
-                    </TableCell>
-                  </TableRow>
+                    {label} ({counts[countKey]})
+                  </button>
                 );
               })}
-            </TableBody>
-          </Table>
+              {extraChips.map((bucket) => {
+                const style = PIPELINE_BUCKET_STYLE[bucket];
+                return (
+                  <button
+                    key={bucket}
+                    type="button"
+                    onClick={() => onFilterClick(bucket)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-all duration-200",
+                      filter === bucket
+                        ? CHIP_ACTIVE[bucket]
+                        : cn(
+                            "border-white/15 bg-white/5 text-[#b4b4b4] hover:text-[#ddd]",
+                            style.hoverBorder,
+                            style.glow,
+                          ),
+                    )}
+                  >
+                    {PIPELINE_BUCKET_LABEL[bucket]} ({counts[bucket] ?? 0})
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="space-y-3 md:hidden">
-            {filtered.map((l) => {
-              const last = lastContactForLead(l);
-              const timeAgo = last ? formatDistanceToNow(new Date(last), { addSuffix: false }) : "—";
-              const interest = interestPills(l);
-              return (
-                <div key={l.lead_id} className="rounded-2xl border border-white/[0.08] bg-[#0a0a0a] p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-[14px] font-medium text-white">{l.name ?? "Lead"}</div>
-                      <div className="mt-1 text-[12px] text-[#737373]">{l.phone ?? ""}</div>
-                      <div className="mt-0.5 text-[12px] text-[#525252]">{l.email ?? "—"}</div>
-                    </div>
-                    <LeadStatusPill status={l.status} />
-                  </div>
-                  <div className="mt-2 inline-flex items-center gap-2">
-                    <ChannelBadge channel={l.channel} />
-                  </div>
-                  <div className="mt-2">
-                    <ScoreBar score={typeof l.score === "number" ? l.score : 0} />
-                  </div>
-                  <div className="mt-2 text-[12px] text-[#a3a3a3]">
-                    {l.source ?? "—"} · {timeAgo} ago
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {interest.slice(0, 3).map((p) => (
-                      <span key={p} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[11px] text-[#a3a3a3]">
-                        {p}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="mt-3">
-                    <Button
-                      variant="secondary"
-                      className="rounded-lg border border-violet-500/30 bg-violet-500/10 text-violet-100"
+
+          <div>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+              Channel
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {CHANNEL_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setChannelFilter(opt.value)}
+                  className={cn(
+                    "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
+                    channelFilter === opt.value
+                      ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
+                      : "border-white/15 bg-white/5 text-[#b4b4b4] hover:border-white/25 hover:text-[#ddd]",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto">
+          {filtered.length === 0 ? (
+            <div className="m-4 rounded-xl border border-dashed border-white/15 bg-white/[0.03] p-12 text-center text-[13px] text-[#777]">
+              No leads match this view.
+            </div>
+          ) : (
+            <>
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-b border-white/10 hover:bg-transparent">
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Lead
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Score
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Status
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Channel
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Source
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Last contact
+                      </TableHead>
+                      <TableHead className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Interest
+                      </TableHead>
+                      <TableHead className="text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                        Action
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+
+                  <TableBody>
+                    {filtered.map((l) => {
+                      const last = lastContactForLead(l);
+                      const interest = interestPills(l);
+                      const phone = formatLeadPhone(l.phone);
+                      return (
+                        <TableRow
+                          key={l.lead_id}
+                          className="cursor-pointer border-white/[0.06] hover:bg-white/[0.04]"
+                          onClick={() => openInbox(l.lead_id)}
+                        >
+                          <TableCell>
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-[12px] font-semibold text-violet-100 ring-1 ring-violet-400/25">
+                                {leadInitials(l.name)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="truncate text-[14px] font-medium text-white">{l.name ?? "Lead"}</div>
+                                <div className="truncate text-[12px] text-[#888]">{phone ?? "No phone"}</div>
+                              </div>
+                            </div>
+                          </TableCell>
+
+                          <TableCell>
+                            <ScoreBar score={typeof l.score === "number" ? l.score : 0} />
+                          </TableCell>
+
+                          <TableCell>
+                            <LeadStatusPill status={l.status} />
+                          </TableCell>
+
+                          <TableCell>
+                            <ChannelBadge channel={l.channel} />
+                          </TableCell>
+
+                          <TableCell className="max-w-[140px] truncate text-[12px] text-[#999]">
+                            {l.source ?? "—"}
+                          </TableCell>
+
+                          <TableCell className="text-[12px] text-[#999]">
+                            {last ? <RelativeTime at={last} /> : "—"}
+                          </TableCell>
+
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1.5">
+                              {interest.slice(0, 2).map((p) => (
+                                <span
+                                  key={p}
+                                  className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#aaa]"
+                                >
+                                  {p}
+                                </span>
+                              ))}
+                              {interest.length === 0 ? <span className="text-[12px] text-[#555]">—</span> : null}
+                            </div>
+                          </TableCell>
+
+                          <TableCell className="text-right">
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-1.5 text-[12px] font-medium text-violet-100 transition-colors hover:bg-violet-500/20"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openInbox(l.lead_id);
+                              }}
+                            >
+                              <MessageCircle size={14} />
+                              Chat
+                            </button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+
+              <div className="space-y-2 p-3 md:hidden">
+                {filtered.map((l) => {
+                  const last = lastContactForLead(l);
+                  const interest = interestPills(l);
+                  const phone = formatLeadPhone(l.phone);
+                  return (
+                    <button
+                      key={l.lead_id}
+                      type="button"
                       onClick={() => openInbox(l.lead_id)}
+                      className="w-full rounded-xl border border-white/10 bg-white/[0.04] p-3 text-left transition-colors hover:bg-white/[0.07]"
                     >
-                      Open chat →
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          </>
-        )}
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-[12px] font-semibold text-violet-100 ring-1 ring-violet-400/25">
+                          {leadInitials(l.name)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-[14px] font-medium text-white">{l.name ?? "Lead"}</div>
+                              <div className="mt-0.5 text-[12px] text-[#888]">{phone ?? "No phone"}</div>
+                            </div>
+                            <LeadStatusPill status={l.status} />
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <ChannelBadge channel={l.channel} />
+                            <span className="text-[11px] text-[#666]">{l.source ?? "—"}</span>
+                          </div>
+                          <div className="mt-2">
+                            <ScoreBar score={typeof l.score === "number" ? l.score : 0} />
+                          </div>
+                          {last ? (
+                            <div className="mt-1.5 text-[11px] text-[#777]">
+                              <RelativeTime at={last} />
+                            </div>
+                          ) : null}
+                          {interest.length > 0 ? (
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {interest.slice(0, 2).map((p) => (
+                                <span
+                                  key={p}
+                                  className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-[#aaa]"
+                                >
+                                  {p}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
 }
-

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { buildWhatsAppMeUrl } from "@/lib/whatsapp/wa-link";
 
 type CaptureMode = "meta_form" | "ctwa_click";
 
@@ -187,11 +188,10 @@ export async function POST(req: Request) {
     }
   }
 
-  const waNumber = String(body.whatsapp_number || process.env.SSP_SALESPERSON_PHONE || "").replace(/\D/g, "");
-  const waText = encodeURIComponent(
+  const waUrl = buildWhatsAppMeUrl(
+    String(body.whatsapp_number || process.env.SSP_SALESPERSON_PHONE || ""),
     messageText || `Hi, I am interested in ${project || "your project"}. Please share brochure and site visit details.`,
   );
-  const waUrl = waNumber ? `https://wa.me/${waNumber}?text=${waText}` : null;
 
   return NextResponse.json(
     {

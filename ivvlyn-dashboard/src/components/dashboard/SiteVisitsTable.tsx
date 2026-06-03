@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import type { VisitItem } from "@/lib/mock-data";
 
@@ -29,6 +29,10 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
   const [project, setProject] = useState("");
   const [time, setTime] = useState("");
   const [salesperson, setSalesperson] = useState("");
+
+  useEffect(() => {
+    setLocalVisits(visits);
+  }, [visits]);
 
   const contactMap = useMemo(
     () =>
@@ -67,7 +71,7 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <p className="text-[13px] text-white">Today&apos;s Site Visits</p>
+            <p className="text-[13px] text-white">Upcoming Site Visits</p>
             <span className="rounded-md border border-[#1A1A1A] px-2 py-0.5 text-[10px] text-[#888]">{localVisits.length}</span>
           </div>
           <button
@@ -87,7 +91,10 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
             <p>Salesperson</p>
             <p>Status</p>
           </div>
-          {localVisits.map((visit) => (
+          {localVisits.length === 0 ? (
+            <div className="py-8 text-center text-[13px] text-[#666]">No upcoming site visits scheduled.</div>
+          ) : (
+            localVisits.map((visit) => (
             <button
               key={`${visit.leadName}-${visit.time}`}
               type="button"
@@ -104,7 +111,8 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
                 </span>
               </p>
             </button>
-          ))}
+            ))
+          )}
         </div>
       </motion.section>
 
