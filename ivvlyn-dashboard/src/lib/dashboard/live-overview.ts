@@ -65,6 +65,20 @@ function leadSourceLabel(row: { primary_source?: string | null; sources?: string
   return acquisitionPlatformLabel(row.primary_source || row.sources || null, row.sources || null);
 }
 
+/** Supabase embed may return `leads` as object or array depending on relationship shape. */
+function visitLeadName(leads: unknown): string {
+  if (!leads) return "Lead";
+  if (Array.isArray(leads)) {
+    const first = leads[0] as { name?: string | null } | undefined;
+    return first?.name?.trim() || "Lead";
+  }
+  if (typeof leads === "object" && leads !== null && "name" in leads) {
+    const name = (leads as { name?: string | null }).name;
+    return name?.trim() || "Lead";
+  }
+  return "Lead";
+}
+
 function buildBriefingItems(input: {
   leadsToday: number;
   visitsToday: number;
@@ -625,10 +639,10 @@ export async function fetchLiveDashboardOverview(
       scheduled_at: string;
       status: string | null;
       project_name: string | null;
-      leads?: { name: string | null } | null;
+      leads?: unknown;
     };
     return {
-      leadName: row.leads?.name ?? "Lead",
+      leadName: visitLeadName(row.leads),
       project: row.project_name ?? "Project",
       time: format(new Date(row.scheduled_at), "EEE d MMM · h:mm a"),
       salesperson: "Vaani",
@@ -796,10 +810,10 @@ export async function fetchLiveDashboardOverview(
       const row = v as {
         scheduled_at: string;
         project_name: string | null;
-        leads?: { name: string | null } | null;
+        leads?: unknown;
       };
       return {
-        leadName: row.leads?.name ?? "Lead",
+        leadName: visitLeadName(row.leads),
         project: row.project_name ?? "Project",
         time: format(new Date(row.scheduled_at), "h:mm a"),
       };
@@ -811,7 +825,6 @@ export async function fetchLiveDashboardOverview(
       leadNeedsReply({
         last_customer_message_at: l.last_customer_message_at,
         last_agent_response_at: l.last_agent_response_at,
-        inbox_status: l.inbox_status,
       }),
     ),
   });

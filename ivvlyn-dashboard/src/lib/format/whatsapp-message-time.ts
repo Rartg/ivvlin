@@ -1,4 +1,5 @@
-import { differenceInHours, isSameDay, isYesterday, subDays } from "date-fns";
+import { differenceInHours } from "date-fns";
+import { istDateParts } from "@/lib/site-visits/ist-time";
 
 const TZ = "Asia/Kolkata";
 
@@ -11,6 +12,16 @@ function formatClock(d: Date): string {
   }).format(d);
 }
 
+function istDayKey(d: Date): string {
+  const { year, month, day } = istDateParts(d);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function shiftIstDayKey(key: string, deltaDays: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return istDayKey(new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0)));
+}
+
 /** WhatsApp-style message timestamp: time today, date+time when older than 24h. */
 export function formatWhatsAppMessageTime(iso: string, now = new Date()): string {
   const d = new Date(iso);
@@ -18,25 +29,29 @@ export function formatWhatsAppMessageTime(iso: string, now = new Date()): string
 
   const time = formatClock(d);
   const hoursAgo = differenceInHours(now, d);
+  const dKey = istDayKey(d);
+  const nowKey = istDayKey(now);
 
-  if (hoursAgo < 24 && isSameDay(d, now)) {
+  if (hoursAgo < 24 && dKey === nowKey) {
     return time;
   }
 
-  if (isYesterday(d, now)) {
+  if (dKey === shiftIstDayKey(nowKey, -1)) {
     return `Yesterday, ${time}`;
   }
 
-  const weekAgo = subDays(now, 6);
-  if (d >= weekAgo) {
+  const weekStartKey = shiftIstDayKey(nowKey, -6);
+  if (dKey >= weekStartKey) {
     const day = new Intl.DateTimeFormat("en-IN", { weekday: "short", timeZone: TZ }).format(d);
     return `${day}, ${time}`;
   }
 
+  const dParts = istDateParts(d);
+  const nowParts = istDateParts(now);
   const datePart = new Intl.DateTimeFormat("en-IN", {
     day: "numeric",
     month: "short",
-    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" as const } : {}),
+    ...(dParts.year !== nowParts.year ? { year: "numeric" as const } : {}),
     timeZone: TZ,
   }).format(d);
 

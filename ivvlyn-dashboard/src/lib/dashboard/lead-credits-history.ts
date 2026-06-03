@@ -7,6 +7,7 @@ import {
 } from "date-fns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { istMonthKey } from "@/lib/site-visits/ist-time";
 
 export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
 
@@ -218,13 +219,13 @@ export async function fetchLeadCreditsReport(
       display_status: leadDisplayStatus(raw.status, raw.stage, raw.score),
     };
 
-    const key = format(new Date(raw.created_at), "yyyy-MM", { in: "Asia/Kolkata" });
+    const key = istMonthKey(raw.created_at);
     const bucket = leadsByMonth.get(key) ?? [];
     bucket.push(row);
     leadsByMonth.set(key, bucket);
   }
 
-  const currentMonthKey = format(now, "yyyy-MM", { in: "Asia/Kolkata" });
+  const currentMonthKey = istMonthKey(now);
   const bucketMonths = monthBuckets(subscriptionStart, now);
 
   const months: LeadCreditMonth[] = bucketMonths

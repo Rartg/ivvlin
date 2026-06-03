@@ -35,6 +35,12 @@ export function istDateParts(isoOrDate: Date | string): IstDateParts {
   return { year, month, day };
 }
 
+/** Calendar month in IST as `yyyy-MM` (billing / lead credits). */
+export function istMonthKey(isoOrDate: Date | string): string {
+  const { year, month } = istDateParts(isoOrDate);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
 export function istTimeParts(isoOrDate: Date | string): IstTimeParts {
   const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
   const parts = new Intl.DateTimeFormat("en-IN", {

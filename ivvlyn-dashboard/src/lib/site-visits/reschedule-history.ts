@@ -7,22 +7,22 @@ export type RescheduleHistoryEntry = {
 
 export function parseRescheduleHistory(raw: unknown): RescheduleHistoryEntry[] {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .map((item) => {
-      if (!item || typeof item !== "object") return null;
-      const o = item as Record<string, unknown>;
-      const from = String(o.from ?? "").trim();
-      const to = String(o.to ?? "").trim();
-      const at = String(o.at ?? "").trim();
-      if (!from || !to || !at) return null;
-      return {
-        from,
-        to,
-        at,
-        source: o.source != null ? String(o.source) : null,
-      } satisfies RescheduleHistoryEntry;
-    })
-    .filter((e): e is RescheduleHistoryEntry => e !== null);
+  const entries: RescheduleHistoryEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const from = String(o.from ?? "").trim();
+    const to = String(o.to ?? "").trim();
+    const at = String(o.at ?? "").trim();
+    if (!from || !to || !at) continue;
+    entries.push({
+      from,
+      to,
+      at,
+      source: o.source != null ? String(o.source) : null,
+    });
+  }
+  return entries;
 }
 
 export function appendRescheduleHistory(

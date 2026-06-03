@@ -41,5 +41,6 @@ export async function triggerVisitAction(payload: VisitActionPayload): Promise<V
   if (!res.ok) {
     return { ok: false, error: data.error || data.message || `Webhook failed (${res.status})` };
   }
-  return { ok: true, ...data };
+  const { ok: _webhookOk, ...rest } = data;
+  return { ok: true, ...rest };
 }
