@@ -63,7 +63,7 @@ let source = 'interakt_inbound';
 if (hasReferral || ctwaPrefill) source = 'ctwa_whatsapp';
 
 let ad_project = '';
-const projMatch = text.match(/interested in\s+(.+?)(?:\.|$|,)/i);
+const projMatch = text.match(/interested in\s+(.+?)(?:[,#]|\.|$)/i);
 if (projMatch) ad_project = clean(projMatch[1]);
 
 const interaktMessageId = clean(msg.id || '');
@@ -109,7 +109,7 @@ if (ev.messaging_provider === 'interakt' || ev.extra?.messaging_provider === 'in
     ctwa_detected = true;
   }
   if (!ad_project && ev.text) {
-    const m = String(ev.text).match(/interested in\s+(.+?)(?:\.|$|,)/i);
+    const m = String(ev.text).match(/interested in\s+(.+?)(?:[,#]|\.|$)/i);
     if (m) ad_project = String(m[1] || '').trim();
   }
 } else {

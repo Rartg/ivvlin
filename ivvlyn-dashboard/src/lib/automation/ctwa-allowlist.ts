@@ -3,14 +3,35 @@
 export type CtwaPrefillEntry = {
   project: string;
   slug: string;
+  prefill: string;
 };
 
 export const SSP_CTWA_PREFILLS: CtwaPrefillEntry[] = [
-  { project: "Singapore Marina", slug: "singapore-marina" },
-  { project: "Singapore Miracle", slug: "singapore-miracle" },
-  { project: "Singapore One Street", slug: "singapore-one-street" },
-  { project: "Singapore Oracle City", slug: "oracle-city" },
-  { project: "The Grand Virasat", slug: "the-grand-virasat" },
+  {
+    project: "One Street",
+    slug: "onestreet",
+    prefill: "Interested in One Street, send me details #onestreet",
+  },
+  {
+    project: "The Grand Virasat",
+    slug: "grandvirasat",
+    prefill: "Interested in The Grand Virasat, send me details #grandvirasat",
+  },
+  {
+    project: "Marina",
+    slug: "marina",
+    prefill: "Interested in Marina, send me details #marina",
+  },
+  {
+    project: "Miracle",
+    slug: "miracle",
+    prefill: "Interested in Miracle, send me details #miracle",
+  },
+  {
+    project: "Luxuria",
+    slug: "luxuria",
+    prefill: "Interested in Luxuria, send me details #luxuria",
+  },
 ];
 
 /** Normalize for CTWA prefill compare (Hi / Hii / hi all equivalent). */
@@ -23,8 +44,8 @@ export function normalizeCtwaMessage(text: string): string {
     .replace(/[.!?,]+$/g, "");
 }
 
-export function ctwaPrefillTemplate(project: string): string {
-  return `Hi, I am interested in ${project}. Please share brochure and site visit details.`;
+export function ctwaPrefillTemplate(entry: CtwaPrefillEntry): string {
+  return entry.prefill;
 }
 
 export function matchCtwaPrefill(
@@ -35,8 +56,15 @@ export function matchCtwaPrefill(
   if (!normalized) return null;
 
   for (const entry of entries) {
-    const template = normalizeCtwaMessage(ctwaPrefillTemplate(entry.project));
+    const template = normalizeCtwaMessage(ctwaPrefillTemplate(entry));
     if (normalized === template) return entry;
+  }
+
+  for (const entry of entries) {
+    const slug = entry.slug.toLowerCase();
+    if (slug && (normalized.includes(`#${slug}`) || normalized.endsWith(slug))) {
+      return entry;
+    }
   }
 
   if (normalized.includes("interested in")) {
@@ -50,7 +78,9 @@ export function matchCtwaPrefill(
   if (/^(hi|hello|hey|namaste)\b/.test(normalized) && normalized.length <= 80) {
     for (const entry of entries) {
       const proj = normalizeCtwaMessage(entry.project);
+      const slug = entry.slug.toLowerCase();
       if (proj && normalized.includes(proj)) return entry;
+      if (slug && normalized.includes(slug)) return entry;
     }
   }
 

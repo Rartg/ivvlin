@@ -3,24 +3,46 @@
 Cutover gate: CTWA allowlist (5 project prefills + Hi/Hii openers) + Meta forms create Vaani leads.
 Legacy / unknown phones → silent (no Workflow 1 welcome, no Workflow 3 Claude).
 
-Env: SSP_CTWA_PREFILL_JSON — optional override array [{\"project\",\"slug\"}, ...]
+Env: SSP_CTWA_PREFILL_JSON — optional override array [{\"project\",\"slug\",\"prefill\"}, ...]
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from copy import deepcopy
 
 MARKER = "[ivvlyn] vaani engagement gate v1"
+CTWA_STRICT_MARKER = "ctwa_strict_v2"
 
 DEFAULT_PREFILLS_JSON = json.dumps(
     [
-        {"project": "Singapore Marina", "slug": "singapore-marina"},
-        {"project": "Singapore Miracle", "slug": "singapore-miracle"},
-        {"project": "Singapore One Street", "slug": "singapore-one-street"},
-        {"project": "Singapore Oracle City", "slug": "oracle-city"},
-        {"project": "The Grand Virasat", "slug": "the-grand-virasat"},
+        {
+            "project": "One Street",
+            "slug": "onestreet",
+            "prefill": "Interested in One Street, send me details #onestreet",
+        },
+        {
+            "project": "The Grand Virasat",
+            "slug": "grandvirasat",
+            "prefill": "Interested in The Grand Virasat, send me details #grandvirasat",
+        },
+        {
+            "project": "Marina",
+            "slug": "marina",
+            "prefill": "Interested in Marina, send me details #marina",
+        },
+        {
+            "project": "Miracle",
+            "slug": "miracle",
+            "prefill": "Interested in Miracle, send me details #miracle",
+        },
+        {
+            "project": "Luxuria",
+            "slug": "luxuria",
+            "prefill": "Interested in Luxuria, send me details #luxuria",
+        },
     ]
 )
 
@@ -57,11 +79,10 @@ try {{
 
 const templates = (Array.isArray(cfg) ? cfg : []).map((p) => {{
   const project = String(p.project || p || '').trim();
-  return {{
-    project,
-    slug: String(p.slug || '').trim(),
-    template: normMsg('Hi, I am interested in ' + project + '. Please share brochure and site visit details.'),
-  }};
+  const slug = String(p.slug || '').trim();
+  const prefill = String(p.prefill || '').trim();
+  const line = prefill || ('Interested in ' + project + ', send me details #' + slug);
+  return {{ project, slug, template: normMsg(line) }};
 }});
 
 let ctwaMatch = null;
@@ -69,11 +90,13 @@ const nt = normMsg(text);
 for (const t of templates) {{
   if (!t.project) continue;
   if (nt === t.template) {{ ctwaMatch = t; break; }}
+  if (t.slug && (nt.includes('#' + t.slug) || nt.endsWith(t.slug))) {{ ctwaMatch = t; break; }}
   if (nt.includes('interested in') && nt.includes(normMsg(t.project))) {{ ctwaMatch = t; break; }}
 }}
 if (!ctwaMatch && /^(hi|hello|hey|namaste)\\b/.test(nt) && nt.length <= 80) {{
   for (const t of templates) {{
     if (t.project && nt.includes(normMsg(t.project))) {{ ctwaMatch = t; break; }}
+    if (t.slug && nt.includes(t.slug)) {{ ctwaMatch = t; break; }}
   }}
 }}
 
@@ -324,31 +347,63 @@ def _patch_wf3_gate(w: dict) -> None:
     }
 
 
+def _ctwa_strict_block() -> str:
+    return (
+        "function _nm(s){return String(s||'').toLowerCase().replace(/\\bhii+\\b/g,'hi').replace(/\\s+/g,' ').trim().replace(/[.!?,]+$/g,'');}\n"
+        "function _ctwaTpl(p){const proj=String(p.project||'').trim();const slug=String(p.slug||'').trim();"
+        "const pf=String(p.prefill||'').trim();return _nm(pf||('Interested in '+proj+', send me details #'+slug));}\n"
+        f"const _cfg = {DEFAULT_PREFILLS_JSON};\n"
+        "const _nt = _nm(text);\n"
+        "let _ctwa = false;\n"
+        "for (const p of _cfg) {\n"
+        "  const proj = String(p.project || '').trim();\n"
+        "  const slug = String(p.slug || '').trim();\n"
+        "  const tpl = _ctwaTpl(p);\n"
+        "  if (_nt === tpl) { _ctwa = true; break; }\n"
+        "  if (slug && (_nt.includes('#'+slug) || _nt.endsWith(slug))) { _ctwa = true; break; }\n"
+        "  if (_nt.includes('interested in') && _nt.includes(_nm(proj))) { _ctwa = true; break; }\n"
+        "}\n"
+        "if (!_ctwa && /^(hi|hello|hey|namaste)\\b/.test(_nt) && _nt.length <= 80) {\n"
+        "  for (const p of _cfg) {\n"
+        "    const slug = String(p.slug || '');\n"
+        "    if (p.project && _nt.includes(_nm(p.project))) { _ctwa = true; break; }\n"
+        "    if (slug && _nt.includes(slug)) { _ctwa = true; break; }\n"
+        "  }\n"
+        "}\n"
+        f"if (_ctwa) source = 'ctwa_whatsapp'; // {CTWA_STRICT_MARKER}"
+    )
+
+
 def _patch_interakt_strict_ctwa(w: dict) -> None:
     n = _node_by_name(w, "Parse Interakt Inbound")
     if not n:
         return
     js = (n.get("parameters") or {}).get("jsCode", "")
-    if "ctwa_strict_v1" in js:
+    new_block = _ctwa_strict_block()
+    old_loose = "if (hasReferral || ctwaPrefill) source = 'ctwa_whatsapp';"
+
+    if CTWA_STRICT_MARKER in js:
+        js = re.sub(
+            r"function _nm\(s\).*?// " + re.escape(CTWA_STRICT_MARKER),
+            new_block,
+            js,
+            count=1,
+            flags=re.DOTALL,
+        )
+    elif "ctwa_strict_v1" in js:
+        js = re.sub(
+            r"function _nm\(s\).*?// ctwa_strict_v1",
+            new_block,
+            js,
+            count=1,
+            flags=re.DOTALL,
+        )
+    elif old_loose in js:
+        js = js.replace(old_loose, new_block)
+    else:
         return
-    old = "if (hasReferral || ctwaPrefill) source = 'ctwa_whatsapp';"
-    new = (
-        "function _nm(s){return String(s||'').toLowerCase().replace(/\\bhii+\\b/g,'hi').replace(/\\s+/g,' ').trim().replace(/[.!?,]+$/g,'');}\n"
-        "const _cfg = " + DEFAULT_PREFILLS_JSON + ";\n"
-        "const _nt = _nm(text);\n"
-        "let _ctwa = false;\n"
-        "for (const p of _cfg) {\n"
-        "  const proj = String(p.project || '').trim();\n"
-        "  const tpl = _nm('Hi, I am interested in ' + proj + '. Please share brochure and site visit details.');\n"
-        "  if (_nt === tpl || (_nt.includes('interested in') && _nt.includes(_nm(proj)))) { _ctwa = true; break; }\n"
-        "}\n"
-        "if (!_ctwa && /^(hi|hello|hey|namaste)\\b/.test(_nt) && _nt.length <= 80) {\n"
-        "  for (const p of _cfg) { if (p.project && _nt.includes(_nm(p.project))) { _ctwa = true; break; } }\n"
-        "}\n"
-        "if (_ctwa) source = 'ctwa_whatsapp'; // ctwa_strict_v1"
-    )
-    if old in js:
-        n["parameters"]["jsCode"] = js.replace(old, new)
+
+    n["parameters"]["jsCode"] = js
 
 
 def patch_vaani_engagement_gate(w: dict) -> dict:
