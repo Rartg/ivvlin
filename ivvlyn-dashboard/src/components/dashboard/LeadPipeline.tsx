@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { motion } from "framer-motion";
+import { adminPipelineBucketHref } from "@/lib/dashboard/admin-tenant-links";
 import {
   PIPELINE_BUCKET_HREF,
   PIPELINE_BUCKET_STYLE,
@@ -21,6 +22,7 @@ type Props = {
   conversionRate?: number;
   conversionTrend?: string;
   delay?: number;
+  adminClientId?: string | null;
 };
 
 export default function LeadPipeline({
@@ -28,6 +30,7 @@ export default function LeadPipeline({
   conversionRate = 0,
   conversionTrend = "Last 30 days",
   delay = 0,
+  adminClientId,
 }: Props) {
   return (
     <motion.section
@@ -45,45 +48,60 @@ export default function LeadPipeline({
         {pipeline.map((item, index) => {
           const bucket = stageLabelToBucket(item.stage) ?? ("new" as PipelineBucket);
           const style = PIPELINE_BUCKET_STYLE[bucket];
-          const href = PIPELINE_BUCKET_HREF[bucket];
+          const href = adminClientId
+            ? adminPipelineBucketHref(adminClientId, bucket)
+            : PIPELINE_BUCKET_HREF[bucket];
           const disabled = item.count === 0;
+
+          const boxClassName = cn(
+            "flex h-[72px] w-full items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 sm:h-[88px]",
+            !disabled && style.bg,
+            !disabled && style.hoverBorder,
+            item.isActive && !disabled && "border-[#FF6B35]/40",
+          );
+
+          const countEl = (
+            <p
+              className={cn(
+                "text-center text-[28px] leading-none font-light transition-colors duration-200 sm:text-[40px]",
+                item.isActive && !disabled ? "text-[#FF6B35]" : "text-white",
+                !disabled && style.text,
+              )}
+            >
+              {item.count}
+            </p>
+          );
 
           return (
             <div key={item.stage} className="flex flex-col items-stretch gap-2">
-              <Link
-                href={disabled ? "#" : href}
-                aria-disabled={disabled}
-                onClick={(e) => {
-                  if (disabled) e.preventDefault();
-                }}
-                className={cn(
-                  "group block rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50",
-                  disabled ? "cursor-default opacity-45" : "cursor-pointer",
-                  !disabled && style.glow,
-                )}
-              >
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.8, ease: "easeOut", delay: delay + 0.15 + index * 0.04 }}
+              {disabled ? (
+                <div
                   className={cn(
-                    "flex h-[72px] w-full items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 sm:h-[88px]",
-                    !disabled && style.bg,
-                    !disabled && style.hoverBorder,
-                    item.isActive && !disabled && "border-[#FF6B35]/40",
+                    "block w-full rounded-lg opacity-45",
+                    boxClassName,
                   )}
                 >
-                  <p
-                    className={cn(
-                      "text-center text-[28px] leading-none font-light transition-colors duration-200 sm:text-[40px]",
-                      item.isActive && !disabled ? "text-[#FF6B35]" : "text-white",
-                      !disabled && style.text,
-                    )}
+                  {countEl}
+                </div>
+              ) : (
+                <Link
+                  href={href}
+                  prefetch
+                  className={cn(
+                    "group relative z-10 block w-full rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50",
+                    style.glow,
+                  )}
+                >
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.8, ease: "easeOut", delay: delay + 0.15 + index * 0.04 }}
+                    className={boxClassName}
                   >
-                    {item.count}
-                  </p>
-                </motion.div>
-              </Link>
+                    {countEl}
+                  </motion.div>
+                </Link>
+              )}
               <p className="text-center text-[11px] text-[#555]">{item.stage}</p>
             </div>
           );

@@ -19,7 +19,7 @@ export default function MobileAdminNav({ clients, userName, userRole }: Props) {
       <button
         type="button"
         aria-label="Open navigation"
-        className="md:hidden fixed left-4 top-4 z-[60] inline-flex items-center justify-center h-10 w-10 rounded-lg bg-white border border-[#E8E8E8]"
+        className="md:hidden fixed left-4 top-4 z-[60] inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#111111] text-white"
         onClick={() => setOpen(true)}
       >
         <Menu className="h-5 w-5" />
@@ -28,7 +28,7 @@ export default function MobileAdminNav({ clients, userName, userRole }: Props) {
       {open ? (
         <div className="md:hidden fixed inset-0 z-[70]">
           <div
-            className="absolute inset-0 bg-[#FAFAF8]/60"
+            className="absolute inset-0 bg-black/70"
             role="button"
             tabIndex={0}
             onClick={() => setOpen(false)}
@@ -42,7 +42,7 @@ export default function MobileAdminNav({ clients, userName, userRole }: Props) {
               <button
                 type="button"
                 aria-label="Close navigation"
-                className="h-10 w-10 rounded-lg bg-white border border-[#E8E8E8] inline-flex items-center justify-center"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#111111] text-white"
                 onClick={() => setOpen(false)}
               >
                 <X className="h-5 w-5" />

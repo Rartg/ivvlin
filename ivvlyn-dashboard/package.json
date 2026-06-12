@@ -14,6 +14,8 @@
     "supabase:cli": "node scripts/supabase-cli.mjs",
     "seed:18avenue": "node scripts/seed-18avenue-client-login.mjs",
     "seed:ssp": "node scripts/seed-ssp-client-login.mjs",
+    "audit:ssp": "node scripts/audit-ssp-client.mjs",
+    "patch:ssp-demo": "node scripts/patch-ssp-demo-prep.mjs",
     "seed:admin": "node scripts/seed-admin-login.mjs",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },

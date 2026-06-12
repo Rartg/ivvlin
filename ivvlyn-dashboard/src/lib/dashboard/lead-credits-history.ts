@@ -163,7 +163,7 @@ export async function fetchLeadCreditsReport(
   const [{ data: leadRows }, { data: visitRows }] = await Promise.all([
     db
       .from("leads")
-      .select("lead_id, name, phone, score, stage, status, channel, created_at, visit_date")
+      .select("lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up")
       .eq("client_id", clientId)
       .gte("created_at", subscriptionStart.toISOString())
       .order("created_at", { ascending: false })
@@ -186,7 +186,7 @@ export async function fetchLeadCreditsReport(
     status: string | null;
     channel: string | null;
     created_at: string;
-    visit_date: string | null;
+    next_follow_up: string | null;
   };
 
   const leadsByMonth = new Map<string, LeadCreditLeadRow[]>();
@@ -195,7 +195,8 @@ export async function fetchLeadCreditsReport(
   let totalHotAllTime = 0;
 
   for (const raw of (leadRows ?? []) as RawLead[]) {
-    const booked = leadHasSiteVisit(raw.stage, raw.visit_date, raw.lead_id, siteVisitLeadIds);
+    const visitDate = raw.next_follow_up ? raw.next_follow_up.slice(0, 10) : null;
+    const booked = leadHasSiteVisit(raw.stage, visitDate, raw.lead_id, siteVisitLeadIds);
     const qualified = leadIsVaaniQualified(raw.stage, raw.score);
     const hot = leadIsHot(raw.status, raw.score);
     if (booked) totalSiteVisitsAllTime += 1;
@@ -211,7 +212,7 @@ export async function fetchLeadCreditsReport(
       status: raw.status,
       channel: raw.channel,
       created_at: raw.created_at,
-      visit_date: raw.visit_date,
+      visit_date: visitDate,
       site_visit_booked: booked,
       vaani_qualified: qualified,
       display_status: leadDisplayStatus(raw.status, raw.stage, raw.score),

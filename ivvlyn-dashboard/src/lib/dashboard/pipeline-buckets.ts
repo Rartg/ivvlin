@@ -105,6 +105,47 @@ export type LeadBucketInput = {
   score?: number | null;
 };
 
+function leadScoreValue(lead: LeadBucketInput): number {
+  if (typeof lead.score === "number" && !Number.isNaN(lead.score)) return lead.score;
+  if (lead.score != null) {
+    const n = Number(lead.score);
+    if (!Number.isNaN(n)) return n;
+  }
+  return 0;
+}
+
+/** Temperature (hot/warm/cold) — independent of pipeline stage; a hot lead can also be in site visit. */
+export function leadIsHot(lead: LeadBucketInput): boolean {
+  const status = String(lead.status ?? "").toLowerCase();
+  const score = leadScoreValue(lead);
+  return status === "hot" || score >= 70;
+}
+
+export function leadIsWarm(lead: LeadBucketInput): boolean {
+  if (leadIsHot(lead)) return false;
+  const status = String(lead.status ?? "").toLowerCase();
+  const score = leadScoreValue(lead);
+  return status === "warm" || (score >= 50 && score < 70);
+}
+
+export function leadIsCold(lead: LeadBucketInput): boolean {
+  if (leadIsHot(lead) || leadIsWarm(lead)) return false;
+  const status = String(lead.status ?? "").toLowerCase();
+  const score = leadScoreValue(lead);
+  return status === "cold" || score < 50;
+}
+
+export function leadCreatedToday(createdAt: string | null | undefined, tz = "Asia/Kolkata"): boolean {
+  if (!createdAt) return false;
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return fmt.format(new Date(createdAt)) === fmt.format(new Date());
+}
+
 export function leadIsSiteVisitBucket(
   leadId: string,
   stage: string | null | undefined,
@@ -132,8 +173,8 @@ export function classifyLeadBucket(
   if (leadIsSiteVisitBucket(leadId, stage, status, siteVisitLeadIds)) return "site_visit";
   if (CLOSED_STAGES.has(stage) || status === "closed" || status === "lost") return "closed";
   if (QUALIFIED_STAGES.has(stage)) return "qualified";
-  if (status === "hot" || score >= 70) return "hot";
-  if (status === "warm" || (score >= 50 && score < 70)) return "warm";
+  if (leadIsHot(lead)) return "hot";
+  if (leadIsWarm(lead)) return "warm";
   return "new";
 }
 
@@ -142,6 +183,17 @@ export function stageLabelToBucket(stageLabel: string): PipelineBucket | null {
   if (key === "site_visit") return "site_visit";
   if (PIPELINE_BUCKET_ORDER.includes(key as PipelineBucket)) return key as PipelineBucket;
   return null;
+}
+
+export type LeadsFilterParam = PipelineBucket | "all" | "cold" | "today";
+
+export function parseLeadsFilterParam(raw: string | undefined): LeadsFilterParam | null {
+  if (!raw?.trim()) return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "all") return "all";
+  if (v === "today") return "today";
+  if (v === "cold") return "cold";
+  return parseLeadsBucketParam(raw);
 }
 
 export function parseLeadsBucketParam(raw: string | undefined): PipelineBucket | "all" | null {

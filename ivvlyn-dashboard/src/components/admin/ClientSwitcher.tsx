@@ -1,8 +1,15 @@
 "use client";
 
 import { useAdminContext } from "./AdminContext";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
 import type { Client } from "@/lib/types";
 
@@ -36,65 +43,67 @@ export default function ClientSwitcher({ clients }: Props) {
   const { activeClientId, setActiveClientId } = useAdminContext();
 
   const selectedClient = clients.find((c) => c.id === activeClientId) ?? null;
-
   const label = selectedClient ? selectedClient.business_name : null;
 
   return (
     <div className="space-y-2">
-      <div className="text-[11px] text-[#555555] uppercase tracking-[0.2em]">VIEWING</div>
+      <div className="text-[10px] uppercase tracking-[0.12em] text-[#555]">Viewing</div>
 
       <DropdownMenu>
-        <DropdownMenuTrigger>
-          <Button
-            variant="secondary"
-            className="w-full justify-between rounded-lg bg-[#F4F4F2] border border-[#E8E8E8] text-[13px] px-3 py-2 hover:bg-[#1E1E1E] hover:border-[#444] h-auto"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <span
-                className={`h-2.5 w-2.5 rounded-full ${selectedClient ? agentDotColor(selectedClient.agent_type) : "bg-zinc-500"}`}
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {selectedClient ? label : "All Clients Overview"}
-              </span>
-            </span>
-            <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
-          </Button>
+        <DropdownMenuTrigger
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "default" }),
+            "h-auto w-full justify-between rounded-lg border border-[#1A1A1A] bg-[#0D0D0D] px-3 py-2.5 text-[13px] text-white hover:bg-white/[0.04] hover:text-white",
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${selectedClient ? agentDotColor(selectedClient.agent_type) : "bg-zinc-500"}`}
+              aria-hidden="true"
+            />
+            <span className="truncate">{selectedClient ? label : "All Clients Overview"}</span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-[#555]" />
         </DropdownMenuTrigger>
 
-        <DropdownMenuContent className="w-[280px] p-1 bg-white border border-[#E8E8E8] rounded-lg shadow-none max-h-[300px] overflow-y-auto">
+        <DropdownMenuContent className="max-h-[300px] w-[280px] overflow-y-auto rounded-lg border border-[#252525] bg-[#111111] p-1 text-white shadow-lg">
           <DropdownMenuItem
-            className="rounded-md px-2.5 py-2 text-[13px] bg-white text-black"
+            className="rounded-md px-2.5 py-2 text-[13px] text-white focus:bg-white/[0.06]"
             onSelect={(e) => {
               e.preventDefault();
               setActiveClientId(null);
+              window.location.href = "/admin";
             }}
           >
             <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden="true" />
+              <span className="h-2.5 w-2.5 rounded-full bg-zinc-500" aria-hidden="true" />
               <span className="font-medium">All Clients Overview</span>
             </span>
           </DropdownMenuItem>
 
-          <DropdownMenuSeparator className="my-1 bg-[#2A2A2A]" />
+          <DropdownMenuSeparator className="my-1 bg-[#252525]" />
 
           {clients.map((c) => {
             const isSelected = c.id === activeClientId;
             return (
               <DropdownMenuItem
                 key={c.id}
-                className={`rounded-md px-2.5 py-2 text-[13px] ${isSelected ? "bg-white text-black" : "bg-transparent text-zinc-300"} hover:bg-[#F4F4F2]`}
+                className={cn(
+                  "rounded-md px-2.5 py-2 text-[13px] focus:bg-white/[0.06]",
+                  isSelected ? "bg-white/[0.06] text-white" : "text-[#bbb]",
+                )}
                 onSelect={(e) => {
                   e.preventDefault();
                   setActiveClientId(c.id);
+                  window.location.href = `/admin/tenant/${encodeURIComponent(c.id)}`;
                 }}
               >
-                <span className="flex items-center gap-2 w-full">
+                <span className="flex w-full items-center gap-2">
                   <span
                     className={`h-2.5 w-2.5 rounded-full ${agentDotColor(c.agent_type)}`}
                     aria-hidden="true"
                   />
-                  <span className="flex-1 min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">
                       {c.name} · {c.business_name}
                     </span>
@@ -109,4 +118,3 @@ export default function ClientSwitcher({ clients }: Props) {
     </div>
   );
 }
-

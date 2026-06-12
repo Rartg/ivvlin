@@ -18,6 +18,12 @@ import {
   Workflow,
 } from "lucide-react";
 import CreditUsageBar from "@/components/layout/CreditUsageBar";
+import {
+  adminConversationsHref,
+  adminLeadsHref,
+  adminTenantQuery,
+  adminVisitsHref,
+} from "@/lib/dashboard/admin-tenant-links";
 
 type NavItem = {
   label: string;
@@ -53,6 +59,7 @@ type Props = {
   usageAlert?: "none" | "50" | "80" | "100";
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  adminImpersonateClientId?: string | null;
 };
 
 export default function Sidebar({
@@ -67,15 +74,30 @@ export default function Sidebar({
   usageAlert = "none",
   mobileOpen = false,
   onCloseMobile,
+  adminImpersonateClientId,
 }: Props) {
   const pathname = usePathname() ?? "";
-  const visibleNav = navItems
-    .filter((item) => !item.adminOnly)
-    .map((item) =>
-      item.href === "/dashboard/conversations" && inboxUnread > 0
-        ? { ...item, badge: inboxUnread }
-        : item,
-    );
+  const impersonateId = adminImpersonateClientId?.trim() || null;
+
+  const visibleNav = (impersonateId
+    ? [
+        { label: "Dashboard", href: `/admin/tenant/${encodeURIComponent(impersonateId)}`, icon: House },
+        { label: "Leads", href: adminLeadsHref(impersonateId), icon: Users },
+        {
+          label: "Inbox",
+          href: adminConversationsHref(impersonateId),
+          icon: Inbox,
+          badge: inboxUnread > 0 ? inboxUnread : undefined,
+        },
+        { label: "Site Visits", href: adminVisitsHref(impersonateId), icon: CalendarCheck2 },
+        { label: "Credits", href: `/admin/credits${adminTenantQuery(impersonateId)}`, icon: BarChart3 },
+      ]
+    : navItems.filter((item) => !item.adminOnly)
+  ).map((item) =>
+    item.href.includes("/conversations") && inboxUnread > 0 && !item.badge
+      ? { ...item, badge: inboxUnread }
+      : item,
+  );
 
   const initials = clientName
     .split(" ")
@@ -102,13 +124,19 @@ export default function Sidebar({
       <div className="flex h-full flex-col">
         <div>
           <p className="text-[14px] font-semibold tracking-[0.15em] text-white">IVVLIN</p>
-          <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-[#555]">Client Portal</p>
+          <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-[#555]">
+            {impersonateId ? "Admin · Tenant view" : "Client Portal"}
+          </p>
         </div>
 
         <nav className="mt-8 space-y-0.5">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
+            const active =
+              pathname === item.href ||
+              (item.href !== "/dashboard" &&
+                !item.href.startsWith("/admin?") &&
+                pathname.startsWith(item.href.split("?")[0] ?? item.href));
             return (
               <Link
                 key={item.label}

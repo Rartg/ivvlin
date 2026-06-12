@@ -6,13 +6,13 @@ import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
 import {
-  classifyLeadBucket,
   countLeadsByBucket,
-  parseLeadsBucketParam,
-  type PipelineBucket,
+  leadIsCold,
+  leadIsHot,
+  leadIsWarm,
+  parseLeadsFilterParam,
+  type LeadsFilterParam,
 } from "@/lib/dashboard/pipeline-buckets";
-
-type LeadsFilterKey = PipelineBucket | "all" | "cold";
 
 export const dynamic = "force-dynamic";
 
@@ -83,19 +83,16 @@ export default async function LeadsPage({
 
   const bucketCounts = countLeadsByBucket(leads, siteVisitLeadIds);
 
-  const hotCount = bucketCounts.hot;
-  const warmCount = bucketCounts.warm;
-  const coldCount = leads.filter(
-    (l) => l.status === "cold" || (typeof l.score === "number" && l.score < 50 && classifyLeadBucket(l, siteVisitLeadIds) === "new"),
-  ).length;
+  const hotCount = leads.filter(leadIsHot).length;
+  const warmCount = leads.filter(leadIsWarm).length;
+  const coldCount = leads.filter(leadIsCold).length;
 
   const resolved = searchParams ? await searchParams : undefined;
-  const initialBucket = ((): LeadsFilterKey => {
-    if (resolved?.filter?.trim().toLowerCase() === "cold") return "cold";
-    const fromBucket = parseLeadsBucketParam(resolved?.bucket);
-    if (fromBucket) return fromBucket;
-    const fromFilter = parseLeadsBucketParam(resolved?.filter);
+  const initialBucket = ((): LeadsFilterParam => {
+    const fromFilter = parseLeadsFilterParam(resolved?.filter);
     if (fromFilter) return fromFilter;
+    const fromBucket = parseLeadsFilterParam(resolved?.bucket);
+    if (fromBucket) return fromBucket;
     return "all";
   })();
 

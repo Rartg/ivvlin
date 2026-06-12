@@ -123,14 +123,22 @@ export default async function AnalyticsPage() {
   // Sources (last 30 days) — map into Magicbricks / Meta ads / Website / Facebook / etc.
   const { data: sourcesRows } = await supabase
     .from("leads")
-    .select("source, channel")
+    .select("primary_source, sources, source, channel")
     .eq("client_id", clientId)
     .gte("created_at", start30.toISOString());
 
-  const sourcesTyped = (sourcesRows ?? []) as unknown as Array<{ source: string | null; channel: string | null }>;
+  const sourcesTyped = (sourcesRows ?? []) as unknown as Array<{
+    primary_source: string | null;
+    sources: string | null;
+    source: string | null;
+    channel: string | null;
+  }>;
   const sourceCounts = new Map<string, number>();
   for (const r of sourcesTyped) {
-    const s = acquisitionPlatformLabel(r.source, r.channel);
+    const s = acquisitionPlatformLabel(
+      r.primary_source || r.source,
+      r.sources || r.channel,
+    );
     sourceCounts.set(s, (sourceCounts.get(s) ?? 0) + 1);
   }
   const sources = enrichSourcesDisplay(sourceCounts, clientId);

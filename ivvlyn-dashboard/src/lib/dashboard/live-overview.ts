@@ -66,17 +66,36 @@ function leadSourceLabel(row: { primary_source?: string | null; sources?: string
 }
 
 /** Supabase embed may return `leads` as object or array depending on relationship shape. */
-function visitLeadName(leads: unknown): string {
-  if (!leads) return "Lead";
+type VisitLeadEmbed = {
+  name?: string | null;
+  property_interest?: string | null;
+  primary_project_name?: string | null;
+  ad_project?: string | null;
+};
+
+function visitLeadEmbed(leads: unknown): VisitLeadEmbed | null {
+  if (!leads) return null;
   if (Array.isArray(leads)) {
-    const first = leads[0] as { name?: string | null } | undefined;
-    return first?.name?.trim() || "Lead";
+    const first = leads[0];
+    return typeof first === "object" && first !== null ? (first as VisitLeadEmbed) : null;
   }
-  if (typeof leads === "object" && leads !== null && "name" in leads) {
-    const name = (leads as { name?: string | null }).name;
-    return name?.trim() || "Lead";
-  }
-  return "Lead";
+  if (typeof leads === "object" && leads !== null) return leads as VisitLeadEmbed;
+  return null;
+}
+
+function visitLeadName(leads: unknown): string {
+  const row = visitLeadEmbed(leads);
+  return row?.name?.trim() || "Lead";
+}
+
+function visitLeadProject(leads: unknown): string | null {
+  const row = visitLeadEmbed(leads);
+  return (
+    row?.primary_project_name?.trim() ||
+    row?.property_interest?.trim() ||
+    row?.ad_project?.trim() ||
+    null
+  );
 }
 
 function buildBriefingItems(input: {
@@ -136,7 +155,7 @@ function buildBriefingItems(input: {
           ? `${leadsToday} new lead${leadsToday === 1 ? "" : "s"} captured today`
           : "No new leads yet today",
       details: leadTodayDetails,
-      href: "/dashboard/leads?bucket=new",
+      href: "/dashboard/leads?filter=today",
     },
     {
       icon: "Calendar",
@@ -367,7 +386,7 @@ export async function fetchLiveDashboardOverview(
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
     db
       .from("site_visits")
-      .select("id, scheduled_at, status, project_name, lead_id, leads(name)")
+      .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
       .eq("client_id", clientId)
       .gte("scheduled_at", now.toISOString())
       .not("status", "eq", "completed")
@@ -376,7 +395,7 @@ export async function fetchLiveDashboardOverview(
       .limit(20),
     db
       .from("site_visits")
-      .select("id, scheduled_at, status, project_name, lead_id, leads(name)")
+      .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
       .eq("client_id", clientId)
       .gte("scheduled_at", startOfToday.toISOString())
       .lt("scheduled_at", startOfTomorrow.toISOString())
@@ -573,6 +592,7 @@ export async function fetchLiveDashboardOverview(
       trendUp: leadTrendUp,
       sparkline: sparklineToward(t),
       sparkColor: "#a78bfa",
+      href: "/dashboard/leads?filter=today",
     },
     {
       label: "Total Leads",
@@ -581,6 +601,7 @@ export async function fetchLiveDashboardOverview(
       trendUp: true,
       sparkline: sparklineToward(totalLeads ?? rows.length),
       sparkColor: "#38bdf8",
+      href: "/dashboard/leads",
     },
     {
       label: "Hot Leads",
@@ -599,6 +620,7 @@ export async function fetchLiveDashboardOverview(
       trendUp: (visitsUpcoming ?? 0) > 0,
       sparkline: sparklineToward(visitsUpcoming ?? 0),
       sparkColor: "#f472b6",
+      href: "/dashboard/visits",
     },
   ];
 
@@ -644,7 +666,7 @@ export async function fetchLiveDashboardOverview(
     };
     return {
       leadName: visitLeadName(row.leads),
-      project: row.project_name ?? "Project",
+      project: row.project_name?.trim() || visitLeadProject(row.leads) || "TBD",
       time: format(new Date(row.scheduled_at), "EEE d MMM · h:mm a"),
       salesperson: "Vaani",
       status: visitStatusLabel(row.status, row.scheduled_at),
@@ -815,7 +837,7 @@ export async function fetchLiveDashboardOverview(
       };
       return {
         leadName: visitLeadName(row.leads),
-        project: row.project_name ?? "Project",
+        project: row.project_name?.trim() || visitLeadProject(row.leads) || "TBD",
         time: format(new Date(row.scheduled_at), "h:mm a"),
       };
     }),

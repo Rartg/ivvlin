@@ -16,7 +16,7 @@ type Props = {
 };
 
 function agentIcon(agentType: Client["agent_type"]) {
-  const cls = "h-4 w-4 text-[#0A0A0A]";
+  const cls = "h-4 w-4 text-violet-300";
   switch (agentType) {
     case "vaani":
       return <Building2 className={cls} />;
@@ -52,7 +52,7 @@ export default function ClientCard({ client, leadsToday, hotLeads, messagesToday
 
   function select() {
     setActiveClientId(client.id);
-    router.push(`/admin?clientId=${encodeURIComponent(client.id)}`);
+    router.push(`/admin/tenant/${encodeURIComponent(client.id)}`);
   }
 
   const hasWA = !!client.whatsapp_phone_id;
@@ -69,61 +69,60 @@ export default function ClientCard({ client, leadsToday, hotLeads, messagesToday
         if (e.key === "Enter" || e.key === " ") select();
       }}
       className={cn(
-        "bg-white border border-[#E8E8E8] rounded-xl p-5 cursor-pointer transition-all duration-200",
-        "hover:border-[#444] hover:-translate-y-0.5"
+        "cursor-pointer rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-5 transition-all duration-200",
+        "hover:border-violet-500/40 hover:bg-[#111111]",
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#F4F4F2] border border-[#E8E8E8]">
+        <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#252525] bg-[#111111]">
           {agentIcon(client.agent_type)}
         </div>
         <StatusPill status={client.status} />
       </div>
 
       <div className="mt-4">
-        <div className="text-[#0A0A0A] text-[16px] font-medium truncate">{client.business_name}</div>
-        <div className="text-[#555555] text-[13px] mt-1 truncate">{client.industry}</div>
+        <div className="truncate text-[16px] font-medium text-white">{client.business_name}</div>
+        <div className="mt-1 truncate text-[13px] text-[#737373]">{client.industry}</div>
         <div className="mt-3">
           <AgentBadge agentType={client.agent_type} label={badgeLabel} />
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-3 text-[#0A0A0A]">
+      <div className="mt-4 flex items-center gap-3 text-white">
         <div className="flex-1">
           <div className="text-[16px] font-light leading-none">{leadsToday}</div>
-          <div className="text-[10px] text-[#555555] mt-1 uppercase tracking-[0.1em]">Leads today</div>
+          <div className="mt-1 text-[10px] uppercase tracking-[0.1em] text-[#555]">Leads today</div>
         </div>
-        <div className="w-px h-10 bg-[#2A2A2A]" />
+        <div className="h-10 w-px bg-[#1A1A1A]" />
         <div className="flex-1">
           <div className="text-[16px] font-light leading-none">{hotLeads}</div>
-          <div className="text-[10px] text-[#555555] mt-1 uppercase tracking-[0.1em]">Hot leads</div>
+          <div className="mt-1 text-[10px] uppercase tracking-[0.1em] text-[#555]">Hot leads</div>
         </div>
-        <div className="w-px h-10 bg-[#2A2A2A]" />
+        <div className="h-10 w-px bg-[#1A1A1A]" />
         <div className="flex-1">
           <div className="text-[16px] font-light leading-none">{messagesToday}</div>
-          <div className="text-[10px] text-[#555555] mt-1 uppercase tracking-[0.1em]">Messages</div>
+          <div className="mt-1 text-[10px] uppercase tracking-[0.1em] text-[#555]">Messages</div>
         </div>
       </div>
 
       <div className="mt-4 flex items-center gap-2">
         {hasWA ? (
-          <span className="inline-flex items-center gap-2 text-[11px] bg-[#0D2818] text-[#16A34A] border border-[#10311f] rounded-full px-3 py-1">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#10311f] bg-[#0D2818] px-3 py-1 text-[11px] text-[#16A34A]">
             <span className={`h-2.5 w-2.5 rounded-full ${agentDotColor("vaani")}`} aria-hidden="true" />
             WA
           </span>
         ) : null}
         {hasIG ? (
-          <span className="inline-flex items-center gap-2 text-[11px] bg-[#0D1A2A] text-[#3B82F6] border border-[#12304f] rounded-full px-3 py-1">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#12304f] bg-[#0D1A2A] px-3 py-1 text-[11px] text-[#3B82F6]">
             <span className="h-2.5 w-2.5 rounded-full bg-[#3B82F6]" aria-hidden="true" />
             IG
           </span>
         ) : null}
       </div>
 
-      <div className="mt-5 text-[#555555] text-[12px] font-medium hover:text-[#0A0A0A] transition-colors">
+      <div className="mt-5 text-[12px] font-medium text-violet-300 transition-colors hover:text-violet-200">
         View Dashboard →
       </div>
     </div>
   );
 }
-

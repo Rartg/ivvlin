@@ -2,19 +2,30 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import RelativeTime from "@/components/ui/relative-time";
 import { motion } from "framer-motion";
 import type { LeadItem } from "@/lib/mock-data";
 import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
+import { adminConversationsHref } from "@/lib/dashboard/admin-tenant-links";
 
 type Props = {
   leads: LeadItem[];
   delay?: number;
+  adminClientId?: string | null;
 };
 
-export default function LiveInbox({ leads, delay = 0 }: Props) {
+export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
+  const router = useRouter();
   const [selectedLead, setSelectedLead] = useState<LeadItem | null>(null);
   const [showAll, setShowAll] = useState(false);
+
+  function openConversation(leadId: string) {
+    const href = adminClientId
+      ? adminConversationsHref(adminClientId, { leadId })
+      : `/dashboard/conversations?leadId=${encodeURIComponent(leadId)}`;
+    router.push(href);
+  }
 
   return (
     <>
@@ -28,7 +39,11 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
           <p className="text-[13px] text-white">Live Inbox</p>
           <button
             type="button"
-            onClick={() => setShowAll(true)}
+            onClick={() =>
+              router.push(
+                adminClientId ? adminConversationsHref(adminClientId) : "/dashboard/conversations",
+              )
+            }
             className="text-[11px] text-[#555] transition-colors duration-150 hover:text-white"
           >
             View all →
@@ -40,8 +55,8 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
             <button
               key={lead.id}
               type="button"
-              onClick={() => setSelectedLead(lead)}
-            className="flex w-full min-w-0 cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
+              onClick={() => openConversation(lead.id)}
+              className="flex w-full min-w-0 cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
             >
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[12px] text-white">
@@ -85,8 +100,8 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
                   key={lead.id}
                   type="button"
                   onClick={() => {
-                    setSelectedLead(lead);
                     setShowAll(false);
+                    openConversation(lead.id);
                   }}
                   className="block w-full rounded-lg border border-[#1E1E1E] bg-[#0D0D0D] px-3 py-2 text-left text-[12px] text-[#D7D7D7] hover:border-[#333]"
                 >
@@ -119,7 +134,11 @@ export default function LiveInbox({ leads, delay = 0 }: Props) {
             </div>
             <div className="mt-4">
               <Link
-                href={`/dashboard/conversations?leadId=${encodeURIComponent(selectedLead.id)}`}
+                href={
+                  adminClientId
+                    ? adminConversationsHref(adminClientId, { leadId: selectedLead.id })
+                    : `/dashboard/conversations?leadId=${encodeURIComponent(selectedLead.id)}`
+                }
                 className="inline-flex rounded-md border border-[#6C5CE7] px-3 py-1.5 text-[12px] text-white hover:bg-[#6C5CE7]"
               >
                 Open full conversation

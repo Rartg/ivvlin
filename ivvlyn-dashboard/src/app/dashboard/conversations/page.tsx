@@ -5,7 +5,6 @@ import type { TeamMember } from "@/components/dashboard/conversations/InboxTeamP
 import ConversationsClient from "@/components/dashboard/conversations/ConversationsClient";
 import { parseInboxFilter } from "@/lib/conversations/inbox-filter";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
-import { leads as demoLeads } from "@/lib/mock-data";
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { loadMergedThreadForLead } from "@/lib/conversations/load-thread";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
@@ -52,62 +51,12 @@ export default async function ConversationsPage({
   const typedProfile = profile as unknown as { client_id?: string | null } | null;
   const clientId = typedProfile?.client_id ?? null;
 
-  const emptyTeam: TeamMember[] = [];
-
   if (!clientId) {
-    const demoLastCustomerMessageAt = new Date(Date.UTC(2026, 4, 8, 12, 0, 0)).toISOString();
-    const demoItems = demoLeads.map((l) => ({
-      lead_id: l.id,
-      lead_name: l.name,
-      phone: l.phone ?? null,
-      email: l.email ?? null,
-      channel: "whatsapp" as const,
-      preview: l.lastMessage,
-      created_at: new Date().toISOString(),
-      score: l.score,
-      mode: "ai" as const,
-      assigned_to_user_id: null as string | null,
-      inbox_starred: false,
-      first_response_due_at: null as string | null,
-      inbox_locked_until: null as string | null,
-      inbox_locked_by: null as string | null,
-      last_customer_message_at: demoLastCustomerMessageAt,
-      last_agent_response_at: null as string | null,
-      latest_conversation_status: null as string | null,
-    }));
-    const resolvedDemoLeadId = activeLeadId ?? demoItems[0]?.lead_id ?? null;
-    const demoThread: ThreadMessage[] = resolvedDemoLeadId
-      ? [
-          {
-            id: `demo-in-${resolvedDemoLeadId}`,
-            created_at: "2026-04-30T09:00:00.000Z",
-            direction: "inbound",
-            message: "Hi, can I get details and price?",
-            is_automated: false,
-            channel: "whatsapp",
-            status: "read",
-          },
-          {
-            id: `demo-out-${resolvedDemoLeadId}`,
-            created_at: "2026-04-30T09:01:00.000Z",
-            direction: "outbound",
-            message: "Absolutely. Sharing brochure and availability now.",
-            is_automated: true,
-            channel: "whatsapp",
-            status: "delivered",
-          },
-        ]
-      : [];
     return (
-      <ConversationsClient
-        clientId="demo-client"
-        items={demoItems}
-        activeLeadId={resolvedDemoLeadId}
-        threadMessages={demoThread}
-        team={emptyTeam}
-        currentUserId={null}
-        inboxFilter={inboxFilter}
-      />
+      <div className="p-8 text-white">
+        <div className="text-[20px] font-medium">Conversations</div>
+        <div className="mt-2 text-[13px] text-[#999]">No client linked to this account.</div>
+      </div>
     );
   }
 

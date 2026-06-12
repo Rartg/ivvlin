@@ -39,13 +39,12 @@ export async function fetchClientCreditUsage(
 
   const { data: clientRow } = await supabase
     .from("clients")
-    .select("plan, lead_credit_limit")
+    .select("lead_credit_limit")
     .eq("id", clientId)
     .maybeSingle();
 
-  const client = clientRow as { plan?: string | null; lead_credit_limit?: number | null } | null;
-  const plan = client?.plan ?? null;
-  const planName = planLabel(plan);
+  const client = clientRow as { lead_credit_limit?: number | null } | null;
+  const planName = planLabel(null);
 
   const [{ count: monthCount }, { count: totalCount }] = await Promise.all([
     supabase

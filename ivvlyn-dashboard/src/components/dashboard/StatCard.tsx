@@ -1,36 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
 import type { DashboardStat } from "@/lib/mock-data";
 
 type Props = {
   stat: DashboardStat;
-  delay?: number;
 };
-
-function useCountUp(target: number, durationMs = 600) {
-  const [value, setValue] = useState(0);
-
-  useEffect(() => {
-    if (target <= 0) {
-      setValue(0);
-      return;
-    }
-    let frame = 0;
-    const totalFrames = Math.max(1, Math.round((durationMs / 1000) * 60));
-    const timer = setInterval(() => {
-      frame += 1;
-      const progress = Math.min(frame / totalFrames, 1);
-      setValue(Math.round(target * progress));
-      if (progress >= 1) clearInterval(timer);
-    }, 1000 / 60);
-    return () => clearInterval(timer);
-  }, [durationMs, target]);
-
-  return value;
-}
 
 function sparkPath(values: number[], w = 120, h = 36): string {
   if (!values.length) return "";
@@ -46,20 +22,48 @@ function sparkPath(values: number[], w = 120, h = 36): string {
     .join(" ");
 }
 
-export default function StatCard({ stat, delay = 0 }: Props) {
+export default function StatCard({ stat }: Props) {
   const gradId = useId().replace(/:/g, "");
-  const count = useCountUp(stat.value);
-  const valueText = useMemo(() => `${count}${stat.suffix ?? ""}`, [count, stat.suffix]);
+  const target = stat.value;
+  const suffix = stat.suffix ?? "";
+  // SSR + first client paint must match — animate only after hydration.
+  const [displayValue, setDisplayValue] = useState(target);
   const line = stat.sparkline?.length ? sparkPath(stat.sparkline) : "";
   const stroke = stat.sparkColor ?? (stat.trendUp ? "#34d399" : "#f87171");
 
-  const inner = (
+  useEffect(() => {
+    if (target <= 0) {
+      setDisplayValue(0);
+      return;
+    }
+    setDisplayValue(0);
+    const durationMs = 600;
+    const totalFrames = Math.max(1, Math.round((durationMs / 1000) * 60));
+    let frame = 0;
+    const timer = window.setInterval(() => {
+      frame += 1;
+      const progress = Math.min(frame / totalFrames, 1);
+      setDisplayValue(Math.round(target * progress));
+      if (progress >= 1) window.clearInterval(timer);
+    }, 1000 / 60);
+    return () => window.clearInterval(timer);
+  }, [target]);
+
+  const className =
+    "block w-full rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-6 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50";
+
+  const body = (
     <>
       <p className="text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]">{stat.label}</p>
-      <p className="mt-2 text-[42px] font-light leading-none text-white" style={{ color: stat.valueColor ?? "#FFFFFF" }}>
-        {valueText}
+      <p
+        className="mt-2 text-[42px] font-light leading-none text-white"
+        style={{ color: stat.valueColor ?? "#FFFFFF" }}
+        suppressHydrationWarning
+      >
+        {displayValue}
+        {suffix}
       </p>
-      <svg className="mt-4 h-9 w-full max-w-[140px]" viewBox="0 0 120 36" fill="none" aria-hidden="true">
+      <svg className="pointer-events-none mt-4 h-9 w-full max-w-[140px]" viewBox="0 0 120 36" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id={`g-${gradId}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={stroke} stopOpacity="0.35" />
@@ -81,22 +85,13 @@ export default function StatCard({ stat, delay = 0 }: Props) {
     </>
   );
 
-  const className =
-    "block rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#333]";
+  if (stat.href) {
+    return (
+      <Link href={stat.href} prefetch className={`${className} cursor-pointer`}>
+        {body}
+      </Link>
+    );
+  }
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: "easeOut", delay: Math.min(delay, 0.12) }}
-    >
-      {stat.href ? (
-        <Link href={stat.href} prefetch className={`${className} cursor-pointer`}>
-          {inner}
-        </Link>
-      ) : (
-        <div className={className}>{inner}</div>
-      )}
-    </motion.div>
-  );
+  return <div className={className}>{body}</div>;
 }

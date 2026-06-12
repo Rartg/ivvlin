@@ -2,6 +2,8 @@
 export function acquisitionPlatformLabel(source: string | null, channel: string | null): string {
   const s = `${source ?? ""} ${channel ?? ""}`.toLowerCase();
 
+  if (s.includes("interakt")) return "WhatsApp";
+  if (s.includes("leadgen") || s.includes("lead_form") || s.includes("meta_lead")) return "Meta ads";
   if (s.includes("magicbrick") || s.includes("magic brick")) return "Magicbricks";
   /** Instagram contains substring "meta" — classify first */
   if (s.includes("instagram") || /\big\b/.test(s)) return "Instagram";
@@ -33,7 +35,7 @@ export function enrichSourcesDisplay(
   const ordered = SOURCE_ORDER.map((k) => ({ source: k, count: merged.get(k) ?? 0 }));
   rest.sort((a, b) => b[1] - a[1]);
   const extra = rest.slice(0, 3).map(([source, count]) => ({ source, count }));
-  return [...ordered, ...extra].filter((x) => x.count > 0 || SOURCE_ORDER.includes(x.source));
+  return [...ordered, ...extra].filter((x) => x.count > 0);
 }
 
 /** Add uneven daily spikes so the 7d line is never flat on one day. */

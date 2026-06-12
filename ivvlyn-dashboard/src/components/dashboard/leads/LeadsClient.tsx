@@ -6,9 +6,14 @@ import { MessageCircle } from "lucide-react";
 import type { Lead, Channel } from "@/lib/types";
 import {
   classifyLeadBucket,
-  parseLeadsBucketParam,
+  leadCreatedToday,
+  leadIsCold,
+  leadIsHot,
+  leadIsWarm,
+  parseLeadsFilterParam,
   PIPELINE_BUCKET_LABEL,
   PIPELINE_BUCKET_STYLE,
+  type LeadsFilterParam,
   type PipelineBucket,
 } from "@/lib/dashboard/pipeline-buckets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -28,7 +33,7 @@ import RelativeTime from "@/components/ui/relative-time";
 import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
 import { cn } from "@/lib/utils";
 
-type FilterKey = PipelineBucket | "all" | "cold";
+type FilterKey = LeadsFilterParam;
 
 type Props = {
   leads: Lead[];
@@ -86,12 +91,11 @@ function lastContactForLead(lead: Lead) {
 
 function filterMatches(lead: Lead, filter: FilterKey, siteVisitLeadIds: Set<string>) {
   if (filter === "all") return true;
-  const score = typeof lead.score === "number" ? lead.score : 0;
-  const bucket = classifyLeadBucket(lead, siteVisitLeadIds);
-  if (filter === "cold") {
-    return lead.status === "cold" || (score < 50 && bucket === "new");
-  }
-  return bucket === filter;
+  if (filter === "today") return leadCreatedToday(lead.created_at);
+  if (filter === "hot") return leadIsHot(lead);
+  if (filter === "warm") return leadIsWarm(lead);
+  if (filter === "cold") return leadIsCold(lead);
+  return classifyLeadBucket(lead, siteVisitLeadIds) === filter;
 }
 
 function interestPills(lead: Lead) {
@@ -132,23 +136,21 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
 
   function setFilter(next: FilterKey) {
     const params = new URLSearchParams(searchParams.toString());
-    if (next === "all") {
-      params.delete("bucket");
-      params.delete("filter");
-    } else {
-      params.set("bucket", next);
-      params.delete("filter");
+    params.delete("bucket");
+    params.delete("filter");
+    if (next !== "all") {
+      if (next === "today" || next === "cold") params.set("filter", next);
+      else params.set("bucket", next);
     }
     const qs = params.toString();
     router.replace(qs ? `/dashboard/leads?${qs}` : "/dashboard/leads", { scroll: false });
   }
 
   const filterFromUrl = useMemo((): FilterKey => {
-    const bucket = parseLeadsBucketParam(searchParams.get("bucket") ?? undefined);
-    if (bucket) return bucket;
-    if (searchParams.get("filter")?.trim().toLowerCase() === "cold") return "cold";
-    const fromFilter = parseLeadsBucketParam(searchParams.get("filter") ?? undefined);
+    const fromFilter = parseLeadsFilterParam(searchParams.get("filter") ?? undefined);
     if (fromFilter) return fromFilter;
+    const fromBucket = parseLeadsFilterParam(searchParams.get("bucket") ?? undefined);
+    if (fromBucket) return fromBucket;
     return initialBucket;
   }, [searchParams, initialBucket]);
 
@@ -203,9 +205,33 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
     return list;
   }, [leads, filter, siteVisitSet, channelFilter, sortKey, query]);
 
-  const extraChips = EXTRA_PIPELINE_CHIPS.filter(
-    (b) => !VISIBLE_CHIPS.some((c) => c.value === b) && (counts[b] ?? 0) > 0,
+  const chipCounts = useMemo(
+    () => ({
+      all: leads.length,
+      hot: leads.filter(leadIsHot).length,
+      warm: leads.filter(leadIsWarm).length,
+      cold: leads.filter(leadIsCold).length,
+      site_visit: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "site_visit").length,
+      new: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "new").length,
+      qualified: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "qualified").length,
+      closed: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "closed").length,
+      lost: leads.filter((l) => l.status === "lost").length,
+    }),
+    [leads, siteVisitSet],
   );
+
+  const extraChips = EXTRA_PIPELINE_CHIPS.filter(
+    (b) => !VISIBLE_CHIPS.some((c) => c.value === b) && (chipCounts[b] ?? 0) > 0,
+  );
+
+  const activeFilterLabel = useMemo(() => {
+    if (filter === "today") return "New today";
+    if (filter === "all") return "All";
+    if (filter === "cold") return "Cold";
+    if (filter === "hot" || filter === "warm") return filter.charAt(0).toUpperCase() + filter.slice(1);
+    if (filter === "site_visit") return "Site visit";
+    return PIPELINE_BUCKET_LABEL[filter as PipelineBucket] ?? filter;
+  }, [filter]);
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
@@ -216,6 +242,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
               <h1 className="text-[18px] font-medium text-white">Leads</h1>
               <p className="mt-0.5 text-[12px] text-[#888]">
                 {counts.all} in pipeline · {filtered.length} shown
+                {filter !== "all" ? ` · ${activeFilterLabel}` : ""}
               </p>
             </div>
             <div className="w-full sm:w-[220px]">
@@ -268,7 +295,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                           ),
                     )}
                   >
-                    {label} ({counts[countKey]})
+                    {label} ({chipCounts[countKey]})
                   </button>
                 );
               })}
@@ -290,7 +317,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                           ),
                     )}
                   >
-                    {PIPELINE_BUCKET_LABEL[bucket]} ({counts[bucket] ?? 0})
+                    {PIPELINE_BUCKET_LABEL[bucket]} ({chipCounts[bucket] ?? 0})
                   </button>
                 );
               })}

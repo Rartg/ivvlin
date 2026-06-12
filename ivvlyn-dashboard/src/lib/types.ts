@@ -15,7 +15,15 @@ export type LeadStage =
   | "visited"
   | "negotiating"
   | "closed_won"
-  | "closed_lost";
+  | "closed_lost"
+  | "site_visit_booked"
+  | "site_visit_completed"
+  | "site_visit_no_show"
+  | "visit_time_collected"
+  | "visit_day_collected"
+  | "visit_push"
+  | "budget_received"
+  | "configuration_sent";
 
 export type Channel = "whatsapp" | "instagram" | "facebook" | "sms" | "email";
 

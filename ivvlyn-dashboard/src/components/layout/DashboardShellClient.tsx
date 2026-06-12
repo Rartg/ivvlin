@@ -16,6 +16,9 @@ type Props = {
   extraLeadsThisMonth?: number;
   usagePercent?: number;
   usageAlert?: "none" | "50" | "80" | "100";
+  shellApiPath?: string;
+  adminImpersonateClientId?: string | null;
+  impersonationBanner?: React.ReactNode;
   children: React.ReactNode;
 };
 
@@ -30,6 +33,9 @@ export default function DashboardShellClient({
   extraLeadsThisMonth: initialExtra = 0,
   usagePercent: initialPct = 0,
   usageAlert: initialAlert = "none",
+  shellApiPath = "/api/dashboard/shell",
+  adminImpersonateClientId,
+  impersonationBanner,
   children,
 }: Props) {
   const pathname = usePathname();
@@ -50,7 +56,7 @@ export default function DashboardShellClient({
   useEffect(() => {
     if (!clientId) return;
     let cancelled = false;
-    fetch("/api/dashboard/shell", { credentials: "include" })
+    fetch(shellApiPath, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data?.ok) return;
@@ -68,7 +74,7 @@ export default function DashboardShellClient({
     return () => {
       cancelled = true;
     };
-  }, [clientId]);
+  }, [clientId, shellApiPath]);
 
   const shell = (
     <Sidebar
@@ -83,6 +89,7 @@ export default function DashboardShellClient({
       usageAlert={usageAlert}
       mobileOpen={mobileNavOpen}
       onCloseMobile={() => setMobileNavOpen(false)}
+      adminImpersonateClientId={adminImpersonateClientId}
     />
   );
 
@@ -102,6 +109,7 @@ export default function DashboardShellClient({
     <div className="min-h-screen bg-black text-white">
       {shell}
       <div className="flex min-h-screen min-w-0 flex-col lg:pl-[220px]">
+        {impersonationBanner}
         <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 sm:py-8">{children}</main>
       </div>

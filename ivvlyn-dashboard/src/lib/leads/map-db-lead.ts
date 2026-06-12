@@ -25,6 +25,14 @@ function asLeadStage(v: unknown): LeadStage {
     "negotiating",
     "closed_won",
     "closed_lost",
+    "site_visit_booked",
+    "site_visit_completed",
+    "site_visit_no_show",
+    "visit_time_collected",
+    "visit_day_collected",
+    "visit_push",
+    "budget_received",
+    "configuration_sent",
   ];
   if (ok.includes(s)) return s as LeadStage;
   return "new";

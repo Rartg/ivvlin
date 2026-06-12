@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 type AdminContextValue = {
@@ -15,22 +15,33 @@ export function AdminContextProvider({ children }: { children: React.ReactNode }
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const initialClientId = useMemo(() => {
+  const clientIdFromPath = useMemo(() => {
+    const m = pathname.match(/^\/admin\/tenant\/([^/?#]+)/);
+    return m?.[1] ? decodeURIComponent(m[1]) : null;
+  }, [pathname]);
+
+  const clientIdFromQuery = useMemo(() => {
     const v = searchParams.get("clientId");
     return typeof v === "string" && v.length ? v : null;
   }, [searchParams]);
 
-  const [activeClientId, setActiveClientIdState] = useState<string | null>(initialClientId);
+  const [activeClientId, setActiveClientIdState] = useState<string | null>(
+    clientIdFromPath ?? clientIdFromQuery,
+  );
+
+  useEffect(() => {
+    setActiveClientIdState(clientIdFromPath ?? clientIdFromQuery);
+  }, [clientIdFromPath, clientIdFromQuery]);
 
   function setActiveClientId(clientId: string | null) {
     setActiveClientIdState(clientId);
 
-    const next = new URLSearchParams(searchParams.toString());
-    if (clientId) next.set("clientId", clientId);
-    else next.delete("clientId");
+    if (clientId) {
+      router.push(`/admin/tenant/${encodeURIComponent(clientId)}`);
+      return;
+    }
 
-    const qs = next.toString();
-    router.push(qs ? `${pathname}?${qs}` : pathname);
+    router.push("/admin");
   }
 
   const value = useMemo<AdminContextValue>(
