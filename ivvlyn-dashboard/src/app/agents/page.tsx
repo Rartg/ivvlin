@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Script from "next/script";
+import JsonLd from "@/components/marketing/JsonLd";
 import MarketingHtmlPage from "@/components/marketing/MarketingHtmlPage";
 import { agentsFaqJsonLd } from "@/lib/marketing/json-ld";
 import { createMarketingMetadata } from "@/lib/marketing/seo";
@@ -19,9 +19,7 @@ export const metadata: Metadata = createMarketingMetadata({
 export default function AgentsPage() {
   return (
     <>
-      <Script id="agents-faq-jsonld" type="application/ld+json" strategy="beforeInteractive">
-        {JSON.stringify(agentsFaqJsonLd)}
-      </Script>
+      <JsonLd id="agents-faq-jsonld" data={agentsFaqJsonLd} />
       <MarketingHtmlPage page="agents" />
     </>
   );

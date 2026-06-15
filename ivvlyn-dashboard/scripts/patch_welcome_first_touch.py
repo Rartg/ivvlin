@@ -141,18 +141,87 @@ function extractClaudeText(raw) {{
   return String(r.content?.[0]?.text || r.text || '').trim();
 }}
 
-function buildWelcomeFallback(lead, bm) {{
+function buildWelcomeMessage(lead, bm) {{
   const who = toDisplayFirstName(lead?.name) || 'there';
-  const project = String(
-    bm.primary_project?.display_name || bm.primary_project_name || lead?.project || 'Singapore Marina'
+  const hints = [
+    bm.primary_project?.display_name,
+    bm.primary_project_name,
+    bm.primary_project?.name,
+    lead.primary_project_name,
+    lead.property_interest,
+    lead.project,
+    lead.ad_project,
+    lead.message,
+  ]
+    .map((s) => String(s || '').toLowerCase())
+    .join(' ');
+
+  const projects = [
+    {{
+      keys: ['marina', 'singapore marina'],
+      pitch:
+        'Singapore Marina hamare premium residential project hai — Mahalaxmi Nagar mein, Bombay Hospital ke paas. 3 BHK aur 4 BHK apartments hain, swimming pool, gym, theatre, saari luxury amenities ke saath.',
+      brochure:
+        'https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing',
+      question: 'Aap 3 BHK ya 4 BHK dekh rahe hain?',
+    }},
+    {{
+      keys: ['one street', 'onestreet'],
+      pitch:
+        'Singapore One Street hamara prime commercial & retail project hai — high footfall location par. Shops, showrooms aur offices ke liye strong investment opportunity hai.',
+      brochure:
+        'https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing',
+      question: 'Commercial ya retail mein interest hai? Batayein, main details share karti hoon.',
+    }},
+    {{
+      keys: ['miracle', 'singapore miracle'],
+      pitch:
+        'Singapore Miracle thoughtfully planned residential project hai Indore mein — premium finishes aur smart layouts ke saath everyday convenience ke liye.',
+      brochure:
+        'https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing',
+      question: 'Kya main aapke liye site visit arrange kar doon?',
+    }},
+    {{
+      keys: ['grand virasat', 'grandvirasat', 'virasat'],
+      pitch:
+        'The Grand Virasat ek premium plotted township hai — Balya Kheda, AB Bypass Road par. 4000, 8000 aur 12000 sqft ke plots hain, wide roads aur themed gardens ke saath.',
+      brochure:
+        'https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing',
+      question:
+        'Aap kaunsa plot size prefer karenge — 4,000 sqft, 8,000 sqft ya 12,000 sqft?',
+    }},
+    {{
+      keys: ['luxuria'],
+      pitch:
+        'Luxuria upscale amenities, elegant design aur Sarthak Singapore Group ki trusted quality ke saath premium living ka experience deta hai.',
+      brochure: '',
+      question: 'Kya aap site visit schedule karna chahenge?',
+    }},
+  ];
+
+  let picked = null;
+  for (const p of projects) {{
+    if (p.keys.some((k) => hints.includes(k))) {{
+      picked = p;
+      break;
+    }}
+  }}
+  if (!picked) picked = projects[0];
+
+  const brochure = String(
+    bm.primary_brochure_url || bm.alternate_brochure_url || picked.brochure || ''
   ).trim();
-  const brochure = String(bm.primary_brochure_url || bm.alternate_brochure_url || '').trim();
-  let msg =
-    'Hi ' + who + '! Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' +
-    project + ' ke baare mein details share karti hoon — yeh premium project Indore mein hai.';
-  if (brochure) msg += '\\n\\nYeh lo brochure — saari details isme hain:\\n' + brochure;
-  msg += '\\n\\nKya aap site visit schedule karna chahenge?';
+
+  let msg = 'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' + picked.pitch;
+  if (brochure) {{
+    msg += '\\n\\nYeh lo brochure — saari details isme hain:\\n' + brochure;
+  }}
+  msg += '\\n\\n' + picked.question;
   return msg;
+}}
+
+function buildWelcomeFallback(lead, bm) {{
+  return buildWelcomeMessage(lead, bm);
 }}
 
 const current = $input.first().json || {{}};
@@ -163,8 +232,11 @@ const bm = $('Budget Matcher').first().json || {{}};
 const rawToken = String(client.whatsapp_access_token || '');
 const cleanToken = rawToken.replace(/[\\r\\n\\t \\u00a0]+/g, '').trim();
 
-let text = extractClaudeText($('Claude API - Generate Message').first().json);
-if (!text) text = extractClaudeText(current);
+let text = buildWelcomeMessage(lead, bm);
+const claudeText = extractClaudeText($('Claude API - Generate Message').first().json);
+if (!text || text.length < 40) {{
+  text = claudeText || text;
+}}
 if (!text || text.length < 40) {{
   text = buildWelcomeFallback(lead, bm);
 }}

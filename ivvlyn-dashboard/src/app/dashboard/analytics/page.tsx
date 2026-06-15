@@ -234,21 +234,19 @@ export default async function AnalyticsPage() {
   );
 
   return (
-    <div className="p-3 pt-0 text-white sm:p-8">
+    <div className="space-y-4 sm:space-y-6">
       <div>
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Insights</p>
-        <h1 className="mt-2 text-[20px] font-semibold tracking-tight sm:text-[22px]">Analytics</h1>
+        <h1 className="mt-2 text-[20px] font-semibold tracking-tight text-white sm:text-[22px]">Analytics</h1>
         <p className="mt-2 text-[13px] text-[#a3a3a3]">Charts from your activity and leads — last 7–30 days.</p>
       </div>
 
-      <div className="mt-6">
-        <AnalyticsCharts
-          leadVolume={leadVolume}
-          sources={sources}
-          scoreBins={scoreBins}
-          channelPerformance={channelPerformance}
-        />
-      </div>
+      <AnalyticsCharts
+        leadVolume={leadVolume}
+        sources={sources}
+        scoreBins={scoreBins}
+        channelPerformance={channelPerformance}
+      />
     </div>
   );
 }

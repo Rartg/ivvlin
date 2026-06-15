@@ -1,16 +1,23 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Props = {
   clientId: string;
 };
 
+/** Live updates for dashboard pages. Inbox manages its own list — skip full refresh there. */
 export default function DashboardRealtime({ clientId }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
   const timeoutRef = useRef<number | null>(null);
+  const pathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   useEffect(() => {
     if (!clientId) return;
@@ -21,6 +28,7 @@ export default function DashboardRealtime({ clientId }: Props) {
 
     const scheduleRefresh = () => {
       if (!mounted) return;
+      if (pathnameRef.current?.startsWith("/dashboard/conversations")) return;
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
       timeoutRef.current = window.setTimeout(() => {
         router.refresh();

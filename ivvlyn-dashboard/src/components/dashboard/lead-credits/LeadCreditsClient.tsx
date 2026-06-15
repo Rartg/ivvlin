@@ -207,7 +207,7 @@ export default function LeadCreditsClient({ report, initialMonthKey }: Props) {
       <div className="rounded-2xl border border-violet-500/20 bg-violet-500/[0.06] px-4 py-3 text-[12px] leading-relaxed text-[#c4b5fd]">
         Each month includes up to <strong className="font-medium text-violet-100">{report.monthlyLimit} lead credits</strong>.
         Unused credits reset on the 1st — they do not roll over. <strong className="font-medium text-violet-100">Vaani qualified</strong> means
-        Vaani scored the lead 50+ or moved them past first contact. Site visits are shown separately when booked.
+        Vaani scored the lead 50+ or moved them past first contact. Site visits are shown separately when booked. Every extra lead is billed individually — Vaani keeps working.
       </div>
 
       <div className="space-y-3">

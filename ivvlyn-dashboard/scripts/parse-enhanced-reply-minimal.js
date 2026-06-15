@@ -221,9 +221,53 @@ if (!text && response && response.error) {
   }
 }
 
+function formatSpPhone(digits) {
+  const d = String(digits || "").replace(/\D/g, "");
+  if (!d) return "";
+  if (d.length === 12 && d.startsWith("91")) {
+    return "+91 " + d.slice(2, 7) + " " + d.slice(7);
+  }
+  if (d.length === 10) return "+91 " + d.slice(0, 5) + " " + d.slice(5);
+  return "+" + d;
+}
+
+function enforceProjectSalesperson(text, lead) {
+  let t = String(text || "").trim();
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  const phone = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "");
+  if (!name || !phone) return t;
+  const display = formatSpPhone(phone);
+  const visitish = /\b(site visit|visit confirm|receive you|specialist|team member|sunday|monday|tuesday|wednesday|thursday|friday|saturday|\d+\s*pm|address and contact)\b/i.test(t);
+  if (!visitish) return t;
+  t = t.replace(/\+91\s*83195\s*55230/gi, display);
+  t = t.replace(/83195\s*55230/gi, display.replace(/^\+91\s*/, ""));
+  const tail = phone.slice(-10);
+  if (t.replace(/\D/g, "").includes(tail)) {
+    if (!new RegExp(name, "i").test(t)) {
+      t = t.replace(/(specialist|team member)([^.!\n]{0,40})(\+91[\d\s]{10,14})?/i, "$1 " + name + " — " + display);
+    }
+    return t;
+  }
+  if (/specialist|team member|contact:/i.test(t)) {
+    t = t.replace(/(specialist|team member)([^.!\n]*)(\+91[\d\s]{10,14})?/i, "$1 " + name + " — " + display);
+  } else if (/address and contact/i.test(t)) {
+    t = t.replace(/address and contact:([^.!\n]+)/i, "address and contact:$1 Our specialist " + name + " will meet you — " + display);
+  } else {
+    t += "\n\nOur specialist " + name + " will meet you at the site — " + display + ".";
+  }
+  return t;
+}
+
 text = stripLeadingPlannerMonologue(String(text || "").trim());
 
-const lead = $("Rule-Based Scoring Engine").first().json;
+let lead = {};
+try {
+  lead = $("Enrich Reply Salesperson").first().json || {};
+} catch (e) {}
+try {
+  const rb = $("Rule-Based Scoring Engine").first().json || {};
+  lead = { ...rb, ...lead };
+} catch (e2) {}
 let threadNorm = "";
 let threadMsgCount = 0;
 try {
@@ -236,6 +280,7 @@ try {
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
+text = enforceProjectSalesperson(text, lead);
 let merge = {};
 try {
   merge = $("Merge Client Into Lead").first().json || {};

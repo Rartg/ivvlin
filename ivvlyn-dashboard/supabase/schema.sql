@@ -47,6 +47,8 @@ create table if not exists clients (
   msg91_sender_id text,
   email_enabled boolean default false,
   salesperson_phone text,
+  salesperson_name text,
+  whatsapp_display_number text,
   owner_email text,
   briefing_time time,
   alert_score_threshold integer default 70,

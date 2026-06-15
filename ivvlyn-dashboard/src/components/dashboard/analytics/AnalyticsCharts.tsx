@@ -27,7 +27,7 @@ type Props = {
 };
 
 const card =
-  "rounded-2xl border border-white/[0.07] bg-gradient-to-b from-[#141414] via-[#101010] to-[#0a0a0a] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.045)]";
+  "min-w-0 rounded-2xl border border-white/[0.07] bg-gradient-to-b from-[#141414] via-[#101010] to-[#0a0a0a] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.045)] sm:p-5";
 
 const insightBox =
   "mt-4 rounded-xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-[12px] leading-relaxed text-[#9ca3af]";

@@ -58,6 +58,21 @@ function metaBool(m: Record<string, unknown> | null | undefined, k: string): boo
   return m[k] as boolean;
 }
 
+/** Internal team action rows — never show in the customer thread. */
+export function isInternalInboxMarker(row: ConversationRowInput): boolean {
+  const meta = row.metadata ?? null;
+  if (metaBool(meta, "inbox_status_marker")) return true;
+  const body = conversationBody(row).trim().toLowerCase();
+  if (
+    body === "thread marked resolved" ||
+    body === "thread reopened" ||
+    body === "thread marked as resolved"
+  ) {
+    return metaBool(meta, "system") || meta?.inbox_status_marker === true;
+  }
+  return false;
+}
+
 export function rowToThreadMessage(row: ConversationRowInput): ThreadMessageShape {
   const meta = row.metadata ?? null;
   const dir = row.direction === "inbound" || row.direction === "outbound" ? row.direction : "inbound";

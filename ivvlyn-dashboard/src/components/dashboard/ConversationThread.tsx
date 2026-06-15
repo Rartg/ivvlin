@@ -5,7 +5,7 @@ import { AlertCircle, Check, CheckCheck, Clock3, ImageIcon, Loader2, Mic, Send, 
 import type { Channel } from "@/lib/types";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { rowToThreadMessage, type ConversationRowInput } from "@/lib/conversations/thread-map";
+import { rowToThreadMessage, isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
 import { n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
@@ -18,11 +18,6 @@ import {
   WhatsAppMessageText,
 } from "@/lib/messaging/whatsapp-message-text";
 import { isWhatsAppSessionActive } from "@/lib/messaging/whatsapp-session-window";
-import {
-  loadWaTemplatePresets,
-  persistWaTemplatePresets,
-  type WaTemplatePreset,
-} from "@/lib/inbox/wa-template-presets";
 
 export type ThreadMessage = {
   id: string;
@@ -67,13 +62,6 @@ function idempotencyKeyUiSend(clientId: string, leadId: string) {
 
 function idempotencyKeyRetry(clientId: string, leadId: string, conversationId: string) {
   return `retry:${clientId}:${leadId}:${conversationId}:${Date.now()}`;
-}
-
-function parseVariableLines(raw: string): string[] {
-  return raw
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 type ParsedMessage =
@@ -175,23 +163,6 @@ export default function ConversationThread({
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendingTemplate, setSendingTemplate] = useState(false);
-  const [tplName, setTplName] = useState("");
-  const [tplLang, setTplLang] = useState("en_US");
-  const [tplParamsRaw, setTplParamsRaw] = useState("");
-  const [tplHeaderMode, setTplHeaderMode] = useState<"none" | "text" | "image" | "video" | "document">("none");
-  const [tplHeaderRaw, setTplHeaderRaw] = useState("");
-  const [tplHeaderMediaUrl, setTplHeaderMediaUrl] = useState("");
-  const [tplHeaderDocFilename, setTplHeaderDocFilename] = useState("");
-  const [tplUrlButtonIndex, setTplUrlButtonIndex] = useState("0");
-  const [tplUrlButtonSuffix, setTplUrlButtonSuffix] = useState("");
-  const [tplQrButtonIndex, setTplQrButtonIndex] = useState("1");
-  const [tplQrButtonPayload, setTplQrButtonPayload] = useState("");
-  const [tplPresetLabel, setTplPresetLabel] = useState("");
-  const [presetList, setPresetList] = useState<WaTemplatePreset[]>([]);
-  const [presetSelectId, setPresetSelectId] = useState("");
-  const [presetNotice, setPresetNotice] = useState<string | null>(null);
-  const [presetsLoading, setPresetsLoading] = useState(false);
   const [uploadingType, setUploadingType] = useState<"image" | "audio" | "video" | null>(null);
   const [uploading, setUploading] = useState(false);
   const [attachmentSendStep, setAttachmentSendStep] = useState<"uploading" | "queueing" | null>(null);
@@ -204,6 +175,9 @@ export default function ConversationThread({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const prevLeadIdRef = useRef<string | null>(null);
+  const prevMessageCountRef = useRef(0);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const tempIdRef = useRef(0);
@@ -221,82 +195,6 @@ export default function ConversationThread({
   }, [mode]);
 
   useEffect(() => {
-    if (clientId === "demo-client") {
-      setPresetList([]);
-      setPresetSelectId("");
-      setPresetNotice(null);
-      setPresetsLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-
-    async function loadPresets() {
-      setPresetsLoading(true);
-      setPresetNotice(null);
-      try {
-        const res = await fetch("/api/inbox/wa-template-presets", { credentials: "include" });
-        const data = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          presets?: WaTemplatePreset[];
-          message?: string;
-        };
-        if (cancelled) return;
-
-        if (!res.ok || !data.ok || !Array.isArray(data.presets)) {
-          setPresetList(loadWaTemplatePresets(clientId));
-          setPresetNotice(
-            data.message ?? "Could not load team presets — showing browser-only cache."
-          );
-          return;
-        }
-
-        let list = data.presets;
-        if (list.length === 0) {
-          const local = loadWaTemplatePresets(clientId);
-          if (local.length > 0) {
-            const migrated: WaTemplatePreset[] = [];
-            for (const p of local) {
-              const r = await fetch("/api/inbox/wa-template-presets", {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  label: p.label,
-                  template_name: p.template_name,
-                  template_language: p.template_language,
-                  params_lines: p.params_lines,
-                  header_params_lines: p.header_params_lines ?? "",
-                  url_button_index: p.url_button_index ?? "",
-                  url_button_suffix: p.url_button_suffix ?? "",
-                  header_media_kind: p.header_media_kind ?? "",
-                  header_media_url: p.header_media_url ?? "",
-                  header_document_filename: p.header_document_filename ?? "",
-                }),
-              });
-              const j = (await r.json().catch(() => ({}))) as { ok?: boolean; preset?: WaTemplatePreset };
-              if (r.ok && j.ok && j.preset) migrated.push(j.preset);
-            }
-            if (migrated.length > 0) {
-              persistWaTemplatePresets(clientId, []);
-              list = migrated;
-            }
-          }
-        }
-
-        setPresetList(list);
-      } finally {
-        if (!cancelled) setPresetsLoading(false);
-      }
-    }
-
-    void loadPresets();
-    return () => {
-      cancelled = true;
-    };
-  }, [clientId]);
-
-  useEffect(() => {
     if (!lead?.lead_id) return;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
@@ -308,6 +206,7 @@ export default function ConversationThread({
         { event: "INSERT", schema: "public", table: "conversations", filter: `lead_id=eq.${lead.lead_id}` },
         (payload) => {
           const raw = payload.new as Record<string, unknown>;
+          if (isInternalInboxMarker(raw as ConversationRowInput)) return;
           const tm = rowToThreadMessage(raw as ConversationRowInput);
           const meta = (raw.metadata as Record<string, unknown> | undefined) ?? {};
           const queued =
@@ -423,9 +322,43 @@ export default function ConversationThread({
   }, [lead?.lead_id, lead?.lead_uuid]);
 
   useEffect(() => {
-    if (!scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [localMessages]);
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const leadId = lead?.lead_id ?? null;
+    const leadChanged = leadId !== prevLeadIdRef.current;
+    if (leadChanged) {
+      prevLeadIdRef.current = leadId;
+      prevMessageCountRef.current = 0;
+      isNearBottomRef.current = true;
+    }
+
+    const prevCount = prevMessageCountRef.current;
+    const count = localMessages.length;
+    const grew = count > prevCount;
+    prevMessageCountRef.current = count;
+
+    const last = localMessages[count - 1];
+    const userJustSent =
+      grew &&
+      last?.direction === "outbound" &&
+      Boolean(last.client_tag || last.delivery_state === "pending");
+
+    if (leadChanged || isNearBottomRef.current || userJustSent) {
+      requestAnimationFrame(() => {
+        const node = scrollRef.current;
+        if (!node) return;
+        node.scrollTop = node.scrollHeight;
+        isNearBottomRef.current = true;
+      });
+    }
+  }, [localMessages, lead?.lead_id]);
+
+  function handleThreadScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
 
   const canSend = useMemo(
     () => draft.trim().length > 0 && !sending && !uploading && !!lead?.lead_id,
@@ -436,8 +369,6 @@ export default function ConversationThread({
     lead?.channel === "whatsapp" &&
     localMode === "human" &&
     !isWhatsAppSessionActive(lead.last_customer_message_at ?? null);
-
-  const showTemplateComposer = lead?.channel === "whatsapp" && clientId !== "demo-client";
 
   function setTypingWithDebounce(nextValue: string) {
     setDraft(nextValue);
@@ -596,215 +527,6 @@ export default function ConversationThread({
       markPendingAsFailed(tag);
     }
     setSending(false);
-  }
-
-  function parseTemplateParams(): string[] {
-    return parseVariableLines(tplParamsRaw);
-  }
-
-  function applyPresetById(id: string) {
-    if (!id) {
-      setPresetSelectId("");
-      return;
-    }
-    const p = presetList.find((x) => x.id === id);
-    if (!p) return;
-    setTplName(p.template_name);
-    setTplLang(p.template_language || "en_US");
-    setTplParamsRaw(p.params_lines ?? "");
-    const mk = (p.header_media_kind ?? "").toLowerCase().trim();
-    if (mk === "image" || mk === "video" || mk === "document") {
-      setTplHeaderMode(mk);
-      setTplHeaderMediaUrl(p.header_media_url ?? "");
-      setTplHeaderDocFilename(p.header_document_filename ?? "");
-      setTplHeaderRaw("");
-    } else if ((p.header_params_lines ?? "").trim()) {
-      setTplHeaderMode("text");
-      setTplHeaderRaw(p.header_params_lines ?? "");
-      setTplHeaderMediaUrl("");
-      setTplHeaderDocFilename("");
-    } else {
-      setTplHeaderMode("none");
-      setTplHeaderRaw("");
-      setTplHeaderMediaUrl("");
-      setTplHeaderDocFilename("");
-    }
-    setTplUrlButtonIndex((p.url_button_index ?? "").trim() || "0");
-    setTplUrlButtonSuffix(p.url_button_suffix ?? "");
-    setPresetSelectId(id);
-  }
-
-  async function saveCurrentPreset() {
-    if (clientId === "demo-client" || !tplName.trim()) return;
-    const label = tplPresetLabel.trim() || tplName.trim();
-    setPresetNotice(null);
-
-    const res = await fetch("/api/inbox/wa-template-presets", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        label,
-        template_name: tplName.trim(),
-        template_language: tplLang.trim() || "en_US",
-        params_lines: tplParamsRaw,
-        header_params_lines: tplHeaderMode === "text" ? tplHeaderRaw : "",
-        url_button_index: tplUrlButtonIndex,
-        url_button_suffix: tplUrlButtonSuffix,
-        header_media_kind: tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document" ? tplHeaderMode : "",
-        header_media_url:
-          tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document" ? tplHeaderMediaUrl : "",
-        header_document_filename: tplHeaderMode === "document" ? tplHeaderDocFilename : "",
-      }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      preset?: WaTemplatePreset;
-      message?: string;
-    };
-
-    if (res.ok && data.ok && data.preset) {
-      setPresetList((prev) => [...prev, data.preset!]);
-      setPresetSelectId(data.preset.id);
-      setTplPresetLabel("");
-      persistWaTemplatePresets(clientId, []);
-      return;
-    }
-
-    const fallback: WaTemplatePreset = {
-      id: crypto.randomUUID(),
-      label,
-      template_name: tplName.trim(),
-      template_language: tplLang.trim() || "en_US",
-      params_lines: tplParamsRaw,
-      header_params_lines: tplHeaderMode === "text" ? tplHeaderRaw : "",
-      url_button_index: tplUrlButtonIndex,
-      url_button_suffix: tplUrlButtonSuffix,
-      header_media_kind:
-        tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document" ? tplHeaderMode : "",
-      header_media_url:
-        tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document" ? tplHeaderMediaUrl : "",
-      header_document_filename: tplHeaderMode === "document" ? tplHeaderDocFilename : "",
-    };
-    const merged = [...presetList, fallback];
-    setPresetList(merged);
-    persistWaTemplatePresets(clientId, merged);
-    setPresetSelectId(fallback.id);
-    setTplPresetLabel("");
-    setPresetNotice(data.message ?? "Saved locally only (team sync unavailable).");
-  }
-
-  async function removeSelectedPreset() {
-    if (clientId === "demo-client" || !presetSelectId) return;
-    setPresetNotice(null);
-
-    const res = await fetch(
-      `/api/inbox/wa-template-presets?id=${encodeURIComponent(presetSelectId)}`,
-      { method: "DELETE", credentials: "include" }
-    );
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
-
-    if (res.ok && data.ok) {
-      setPresetList((prev) => prev.filter((x) => x.id !== presetSelectId));
-      setPresetSelectId("");
-      return;
-    }
-
-    setPresetNotice(data.message ?? "Could not remove preset.");
-  }
-
-  async function sendTemplate() {
-    if (!lead?.lead_id || clientId === "demo-client") return;
-    const name = tplName.trim();
-    if (!name.length) return;
-    const params = parseTemplateParams();
-    const headerParams = tplHeaderMode === "text" ? parseVariableLines(tplHeaderRaw) : [];
-    const urlIdx = tplUrlButtonIndex.trim() || "0";
-    const urlSuffix = tplUrlButtonSuffix.trim();
-    const qrIdx = tplQrButtonIndex.trim() || "1";
-    const qrPayload = tplQrButtonPayload.trim();
-
-    const template_buttons: Array<{ index: string; sub_type: "url" | "quick_reply"; parameters: string[] }> = [];
-    if (urlSuffix.length > 0) {
-      template_buttons.push({ index: urlIdx, sub_type: "url", parameters: [urlSuffix] });
-    }
-    if (qrPayload.length > 0) {
-      template_buttons.push({ index: qrIdx, sub_type: "quick_reply", parameters: [qrPayload] });
-    }
-
-    const previewBits: string[] = [];
-    if (tplHeaderMode === "text" && headerParams.length) previewBits.push(`header: ${headerParams.join(", ")}`);
-    if (tplHeaderMode === "image") previewBits.push("header: image");
-    if (tplHeaderMode === "video") previewBits.push("header: video");
-    if (tplHeaderMode === "document") previewBits.push("header: document");
-    if (params.length) previewBits.push(params.join(" · "));
-    if (urlSuffix.length) previewBits.push(`url btn [${urlIdx}]: ${urlSuffix}`);
-    if (qrPayload.length) previewBits.push(`quick_reply [${qrIdx}]: ${qrPayload}`);
-    const preview =
-      `[Template: ${name}]` + (previewBits.length ? ` · ${previewBits.join(" · ")}` : "");
-    const enqueuePayload: Record<string, unknown> = {
-      whatsapp_kind: "template",
-      template_name: name,
-      template_language: tplLang.trim() || "en_US",
-      template_body_params: params,
-      template_buttons,
-    };
-    if (tplHeaderMode === "text" && headerParams.length > 0) {
-      enqueuePayload.template_header_params = headerParams;
-    }
-    if (tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document") {
-      enqueuePayload.template_header_media_kind = tplHeaderMode;
-      enqueuePayload.template_header_media_url = tplHeaderMediaUrl.trim();
-      if (tplHeaderMode === "document" && tplHeaderDocFilename.trim()) {
-        enqueuePayload.template_header_document_filename = tplHeaderDocFilename.trim();
-      }
-    }
-    const tag = addPendingOutgoingMessage(preview, enqueuePayload);
-    setSendingTemplate(true);
-    setSendError(null);
-
-    const idemKey = idempotencyKeyUiSend(clientId, lead.lead_id);
-    const res = await fetch("/api/messaging/outbound/enqueue", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
-      body: JSON.stringify({
-        lead_id: lead.lead_id,
-        message: preview,
-        payload: enqueuePayload,
-        is_automated: localMode === "ai",
-        channel: lead.channel,
-        priority: localMode === "human" ? 20 : 5,
-        dispatch_now: localMode === "human",
-      }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      conversation_id?: string;
-      message?: string;
-    };
-    if (res.ok && data.ok && data.conversation_id) {
-      setTplParamsRaw("");
-      setLocalMessages((prev) =>
-        prev.map((m) =>
-          m.client_tag === tag
-            ? {
-                ...m,
-                id: data.conversation_id!,
-                status: "queued",
-                lifecycle_state: "queued",
-                delivery_state: "pending",
-              }
-            : m
-        )
-      );
-      if (lead?.lead_id) onMessageSent?.(lead.lead_id, preview);
-      onMessagingActivity?.();
-    } else {
-      markPendingAsFailed(tag);
-      if (data.message) setSendError(data.message);
-    }
-    setSendingTemplate(false);
   }
 
   async function retryMessage(localId: string) {
@@ -1194,13 +916,14 @@ export default function ConversationThread({
 
         {sessionClosedHuman ? (
           <div className="mt-3 rounded-lg border border-amber-700/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100/95">
-            WhatsApp 24h window closed — use an approved template below to message this lead.
+            WhatsApp 24h window closed — free-form messages may not deliver until the lead replies again.
           </div>
         ) : null}
       </div>
 
       <div
         ref={scrollRef}
+        onScroll={handleThreadScroll}
         className="min-h-0 flex-1 space-y-0 overflow-y-auto overflow-x-hidden px-2 py-3"
       >
         {loading ? (
@@ -1296,215 +1019,19 @@ export default function ConversationThread({
         )}
       </div>
 
-      <div className="shrink-0 space-y-3 border-t border-white/10 bg-white/[0.03] px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="text-[12px] text-[#888]">
-            {localMode === "ai" ? "Vaani is replying automatically" : "You’re in manual mode"}
-          </div>
-          <button
-            type="button"
-            onClick={toggleMode}
-            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-[12px] text-[#E5E5E5] hover:border-white/25"
-          >
+        <div className="shrink-0 space-y-3 border-t border-white/10 bg-white/[0.03] px-3 py-3 sm:px-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+            <div className="text-[12px] text-[#888]">
+              {localMode === "ai" ? "Vaani is replying automatically" : "You’re in manual mode"}
+            </div>
+            <button
+              type="button"
+              onClick={toggleMode}
+              className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-[12px] text-[#E5E5E5] hover:border-white/25 sm:w-auto sm:py-1.5"
+            >
             {localMode === "ai" ? "Take over manually" : "Hand back to AI"}
           </button>
         </div>
-
-        {showTemplateComposer ? (
-          <details className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
-            <summary className="cursor-pointer text-[12px] text-[#bbb] select-none marker:text-[#666]">
-              Send approved WhatsApp template
-            </summary>
-            <div className="mt-3 space-y-2 pb-1">
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="min-w-[160px] flex-1 space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">
-                    Preset <span className="font-normal normal-case text-[#555]">(team)</span>
-                  </span>
-                  <select
-                    value={presetSelectId}
-                    onChange={(e) => applyPresetById(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white"
-                  >
-                    <option value="">Custom</option>
-                    {presetList.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="min-w-[120px] flex-1 space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Save as</span>
-                  <input
-                    value={tplPresetLabel}
-                    onChange={(e) => setTplPresetLabel(e.target.value)}
-                    placeholder="Label (optional)"
-                    className="h-9 w-full rounded-lg border border-white/15 bg-white/5 px-2 text-[12px] text-white placeholder:text-[#777]"
-                  />
-                </label>
-                <div className="flex gap-1 pb-0.5">
-                  <button
-                    type="button"
-                    disabled={!tplName.trim() || clientId === "demo-client" || presetsLoading}
-                    onClick={() => void saveCurrentPreset()}
-                    className="h-9 rounded-lg border border-[#3a3a3a] px-2 text-[11px] text-[#ddd] hover:border-[#555] disabled:opacity-40"
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!presetSelectId || clientId === "demo-client" || presetsLoading}
-                    onClick={() => void removeSelectedPreset()}
-                    className="h-9 rounded-lg border border-[#3a3a3a] px-2 text-[11px] text-[#aaa] hover:border-[#555] disabled:opacity-40"
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-              {presetNotice ? (
-                <p className="text-[11px] text-amber-200/90">{presetNotice}</p>
-              ) : null}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Template name</span>
-                  <input
-                    value={tplName}
-                    onChange={(e) => setTplName(e.target.value)}
-                    placeholder="hello_world"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Language code</span>
-                  <input
-                    value={tplLang}
-                    onChange={(e) => setTplLang(e.target.value)}
-                    placeholder="en_US"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              </div>
-              <label className="block space-y-1">
-                <span className="text-[10px] uppercase tracking-wider text-[#666]">Body variables (one per line)</span>
-                <textarea
-                  value={tplParamsRaw}
-                  onChange={(e) => setTplParamsRaw(e.target.value)}
-                  rows={3}
-                  placeholder={"Line 1: first name\nLine 2: order id"}
-                  className="w-full resize-y rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 py-1.5 text-[12px] text-white placeholder:text-[#555]"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[10px] uppercase tracking-wider text-[#666]">Header format</span>
-                <select
-                  value={tplHeaderMode}
-                  onChange={(e) =>
-                    setTplHeaderMode(e.target.value as "none" | "text" | "image" | "video" | "document")
-                  }
-                  className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white"
-                >
-                  <option value="none">No header variables</option>
-                  <option value="text">Text variables (one per line)</option>
-                  <option value="image">Image (public HTTPS URL)</option>
-                  <option value="video">Video (public HTTPS URL)</option>
-                  <option value="document">Document (public HTTPS URL)</option>
-                </select>
-              </label>
-              {tplHeaderMode === "text" ? (
-                <label className="block space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Header text variables</span>
-                  <textarea
-                    value={tplHeaderRaw}
-                    onChange={(e) => setTplHeaderRaw(e.target.value)}
-                    rows={2}
-                    placeholder="Matches TEXT header placeholders in your approved template"
-                    className="w-full resize-y rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 py-1.5 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              ) : null}
-              {tplHeaderMode === "image" || tplHeaderMode === "video" || tplHeaderMode === "document" ? (
-                <label className="block space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Media URL (HTTPS)</span>
-                  <input
-                    value={tplHeaderMediaUrl}
-                    onChange={(e) => setTplHeaderMediaUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              ) : null}
-              {tplHeaderMode === "document" ? (
-                <label className="block space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Filename (optional)</span>
-                  <input
-                    value={tplHeaderDocFilename}
-                    onChange={(e) => setTplHeaderDocFilename(e.target.value)}
-                    placeholder="brochure.pdf"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              ) : null}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[100px_1fr]">
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">URL btn #</span>
-                  <input
-                    value={tplUrlButtonIndex}
-                    onChange={(e) => setTplUrlButtonIndex(e.target.value)}
-                    placeholder="0"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">
-                    URL button dynamic suffix (optional)
-                  </span>
-                  <input
-                    value={tplUrlButtonSuffix}
-                    onChange={(e) => setTplUrlButtonSuffix(e.target.value)}
-                    placeholder="Appended to URL per Meta template config"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[100px_1fr]">
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">Quick reply #</span>
-                  <input
-                    value={tplQrButtonIndex}
-                    onChange={(e) => setTplQrButtonIndex(e.target.value)}
-                    placeholder="1"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#666]">
-                    Quick reply payload (optional)
-                  </span>
-                  <input
-                    value={tplQrButtonPayload}
-                    onChange={(e) => setTplQrButtonPayload(e.target.value)}
-                    placeholder="Shown on button; maps to template quick_reply slot"
-                    className="h-9 w-full rounded-lg border border-[#2a2a2a] bg-[#111111] px-2 text-[12px] text-white placeholder:text-[#555]"
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                disabled={sendingTemplate || sending || !tplName.trim() || uploading}
-                onClick={() => void sendTemplate()}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#3d2d10] bg-[#2a2108] px-3 py-2 text-[12px] text-amber-100 disabled:opacity-50 hover:border-[#5c4420]"
-              >
-                {sendingTemplate ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                Queue template send
-              </button>
-              <p className="text-[11px] text-[#666]">
-                Uses the same queue as free-form messages. Template must be approved in Meta Business Manager for this WABA.
-                Header and URL-button fields must match your template&apos;s components (see Meta Cloud API template message format).
-              </p>
-            </div>
-          </details>
-        ) : null}
 
         <div className="flex items-center gap-2">
           <button type="button" onClick={openMediaPicker} className="rounded-md border border-white/15 bg-white/5 p-2 text-[#c9c9c9] hover:border-white/25" title="Send image or video">

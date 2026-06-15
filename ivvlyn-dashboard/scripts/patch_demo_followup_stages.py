@@ -137,7 +137,7 @@ async function sendWhatsApp(label, msg) {
         Authorization: 'Basic ' + interaktKey.replace(/[\r\n\t ]+/g, ''),
         'Content-Type': 'application/json',
       },
-      body: { countryCode: cc, phoneNumber: local, type: 'Text', message: full },
+      body: { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: full } },
     });
     return;
   }

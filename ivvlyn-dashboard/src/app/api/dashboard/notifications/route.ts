@@ -26,17 +26,33 @@ export async function GET() {
 
   const clientId = prof.clientId;
   const since = addDays(new Date(), -14);
+  const sinceIso = since.toISOString();
   const items: DashboardNotificationItem[] = [];
 
-  const { data: leadRows } = await supabase
-    .from("leads")
-    .select("lead_id, name, score, created_at")
-    .eq("client_id", clientId)
-    .gte("created_at", since.toISOString())
-    .order("created_at", { ascending: false })
-    .limit(8);
+  const [leadResult, visitResult, recentLeadIdsResult] = await Promise.all([
+    supabase
+      .from("leads")
+      .select("lead_id, name, score, created_at")
+      .eq("client_id", clientId)
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: false })
+      .limit(8),
+    supabase
+      .from("site_visits")
+      .select("id, lead_id, project_name, scheduled_at, status, created_at")
+      .eq("client_id", clientId)
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: false })
+      .limit(8),
+    supabase
+      .from("leads")
+      .select("lead_id")
+      .eq("client_id", clientId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
 
-  for (const r of leadRows ?? []) {
+  for (const r of leadResult.data ?? []) {
     const row = r as { lead_id: string; name: string | null; score: number | null; created_at: string };
     items.push({
       id: `lead-${row.lead_id}`,
@@ -48,29 +64,37 @@ export async function GET() {
     });
   }
 
-  const { data: visitRows } = await supabase
-    .from("site_visits")
-    .select("id, lead_id, project_name, scheduled_at, status, created_at")
-    .eq("client_id", clientId)
-    .gte("created_at", since.toISOString())
-    .order("created_at", { ascending: false })
-    .limit(8);
+  const visitLeadIds = [...new Set((visitResult.data ?? []).map((v) => (v as { lead_id: string }).lead_id))];
+  const leadKeys = (recentLeadIdsResult.data ?? [])
+    .map((x) => (x as { lead_id: string }).lead_id)
+    .filter(Boolean);
 
-  const visitLeadIds = [...new Set((visitRows ?? []).map((v) => (v as { lead_id: string }).lead_id))];
+  const [visitNamesResult, syncResult] = await Promise.all([
+    visitLeadIds.length
+      ? supabase
+          .from("leads")
+          .select("lead_id, name")
+          .eq("client_id", clientId)
+          .in("lead_id", visitLeadIds)
+      : Promise.resolve({ data: [] as { lead_id: string; name: string | null }[] }),
+    leadKeys.length
+      ? supabase
+          .from("sync_logs")
+          .select("id, lead_id, status, event_type, error_message, created_at")
+          .in("lead_id", leadKeys)
+          .gte("created_at", sinceIso)
+          .order("created_at", { ascending: false })
+          .limit(12)
+      : Promise.resolve({ data: [] }),
+  ]);
+
   const visitNameByLead = new Map<string, string | null>();
-  if (visitLeadIds.length) {
-    const { data: visitLeadRows } = await supabase
-      .from("leads")
-      .select("lead_id, name")
-      .eq("client_id", clientId)
-      .in("lead_id", visitLeadIds);
-    for (const lr of visitLeadRows ?? []) {
-      const row = lr as { lead_id: string; name: string | null };
-      visitNameByLead.set(row.lead_id, row.name);
-    }
+  for (const lr of visitNamesResult.data ?? []) {
+    const row = lr as { lead_id: string; name: string | null };
+    visitNameByLead.set(row.lead_id, row.name);
   }
 
-  for (const r of visitRows ?? []) {
+  for (const r of visitResult.data ?? []) {
     const row = r as {
       id: string;
       lead_id: string;
@@ -90,21 +114,8 @@ export async function GET() {
     });
   }
 
-  const { data: leadIdsRows } = await supabase
-    .from("leads")
-    .select("lead_id")
-    .eq("client_id", clientId)
-    .limit(400);
-  const leadKeys = (leadIdsRows ?? []).map((x) => (x as { lead_id: string }).lead_id).filter(Boolean);
   if (leadKeys.length) {
-    const { data: syncRows } = await supabase
-      .from("sync_logs")
-      .select("id, lead_id, status, event_type, error_message, created_at")
-      .in("lead_id", leadKeys.slice(0, 200))
-      .order("created_at", { ascending: false })
-      .limit(12);
-
-    for (const r of syncRows ?? []) {
+    for (const r of syncResult.data ?? []) {
       const row = r as {
         id: string;
         lead_id: string;
@@ -138,5 +149,8 @@ export async function GET() {
     });
   }
 
-  return NextResponse.json({ ok: true, items: items.slice(0, 25) });
+  return NextResponse.json(
+    { ok: true, items: items.slice(0, 25) },
+    { headers: { "Cache-Control": "private, max-age=15" } },
+  );
 }

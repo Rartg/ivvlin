@@ -87,7 +87,7 @@ WA_HELPERS_JS = (
     "var a={};a.cc=cc;a.local=local;return a;} "
     "function ivvInteraktText(to,body){var a=ivvInteraktAddr(to);"
     "var o={};o.countryCode=a.cc;o.phoneNumber=a.local;o.type='Text';"
-    "o.message=String(body||'').substring(0,4096);return o;} "
+    "o.data={message:String(body||'').substring(0,4096)};return o;} "
     "function ivvInteraktTemplate(to,name,lang,params){var a=ivvInteraktAddr(to);"
     "var langCode=String(lang||$env.INTERAKT_TEMPLATE_LANG||$env.SSP_WA_TEMPLATE_LANG||'en').trim();"
     "var vals=(params||[]).map(function(p){return String(p==null?'':p).substring(0,1024);});"
@@ -454,7 +454,7 @@ def _patch_prepare_wa_request(w: dict) -> None:
                     c = VAANI_VOICE_HELPERS_JS + f"\n// {marker}\n" + c[start:]
         if polish_line not in c:
             if ivv_line in c:
-                c = c.replace(ivv_line, polish_line, 1)
+                pass  # keep ivvPrependVaaniIntro for welcome message 2
             elif old_polish in c:
                 c = c.replace(old_polish, polish_line, 1)
             elif "wa_message_text: text," in c:

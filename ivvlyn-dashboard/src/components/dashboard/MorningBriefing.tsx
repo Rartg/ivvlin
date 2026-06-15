@@ -39,7 +39,7 @@ export default function MorningBriefing({ items }: Props) {
 
   return (
     <>
-      <div className="rounded-xl border border-[#1A1A1A] bg-[#111111] p-5">
+      <div className="rounded-xl border border-[#1A1A1A] bg-[#111111] p-4 sm:p-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sun size={16} color="#F59E0B" />
@@ -79,8 +79,8 @@ export default function MorningBriefing({ items }: Props) {
       </div>
 
       {(selected || showAll) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
-          <div className="w-full max-w-xl rounded-xl border border-[#252525] bg-[#111111] p-5">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-3 pb-safe sm:items-center sm:p-4">
+          <div className="max-h-[min(88dvh,640px)] w-full max-w-xl overflow-y-auto rounded-xl border border-[#252525] bg-[#111111] p-4 sm:p-5">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[14px] font-medium text-white">
                 {selected?.text ?? "Detailed Morning Briefing"}

@@ -1,56 +1,252 @@
-# SSP / Vaani — WhatsApp Message Templates (Meta Business Manager)
+# SSP Vaani — Meta WhatsApp Templates (copy-paste)
 
-Submit these in **Meta Business Manager → WhatsApp Manager → Message templates**.  
-Language: **English (`en`)**. Names must match **exactly** (lowercase, underscores).
+Create every template in **Meta Business Manager → WhatsApp Manager → Message templates**.
 
-Set in n8n environment (defaults shown):
-
-| Env variable | Default template name |
-|--------------|----------------------|
-| `SSP_WA_TPL_LEAD_WELCOME` | `ssp_lead_welcome` |
-| `SSP_WA_TPL_FOLLOWUP_1` | `ssp_followup_properties` |
-| `SSP_WA_TPL_FOLLOWUP_2` | `ssp_followup_urgent` |
-| `SSP_WA_TPL_FOLLOWUP_3` | `ssp_followup_social` |
-| `SSP_WA_TPL_FOLLOWUP_4` | `ssp_followup_email_nudge` |
-| `SSP_WA_TPL_FOLLOWUP_5` | `ssp_followup_breakup` |
-| `SSP_WA_TPL_VISIT_24H` | `ssp_visit_reminder_24h` |
-| `SSP_WA_TPL_VISIT_2H` | `ssp_visit_reminder_2h` |
-| `SSP_WA_TPL_VISIT_NO_SHOW` | `ssp_visit_no_show` |
-| `SSP_WA_TPL_VISIT_POST` | `ssp_visit_post` |
-| `SSP_WA_TEMPLATE_LANG` | `en` |
+- **Language:** English (`en`)
+- **Names:** lowercase, underscores — must match **exactly**
+- **Meta lead forms:** welcome = **2 templates** (intro, then property). Both required — lead has not messaged you yet.
+- **Follow-ups / visits:** template used when lead is **outside the 24h reply window**; otherwise Vaani sends Claude free text.
 
 ---
 
-## 1. `ssp_lead_welcome` — Marketing
+## Checklist (create all 11)
 
-**Use:** Meta Lead Form first WhatsApp (business-initiated).
+| # | Template name | When Vaani sends it |
+|---|---------------|---------------------|
+| 1 | `ssp_lead_intro` | Welcome — message 1 (brand + video) |
+| 2 | `ssp_lead_welcome` | Welcome — message 2 (property + brochure) |
+| 3 | `ssp_followup_properties` | Follow-up step 1 (~4 hours) |
+| 4 | `ssp_followup_urgent` | Follow-up step 2 (~24 hours) |
+| 5 | `ssp_followup_social` | Follow-up step 3 (~3 days) |
+| 6 | `ssp_followup_email_nudge` | Follow-up step 4 (~5 days, after email) |
+| 7 | `ssp_followup_breakup` | Follow-up step 5 (~8 days) |
+| 8 | `ssp_visit_reminder_24h` | 24 hours before site visit |
+| 9 | `ssp_visit_reminder_2h` | ~2 hours before site visit |
+| 10 | `ssp_visit_no_show` | 1–3 hours after missed visit |
+| 11 | `ssp_visit_post` | ~24 hours after completed visit |
 
-**Body:**
+**n8n env vars (defaults):**
+
 ```
-Hi {{1}},
-
-Thank you for enquiring about {{2}} with Sarthak Singapore Group.
-
-I am Vaani, your property advisor. {{3}}
-
-Reply on WhatsApp anytime for site visits or project details.
-
-— Vaani, Sarthak Singapore Group
+SSP_WA_TPL_LEAD_INTRO=ssp_lead_intro
+SSP_WA_TPL_LEAD_WELCOME=ssp_lead_welcome
+SSP_WA_TPL_FOLLOWUP_1=ssp_followup_properties
+SSP_WA_TPL_FOLLOWUP_2=ssp_followup_urgent
+SSP_WA_TPL_FOLLOWUP_3=ssp_followup_social
+SSP_WA_TPL_FOLLOWUP_4=ssp_followup_email_nudge
+SSP_WA_TPL_FOLLOWUP_5=ssp_followup_breakup
+SSP_WA_TPL_VISIT_24H=ssp_visit_reminder_24h
+SSP_WA_TPL_VISIT_2H=ssp_visit_reminder_2h
+SSP_WA_TPL_VISIT_NO_SHOW=ssp_visit_no_show
+SSP_WA_TPL_VISIT_POST=ssp_visit_post
+SSP_WA_TEMPLATE_LANG=en
 ```
-
-| Variable | Sample | Max ~chars |
-|----------|--------|------------|
-| {{1}} | Harshit | 40 |
-| {{2}} | Singapore Marina | 60 |
-| {{3}} | We have 3 and 4 BHK options with premium amenities near Bombay Hospital. | 240 |
 
 ---
 
-## 2. `ssp_followup_properties` — Marketing
+# PART A — WELCOME (2 messages)
 
-**Use:** Follow-up step 1 (4 hours).
+Vaani always sends **two WhatsApp bubbles** on first touch:
 
-**Body:**
+1. Fixed brand intro + YouTube link (`Send Intro Video Link`)
+2. Property-specific message from Vaani (`Send WhatsApp to Lead`)
+
+---
+
+## 1. `ssp_lead_intro`
+
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | None |
+| **Source in code** | `scripts/patch_message_logging.py` |
+
+### COPY → Meta template body
+
+```
+Namaste! 🙏
+
+Welcome to Sarthak Singapore Group — where trust meets excellence.
+
+🎥 https://youtu.be/NKRHTXwnvC0?si=beAcNthc0L5n0F8X
+```
+
+No sample values needed (static message).
+
+---
+
+## 2. `ssp_lead_welcome`
+
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project pitch · `{{3}}` = brochure + question |
+| **Source in code** | `scripts/patch_welcome_first_touch.py` (Claude + fallback) |
+
+Vaani opens every property message with: **Hi {name}! Main Vaani hoon, Sarthak Singapore Group se.**
+
+### COPY → Meta template body
+
+```
+Hi {{1}}! Main Vaani hoon, Sarthak Singapore Group se.
+
+{{2}}
+
+{{3}}
+```
+
+### COPY → Meta sample values
+
+**{{1}}** is always the lead's first name (e.g. `Harshit`, `Priya`).
+
+Pick **{{2}}** and **{{3}}** from the project you are running ads for below.  
+Vaani fills these automatically from the lead's project + Supabase brochure URL. You only paste them into Meta once for template approval.
+
+---
+
+### All SSP projects — {{2}} and {{3}} to copy
+
+| Ad / form project name | Brochure URL (Supabase) |
+|------------------------|-------------------------|
+| Singapore Marina | https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing |
+| Singapore One Street | https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing |
+| Singapore Miracle | https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing |
+| The Grand Virasat | https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing |
+| Luxuria | *(no brochure in DB yet — add `brochure_url` in Supabase, then use block below)* |
+| ~~Singapore Oracle City~~ | Legacy — deactivated for new ads; use **Luxuria** instead |
+
+---
+
+#### Singapore Marina
+
+**COPY → {{2}}**
+```
+Singapore Marina ke baare mein details share karti hoon — yeh premium 3 & 4 BHK project Vijay Nagar ke paas, Bombay Hospital ke nazdeek hai. Rooftop amenities aur spacious layouts ke saath complete lifestyle project hai.
+```
+
+**COPY → {{3}}**
+```
+Yeh lo brochure — saari details isme hain:
+https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing
+
+Kya aap site visit schedule karna chahenge?
+```
+
+---
+
+#### Singapore One Street
+
+**COPY → {{2}}**
+```
+Singapore One Street ke baare mein details share karti hoon — yeh prime commercial & retail project hai, high footfall location par. Shops, showrooms aur offices ke liye strong investment opportunity hai.
+```
+
+**COPY → {{3}}**
+```
+Yeh lo brochure — saari details isme hain:
+https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing
+
+Commercial ya retail mein interest hai? Batayein, main details share karti hoon.
+```
+
+---
+
+#### Singapore Miracle
+
+**COPY → {{2}}**
+```
+Singapore Miracle ke baare mein details share karti hoon — thoughtfully planned residential project hai Indore mein, premium finishes aur smart layouts ke saath everyday convenience ke liye.
+```
+
+**COPY → {{3}}**
+```
+Yeh lo brochure — saari details isme hain:
+https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing
+
+Kya main aapke liye site visit arrange kar doon?
+```
+
+---
+
+#### The Grand Virasat
+
+**COPY → {{2}}**
+```
+The Grand Virasat ke baare mein details share karti hoon — premium residential project hai, modern design aur quality construction ke saath. Family-friendly layout aur amenities ke liye excellent choice hai.
+```
+
+**COPY → {{3}}**
+```
+Yeh lo brochure — saari details isme hain:
+https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing
+
+Kaunsa BHK aapke liye suitable rahega — 2, 3 ya 4?
+```
+
+---
+
+#### Luxuria
+
+**COPY → {{2}}**
+```
+Luxuria ke baare mein details share karti hoon — upscale amenities, elegant design aur Sarthak Singapore Group ki trusted quality ke saath premium living ka experience deta hai.
+```
+
+**COPY → {{3}}** *(until brochure is uploaded to Supabase)*
+```
+Main aapko pricing aur floor plans jaldi share karti hoon.
+
+Budget range kya hai aapka? Site visit schedule karna chahenge?
+```
+
+**COPY → {{3}}** *(after you add brochure URL in Supabase `projects` table)*
+```
+Yeh lo brochure — saari details isme hain:
+PASTE_LUXURIA_BROCHURE_URL_HERE
+
+Kya aap site visit schedule karna chahenge?
+```
+
+---
+
+### Filled example — Singapore Marina
+
+```
+Hi Harshit! Main Vaani hoon, Sarthak Singapore Group se.
+
+Singapore Marina ke baare mein details share karti hoon — yeh premium 3 & 4 BHK project Vijay Nagar ke paas, Bombay Hospital ke nazdeek hai. Rooftop amenities aur spacious layouts ke saath complete lifestyle project hai.
+
+Yeh lo brochure — saari details isme hain:
+https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing
+
+Kya aap site visit schedule karna chahenge?
+```
+
+---
+
+# PART B — FOLLOW-UPS (5 messages)
+
+| Step | Template | Timing |
+|------|----------|--------|
+| 1 | `ssp_followup_properties` | ~4 hours after welcome |
+| 2 | `ssp_followup_urgent` | ~24 hours |
+| 3 | `ssp_followup_social` | ~3 days |
+| 4 | `ssp_followup_email_nudge` | ~5 days (with email) |
+| 5 | `ssp_followup_breakup` | ~8 days |
+
+Outside 24h window → template below. Inside 24h → Claude writes the full message.
+
+---
+
+## 3. `ssp_followup_properties`
+
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | `{{1}}` = first name · `{{2}}` = property snippet |
+
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -61,16 +257,29 @@ Would you like to schedule a site visit this weekend? Reply YES and we will conf
 — Vaani, Sarthak Singapore Group
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Property snippet (2 projects / urgency) | 280 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+We have premium options in Indore matching your interest in Singapore Marina — 3 & 4 BHK with clubhouse and parking.
+```
 
 ---
 
-## 3. `ssp_followup_urgent` — Marketing
+## 4. `ssp_followup_urgent`
 
-**Use:** Follow-up step 2 (24 hours).
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project · `{{3}}` = urgency line |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -81,17 +290,34 @@ Reply to block a visit slot before units move.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Project / area | 60 |
-| {{3}} | Urgency line | 200 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina
+```
+
+**{{3}}**
+```
+Limited units available at current launch pricing — several buyers booked visits this week.
+```
 
 ---
 
-## 4. `ssp_followup_social` — Marketing
+## 5. `ssp_followup_social`
 
-**Use:** Follow-up step 3 (3 days).
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | `{{1}}` = first name · `{{2}}` = success story |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -102,36 +328,62 @@ Happy to arrange a private showing if you are interested.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Social proof / testimonial snippet | 280 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+A family recently booked at Singapore Marina and loved the amenities and location.
+```
 
 ---
 
-## 5. `ssp_followup_email_nudge` — Utility
+## 6. `ssp_followup_email_nudge`
 
-**Use:** Follow-up step 4 (5 days) — WhatsApp nudge after email.
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **Variables** | `{{1}}` = first name · `{{2}}` = email subject |
+| **Source in code** | `scripts/patch_followup_whatsapp_only.py` (`Build Email WA Nudge`) |
 
-**Body:**
+### COPY → Meta template body
+
 ```
-Hi {{1}},
+Hi {{1}}! 👋
 
-I emailed you a comparison of 3 projects. Subject: {{2}}
+Maine aapke email par 3 projects ka detailed comparison bheji hai.
+Subject: {{2}}
 
-Please check inbox and spam/promotions. Reply here for a call or site visit.
-
-— Vaani
+Agar inbox mein na dikhe to spam/promotions check karein. Reply karein agar call ya site visit chahiye.
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Email subject line | 120 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina vs One Street — comparison for you
+```
 
 ---
 
-## 6. `ssp_followup_breakup` — Marketing
+## 7. `ssp_followup_breakup`
 
-**Use:** Follow-up step 5 (8 days).
+| Field | Value |
+|-------|-------|
+| **Category** | Marketing |
+| **Variables** | `{{1}}` = first name · `{{2}}` = soft goodbye · `{{3}}` = project |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -142,17 +394,38 @@ Whenever you are ready to explore {{3}}, we are here. Wishing you the best.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Soft goodbye line | 160 |
-| {{3}} | Project / area | 60 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Take your time — no rush at all.
+```
+
+**{{3}}**
+```
+Singapore Marina
+```
 
 ---
 
-## 7. `ssp_visit_reminder_24h` — Utility
+# PART C — SITE VISITS (4 messages)
 
-**Use:** 24 hours before site visit.
+---
 
-**Body:**
+## 8. `ssp_visit_reminder_24h`
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project · `{{3}}` = date & time |
+
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -163,17 +436,34 @@ Reply YES to confirm or RESCHEDULE for another time.
 — Vaani, Sarthak Singapore Group
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Project name | 80 |
-| {{3}} | Date and time (human readable) | 80 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina
+```
+
+**{{3}}**
+```
+Sat, 7 Jun, 11:00 AM IST
+```
 
 ---
 
-## 8. `ssp_visit_reminder_2h` — Utility
+## 9. `ssp_visit_reminder_2h`
 
-**Use:** ~2 hours before site visit.
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project · `{{3}}` = time · `{{4}}` = location / map |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -186,18 +476,39 @@ See you soon. Reply if you need directions or want to reschedule.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Project | 80 |
-| {{3}} | Time today | 40 |
-| {{4}} | Address or maps link | 120 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina
+```
+
+**{{3}}**
+```
+11:00 AM today
+```
+
+**{{4}}**
+```
+https://maps.google.com/?q=Singapore+Marina+Indore
+```
 
 ---
 
-## 9. `ssp_visit_no_show` — Utility
+## 10. `ssp_visit_no_show`
 
-**Use:** 1–3 hours after missed visit.
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -208,16 +519,29 @@ Reply RESCHEDULE and we will find a time that works for you.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Project | 80 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina
+```
 
 ---
 
-## 10. `ssp_visit_post` — Utility
+## 11. `ssp_visit_post`
 
-**Use:** ~24 hours after completed visit.
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project · `{{3}}` = feedback / next step |
 
-**Body:**
+### COPY → Meta template body
+
 ```
 Hi {{1}},
 
@@ -228,19 +552,27 @@ Reply with any questions or if you would like to take the next step.
 — Vaani
 ```
 
-| {{1}} | First name | 40 |
-| {{2}} | Project | 80 |
-| {{3}} | Feedback / next-step line | 200 |
+### COPY → Meta sample values
+
+**{{1}}**
+```
+Harshit
+```
+
+**{{2}}**
+```
+Singapore Marina
+```
+
+**{{3}}**
+```
+How did you find the visit? Any questions we can help with?
+```
 
 ---
 
-## Runtime behaviour (Vaani / n8n)
+## Quick notes
 
-- **Inside 24h** of lead's last inbound message (`last_reply_at` / `last_customer_message_at`): send **session text** (Claude free-form).
-- **Outside 24h**: send **template** above with Claude/lead-filled `{{n}}` values.
-- **Meta Lead Form welcome**: always **template** (no prior WhatsApp from customer).
-- **CTWA / inbound reply**: **session text** while window open.
-
-**Interakt clients** (`INTERAKT_API_KEY` set): same rules — session uses `type: Text`; template mode uses `type: Template` with `bodyValues: [param1, param2, ...]`. Template names are the same as Meta (`SSP_WA_TPL_*` env vars). Optional: `INTERAKT_TEMPLATE_LANG=en`.
-
-After Meta approves all templates, set env vars on n8n if you use non-default names.
+- **CTWA / inbound WhatsApp:** welcome bubbles are free session text (same copy as above); templates not required while 24h window is open.
+- **Meta instant lead form:** both `ssp_lead_intro` and `ssp_lead_welcome` must be approved before leads get WhatsApp.
+- **Emojis:** kept where Vaani uses them. Remove from template body if Meta rejects and resubmit.

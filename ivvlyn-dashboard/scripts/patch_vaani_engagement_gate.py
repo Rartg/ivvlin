@@ -107,12 +107,12 @@ const vaaniManaged = lead.vaani_managed === true || String(lead.vaani_managed).t
 let vaani_route = 'silent';
 let vaani_gate_reason = 'not_vaani_cohort';
 
-if (hasLead && vaaniManaged) {{
+if (ctwaMatch) {{
+  vaani_route = 'lead_capture';
+  vaani_gate_reason = hasLead ? 'ctwa_welcome_resend' : 'ctwa_allowlist';
+}} else if (hasLead && vaaniManaged) {{
   vaani_route = 'incoming_reply';
   vaani_gate_reason = 'existing_vaani_lead';
-}} else if (!hasLead && ctwaMatch) {{
-  vaani_route = 'lead_capture';
-  vaani_gate_reason = 'ctwa_allowlist';
 }} else if (!hasLead && isMetaForm) {{
   vaani_route = 'lead_capture';
   vaani_gate_reason = 'meta_form_new';
@@ -385,7 +385,7 @@ def _patch_interakt_strict_ctwa(w: dict) -> None:
     if CTWA_STRICT_MARKER in js:
         js = re.sub(
             r"function _nm\(s\).*?// " + re.escape(CTWA_STRICT_MARKER),
-            new_block,
+            lambda _m: new_block,
             js,
             count=1,
             flags=re.DOTALL,
@@ -393,7 +393,7 @@ def _patch_interakt_strict_ctwa(w: dict) -> None:
     elif "ctwa_strict_v1" in js:
         js = re.sub(
             r"function _nm\(s\).*?// ctwa_strict_v1",
-            new_block,
+            lambda _m: new_block,
             js,
             count=1,
             flags=re.DOTALL,

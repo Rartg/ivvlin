@@ -13,6 +13,8 @@ import { isLatestConversationResolved, leadNeedsReply } from "@/lib/inbox/lead-f
 import { cn } from "@/lib/utils";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 import RelativeTime from "@/components/ui/relative-time";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 export { parseInboxFilter, buildConversationsPath } from "@/lib/conversations/inbox-filter";
@@ -37,6 +39,7 @@ type LeadThreadListItem = {
   last_customer_message_at: string | null;
   last_agent_response_at: string | null;
   latest_conversation_status: string | null;
+  inbox_status: string | null;
 };
 
 type Props = {
@@ -130,24 +133,158 @@ export default function ConversationsClient({
   useEffect(() => {
     setActiveId(initialActiveLeadId);
     setShowMobileThread(Boolean(initialActiveLeadId));
-    if (initialActiveLeadId) {
-      setThreadByLead((prev) => ({ ...prev, [initialActiveLeadId]: threadMessages }));
-    }
-  }, [initialActiveLeadId, threadMessages]);
+  }, [initialActiveLeadId]);
+
+  const fetchThread = useCallback(
+    async (leadId: string) => {
+      if (clientId === "demo-client") return [];
+      const res = await fetch(`/api/inbox/thread?leadId=${encodeURIComponent(leadId)}`, {
+        credentials: "include",
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; messages?: ThreadMessage[] };
+      if (!res.ok || !d.ok || !Array.isArray(d.messages)) return [];
+      return d.messages;
+    },
+    [clientId],
+  );
+
+  useEffect(() => {
+    if (!initialActiveLeadId || clientId === "demo-client") return;
+    let cancelled = false;
+    setLoadingThread(true);
+    void fetchThread(initialActiveLeadId)
+      .then((msgs) => {
+        if (cancelled) return;
+        setThreadByLead((prev) => {
+          if (prev[initialActiveLeadId]?.length) return prev;
+          return { ...prev, [initialActiveLeadId]: msgs };
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialActiveLeadId, clientId, fetchThread]);
+
+  useEffect(() => {
+    if (!clientId || clientId === "demo-client") return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel(`inbox-list-${clientId}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "conversations", filter: `client_id=eq.${clientId}` },
+        (payload) => {
+          const row = payload.new as {
+            lead_id?: string;
+            content?: string | null;
+            timestamp?: string | null;
+            channel?: Channel;
+            conversation_status?: string | null;
+          };
+          if (!row.lead_id || isInternalInboxMarker(row as ConversationRowInput)) return;
+          const preview = typeof row.content === "string" ? row.content : null;
+          const created_at = row.timestamp ?? new Date().toISOString();
+          setListItems((prev) => {
+            const idx = prev.findIndex((i) => i.lead_id === row.lead_id);
+            if (idx === -1) {
+              return [
+                {
+                  lead_id: row.lead_id!,
+                  lead_uuid: null,
+                  lead_name: null,
+                  phone: null,
+                  email: null,
+                  channel: row.channel ?? "whatsapp",
+                  preview,
+                  created_at,
+                  score: null,
+                  mode: "ai",
+                  assigned_to_user_id: null,
+                  inbox_starred: false,
+                  first_response_due_at: null,
+                  inbox_locked_until: null,
+                  inbox_locked_by: null,
+                  last_customer_message_at: null,
+                  last_agent_response_at: null,
+                  latest_conversation_status: row.conversation_status ?? null,
+                  inbox_status: null,
+                },
+                ...prev,
+              ];
+            }
+            const copy = [...prev];
+            copy[idx] = {
+              ...copy[idx],
+              preview: preview ?? copy[idx].preview,
+              created_at,
+              channel: row.channel ?? copy[idx].channel,
+              latest_conversation_status: row.conversation_status ?? copy[idx].latest_conversation_status,
+            };
+            copy.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            return copy;
+          });
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "leads", filter: `client_id=eq.${clientId}` },
+        (payload) => {
+          const row = payload.new as {
+            lead_id?: string;
+            name?: string | null;
+            inbox_status?: string | null;
+            assigned_to_user_id?: string | null;
+            mode?: "ai" | "human";
+          };
+          if (!row.lead_id) return;
+          setListItems((prev) =>
+            prev.map((item) =>
+              item.lead_id === row.lead_id
+                ? {
+                    ...item,
+                    lead_name: row.name ?? item.lead_name,
+                    inbox_starred: row.inbox_status === "pinned",
+                    inbox_status: row.inbox_status ?? item.inbox_status,
+                    assigned_to_user_id:
+                      row.assigned_to_user_id !== undefined
+                        ? row.assigned_to_user_id
+                        : item.assigned_to_user_id,
+                    mode: row.mode ?? item.mode,
+                    latest_conversation_status:
+                      row.inbox_status === "resolved"
+                        ? "resolved"
+                        : item.latest_conversation_status,
+                  }
+                : item,
+            ),
+          );
+        },
+      );
+
+    channel.subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [clientId]);
 
   const refreshActiveThread = useCallback(async () => {
     if (!activeId || clientId === "demo-client") return;
-    const res = await fetch(`/api/inbox/thread?leadId=${encodeURIComponent(activeId)}`, {
-      credentials: "include",
-    });
-    const d = (await res.json().catch(() => ({}))) as { ok?: boolean; messages?: ThreadMessage[] };
-    if (!res.ok || !d.ok || !Array.isArray(d.messages)) return;
-    setThreadByLead((prev) => ({ ...prev, [activeId]: d.messages! }));
-  }, [activeId, clientId]);
+    const msgs = await fetchThread(activeId);
+    if (!msgs.length) return;
+    setThreadByLead((prev) => ({ ...prev, [activeId]: msgs }));
+  }, [activeId, clientId, fetchThread]);
 
   useEffect(() => {
     if (!activeId || clientId === "demo-client") return;
-    const id = window.setInterval(() => void refreshActiveThread(), 2000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void refreshActiveThread();
+    }, 12_000);
     return () => window.clearInterval(id);
   }, [activeId, clientId, refreshActiveThread]);
 
@@ -167,10 +304,10 @@ export default function ConversationsClient({
     if (queueFilter === "mine" && currentUserId) list = list.filter((i) => i.assigned_to_user_id === currentUserId);
     if (queueFilter === "mine" && !currentUserId) list = [];
     if (queueFilter === "open") {
-      list = list.filter((i) => !isLatestConversationResolved(i.latest_conversation_status));
+      list = list.filter((i) => !isLatestConversationResolved(i.latest_conversation_status, i.inbox_status));
     }
     if (queueFilter === "resolved") {
-      list = list.filter((i) => isLatestConversationResolved(i.latest_conversation_status));
+      list = list.filter((i) => isLatestConversationResolved(i.latest_conversation_status, i.inbox_status));
     }
     if (queueFilter === "unread") {
       list = list.filter((i) => leadNeedsReply(i));
@@ -211,6 +348,7 @@ export default function ConversationsClient({
           last_customer_message_at: null,
           last_agent_response_at: null,
           latest_conversation_status: null,
+          inbox_status: null,
         }
       : null);
   const activeThread = activeId ? threadByLead[activeId] ?? [] : [];
@@ -257,11 +395,7 @@ export default function ConversationsClient({
 
     setLoadingThread(true);
     try {
-      const res = await fetch(`/api/inbox/thread?leadId=${encodeURIComponent(leadId)}`, {
-        credentials: "include",
-      });
-      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; messages?: ThreadMessage[] };
-      const msgs = res.ok && d.ok && Array.isArray(d.messages) ? d.messages : [];
+      const msgs = await fetchThread(leadId);
       setThreadByLead((prev) => ({ ...prev, [leadId]: msgs }));
     } finally {
       setLoadingThread(false);
@@ -273,7 +407,7 @@ export default function ConversationsClient({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-2 sm:p-4">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-1 sm:p-4">
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden sm:gap-4 lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
         <aside
           className={cn(
@@ -453,10 +587,11 @@ export default function ConversationsClient({
             />
             </div>
           </div>
-          <div className="hidden min-h-0 shrink-0 lg:block lg:w-[300px] lg:min-h-0">
+          <div className="hidden min-h-0 shrink-0 lg:block lg:w-[min(100%,340px)] lg:min-h-0">
             <InboxTeamPanel
               clientId={clientId}
               leadId={activeLead?.lead_id ?? null}
+              leadUuid={activeLead?.lead_uuid ?? null}
               currentUserId={currentUserId}
               team={team}
               assignedToUserId={activeLead?.assigned_to_user_id ?? null}
@@ -478,6 +613,7 @@ export default function ConversationsClient({
                           ...(patch.latest_conversation_status !== undefined
                             ? { latest_conversation_status: patch.latest_conversation_status }
                             : {}),
+                          ...(patch.inbox_status !== undefined ? { inbox_status: patch.inbox_status } : {}),
                           ...(patch.inbox_locked_until !== undefined ? { inbox_locked_until: patch.inbox_locked_until } : {}),
                           ...(patch.inbox_locked_by !== undefined ? { inbox_locked_by: patch.inbox_locked_by } : {}),
                         }
@@ -497,12 +633,13 @@ export default function ConversationsClient({
             className="fixed inset-0 z-40 bg-black/60 lg:hidden"
             onClick={() => setShowMobileTeamPanel(false)}
           />
-          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[78dvh] rounded-t-2xl border border-white/10 bg-[#09090b] p-2 shadow-2xl lg:hidden">
+          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[78dvh] rounded-t-2xl border border-white/10 bg-[#09090b]/95 p-2 pb-safe shadow-2xl backdrop-blur-xl lg:hidden">
             <div className="mx-auto mb-2 h-1 w-12 rounded-full bg-white/20" />
             <div className="max-h-[70dvh] overflow-y-auto">
               <InboxTeamPanel
                 clientId={clientId}
                 leadId={activeLead?.lead_id ?? null}
+                leadUuid={activeLead?.lead_uuid ?? null}
                 currentUserId={currentUserId}
                 team={team}
                 assignedToUserId={activeLead?.assigned_to_user_id ?? null}
@@ -524,6 +661,7 @@ export default function ConversationsClient({
                             ...(patch.latest_conversation_status !== undefined
                               ? { latest_conversation_status: patch.latest_conversation_status }
                               : {}),
+                            ...(patch.inbox_status !== undefined ? { inbox_status: patch.inbox_status } : {}),
                             ...(patch.inbox_locked_until !== undefined ? { inbox_locked_until: patch.inbox_locked_until } : {}),
                             ...(patch.inbox_locked_by !== undefined ? { inbox_locked_by: patch.inbox_locked_by } : {}),
                           }

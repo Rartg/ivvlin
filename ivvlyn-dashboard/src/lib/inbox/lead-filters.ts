@@ -10,6 +10,10 @@ export function leadNeedsReply(l: {
   return new Date(cust).getTime() > new Date(agent).getTime();
 }
 
-export function isLatestConversationResolved(latestConversationStatus: string | null | undefined): boolean {
+export function isLatestConversationResolved(
+  latestConversationStatus: string | null | undefined,
+  inboxStatus?: string | null,
+): boolean {
+  if ((inboxStatus ?? "").toLowerCase() === "resolved") return true;
   return (latestConversationStatus ?? "").toLowerCase() === "resolved";
 }

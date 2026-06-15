@@ -7,11 +7,9 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
-  Beaker,
   CalendarCheck2,
   House,
   Inbox,
-  Megaphone,
   Settings,
   Users,
   Webhook,
@@ -37,11 +35,9 @@ const navItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: House },
   { label: "Leads", href: "/dashboard/leads", icon: Users },
   { label: "Inbox", href: "/dashboard/conversations", icon: Inbox },
-  { label: "Campaigns", href: "/dashboard/campaigns", icon: Megaphone },
   { label: "Messaging ops", href: "/dashboard/messaging", icon: Activity, adminOnly: true },
   { label: "Automation", href: "/dashboard/automation", icon: Webhook },
   { label: "Site Visits", href: "/dashboard/visits", icon: CalendarCheck2 },
-  { label: "API Testing", href: "/dashboard/api-testing", icon: Beaker },
   { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },
   { label: "CRM Sync", href: "/dashboard/crm-sync", icon: Workflow },
   { label: "Settings", href: "/dashboard/settings", icon: Settings, adminOnly: true },
@@ -117,7 +113,7 @@ export default function Sidebar({
         />
       ) : null}
       <aside
-        className={`fixed left-0 top-0 z-50 h-screen w-[220px] border-r border-[#1A1A1A] bg-black px-4 pb-5 pt-6 transition-transform duration-200 lg:translate-x-0 ${
+        className={`fixed left-0 top-0 z-50 flex h-[100dvh] w-[min(280px,88vw)] flex-col border-r border-[#1A1A1A] bg-black px-4 pb-safe pt-safe transition-transform duration-200 lg:w-[220px] lg:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >

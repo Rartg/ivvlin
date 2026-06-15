@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import uuid
 
-MARKER = "[ivvlyn] visit map link v2"
+MARKER = "[ivvlyn] visit map link v3 interakt salesperson"
 NODE_NAME = "Send Visit Map via WhatsApp"
 
 SEND_VISIT_MAP_JS = f"""// {MARKER}
@@ -105,7 +105,20 @@ let to = String(ext.phone || ext.clean_phone || '').replace(/\\D/g, '');
 if (to.length === 10) to = '91' + to;
 
 const {{ token, phoneId }} = cfg();
-if (!token || !phoneId || !to) {{
+let salesperson = '';
+try {{
+  const cj = $('Fetch Client Config 1').first().json;
+  const c = Array.isArray(cj) ? (cj[0] || {{}}) : (cj || {{}});
+  salesperson = String(stage.primary_salesperson_phone || stage.salesperson_phone || '').replace(/\\D/g, '');
+}} catch (e) {{}}
+
+const interaktKey = String($env.INTERAKT_API_KEY || '').trim();
+const useInterakt = !!interaktKey && String($env.MESSAGING_PROVIDER || 'auto').toLowerCase() !== 'meta';
+
+if (!to) {{
+  return [{{ json: {{ visit_map_skipped: true, reason: 'missing_to' }} }}];
+}}
+if (!useInterakt && (!token || !phoneId)) {{
   return [{{ json: {{ visit_map_skipped: true, reason: 'missing_wa_creds_or_to' }} }}];
 }}
 
@@ -113,22 +126,50 @@ const proj = projectHint() || 'Project';
 let body = '📍 ' + proj + ' — site location';
 if (locationText) body += '\\n' + locationText;
 body += '\\n\\n' + mapLink;
+if (salesperson) {{
+  const sp = salesperson.length === 10 ? '91' + salesperson : salesperson;
+  body += '\\n\\n📞 Site visit contact: +' + sp;
+}}
 
-const out = await this.helpers.httpRequest({{
-  method: 'POST',
-  url: 'https://graph.facebook.com/v18.0/' + phoneId + '/messages',
-  headers: {{
-    Authorization: 'Bearer ' + token,
-    'Content-Type': 'application/json',
-  }},
-  body: {{
-    messaging_product: 'whatsapp',
-    to,
-    type: 'text',
-    text: {{ body }},
-  }},
-  json: true,
-}});
+let out;
+if (useInterakt) {{
+  const cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();
+  const ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, '');
+  const ccDigits = ccNorm.replace(/\\D/g, '');
+  let local = to;
+  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);
+  out = await this.helpers.httpRequest({{
+    method: 'POST',
+    url: 'https://api.interakt.ai/v1/public/message/',
+    headers: {{
+      Authorization: 'Basic ' + interaktKey.replace(/[\\r\\n\\t ]+/g, ''),
+      'Content-Type': 'application/json',
+    }},
+    body: {{
+      countryCode: ccNorm,
+      phoneNumber: local,
+      type: 'Text',
+      data: {{ message: body.substring(0, 4096) }},
+    }},
+    json: true,
+  }});
+}} else {{
+  out = await this.helpers.httpRequest({{
+    method: 'POST',
+    url: 'https://graph.facebook.com/v18.0/' + phoneId + '/messages',
+    headers: {{
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    }},
+    body: {{
+      messaging_product: 'whatsapp',
+      to,
+      type: 'text',
+      text: {{ body }},
+    }},
+    json: true,
+  }});
+}}
 
 return [{{ json: {{ ...out, visit_map_sent: true, map_link: mapLink, map_body: body }} }}];
 """

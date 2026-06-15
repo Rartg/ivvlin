@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
 import { marketingOgImageUrl, siteUrl } from "@/lib/marketing/seo";
@@ -6,6 +6,13 @@ import { marketingOgImageUrl, siteUrl } from "@/lib/marketing/seo";
 /** Same Inter weights + loading as static root HTML (Google Fonts CSS2). Avoids duplicating Inter via next/font. */
 const interGoogleFontsHref =
   "https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500&display=swap";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#000000",
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

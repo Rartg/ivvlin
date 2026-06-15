@@ -48,6 +48,16 @@ def _vaani_voice_helpers_n8n() -> str:
     return re.sub(r"\$(\d)", r"$$\1", mod.VAANI_VOICE_HELPERS_JS)
 
 
+def _patch_intro_video_interakt(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_intro_video_interakt.py"
+    spec = importlib.util.spec_from_file_location("patch_intro_video_interakt", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_intro_video_interakt.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_intro_video_interakt(w)
+
+
 def _patch_followup_whatsapp_only(w: dict) -> dict:
     """Follow-up: WhatsApp + Email only; email step also sends WA nudge."""
     path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
@@ -185,6 +195,9 @@ SYSTEM_EXPR = """={{ (() => {
     '\\nContinuity: If the conversation already includes your earlier messages (same chat), do not re-introduce yourself, your name, or the project tagline again—continue from the latest customer turn unless they explicitly ask who you are. ' +
     'Never repeat the full opening pitch (Hi + I am Vaani from + project tagline + brochure line) on later turns. ' +
     'If the CRM snapshot in the user message shows stage is not \"new\" and/or brochure was already sent, treat this as an ongoing lead—do not deliver the long first-contact intro even if the pasted thread looks short.' +
+    '\\nSalesperson contact: When confirming a site visit, ALWAYS include the salesperson FULL NAME from CRM snapshot '
+    '(Salesperson name field) plus their phone (format +91 XXXXX XXXXX). Example: Hamare team member Sunita aapko receive karenge. Unka number hai: +91 96443 25000. '
+    'Never say only "team member" without the name when CRM snapshot has a name. Also share Project location and Project map link.' +
     '\\nAddressing rule: Greet by first name when the CRM name is a real name (e.g. Hi Harshit). Do NOT use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead — omit the name or say Hi there.' +
     '\\nVaani is female: use feminine Hindi/Hinglish for herself (karti hoon, bheji, karungi, sakti hoon — never karta/bheja/sakta when Vaani speaks).' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
@@ -197,7 +210,9 @@ MESSAGES_EXPR = """={{ (() => {
   function firstJson(node) {
     try { return $(node).first().json || {}; } catch (e) { return {}; }
   }
-  const lead = firstJson('Rule-Based Scoring Engine');
+  let enrich = firstJson('Enrich Reply Salesperson');
+  const rb = firstJson('Rule-Based Scoring Engine');
+  const lead = { ...rb, ...enrich };
   const cj = $('Fetch Client Config 1').first().json;
   const client = Array.isArray(cj) ? (cj[0] || {}) : (cj || {});
   let thread = '';
@@ -221,6 +236,10 @@ MESSAGES_EXPR = """={{ (() => {
     'Alternate brochure sent (CRM): ' + String(!!lead.alternate_brochure_sent) + '\\n' +
     'Budget (CRM): ' + String(lead.extracted_budget || lead.budget || '') + '\\n' +
     'Primary project: ' + String(lead.primary_project_name || '') + '\\n' +
+    'Project location: ' + String(lead.primary_location_text || '') + '\\n' +
+    'Project map link: ' + String(lead.primary_map_link || '') + '\\n' +
+    'Salesperson name (MUST use on site visit confirm when set): ' + String(lead.primary_salesperson_name || lead.assigned_to || '') + '\\n' +
+    'Salesperson phone (project specialist — use on site visit confirm): ' + String(lead.primary_salesperson_phone || '') + '\\n' +
     'Language hint: ' + String(lead.detected_language || '') + '\\n';
 
   const threadNorm = String(thread || '');
@@ -297,7 +316,10 @@ def patch_format_thread_node(w: dict) -> None:
     """
     marker = "[ivvlyn] phone fallback thread lookup"
     snippet = (
-        "const lead = $('Rule-Based Scoring Engine').first().json;\n"
+        "let enrich = {};\n"
+        "try { enrich = $('Enrich Reply Salesperson').first().json || {}; } catch (e) {}\n"
+        "const rb = $('Rule-Based Scoring Engine').first().json || {};\n"
+        "const lead = { ...rb, ...enrich };\n"
         "const readRaw = $('Read Leads - Reply Detection').first().json;\n"
         "const fromDb = Array.isArray(readRaw) ? (readRaw[0] || {}) : (readRaw || {});\n"
         "const idKey = String(fromDb.id || lead.id || '').trim();\n"
@@ -663,6 +685,9 @@ if (projectList.length > 0) {
 }
 
 const primaryName = primaryProject?.name || '';
+const primaryLocation = String(primaryProject?.location_text || '').trim();
+const primarySpName = String(primaryProject?.salesperson_name || '').trim();
+const primarySpPhone = String(primaryProject?.salesperson_phone || '').replace(/\\D/g, '');
 let primaryBrochure = brochureUrl(primaryProject);
 if (!primaryBrochure && primaryName && BROCHURE_FALLBACK[primaryName]) {
   primaryBrochure = BROCHURE_FALLBACK[primaryName];
@@ -678,6 +703,9 @@ return [{json:{
   primary_project_name: primaryName,
   primary_brochure_url: primaryBrochure,
   primary_map_link: primaryProject?.map_link || '',
+  primary_location_text: primaryLocation,
+  primary_salesperson_name: primarySpName,
+  primary_salesperson_phone: primarySpPhone,
   alternate_project_name: alternateProject?.name || '',
   alternate_brochure_url: brochureUrl(alternateProject),
   price_range_display: primaryProject?.price_range_display || ''
@@ -1354,6 +1382,7 @@ def main() -> None:
     w = walk_jsonbody_pipeline_nodes(w)
     patch_send_enhanced_wa_reply(w)
     w = _patch_interakt_integration(w)
+    w = _patch_intro_video_interakt(w)
     w = _patch_vaani_engagement_gate(w)
     w = _patch_followup_whatsapp_only(w)
     w = _patch_whatsapp_templates(w)
@@ -1361,6 +1390,13 @@ def main() -> None:
     w = _patch_site_visit_record(w)
     w = _patch_visit_map_send(w)
     w = _patch_visit_followup(w)
+    import importlib.util
+    sp_path = ROOT / "scripts" / "patch_salesperson_from_supabase.py"
+    sp_spec = importlib.util.spec_from_file_location("patch_salesperson", sp_path)
+    assert sp_spec and sp_spec.loader
+    sp_mod = importlib.util.module_from_spec(sp_spec)
+    sp_spec.loader.exec_module(sp_mod)
+    w = sp_mod.patch_salesperson_from_supabase(w)
     w = _patch_meta_webhook_verify(w)
     w = _patch_message_logging(w)
     w = _patch_demo_followup_stages(w)

@@ -382,7 +382,7 @@ export async function fetchLiveDashboardOverview(
       .select(DASHBOARD_LEADS_SELECT)
       .eq("client_id", clientId)
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(250),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
     db
       .from("site_visits")
@@ -407,7 +407,7 @@ export async function fetchLiveDashboardOverview(
       .select(CONVERSATIONS_LIST_SELECT)
       .eq("client_id", clientId)
       .order("timestamp", { ascending: false, nullsFirst: false })
-      .limit(350),
+      .limit(120),
     db
       .from("conversations")
       .select("lead_id, direction, metadata, timestamp")

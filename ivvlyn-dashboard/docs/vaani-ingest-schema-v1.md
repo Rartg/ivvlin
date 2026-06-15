@@ -246,7 +246,11 @@ If referral metadata in Interakt/Meta payload confirms CTWA, use `source: "ctwa_
 POST https://<n8n-host>/webhook/interakt-inbound
 ```
 
-**n8n env:** `INTERAKT_API_KEY`, `INTERAKT_COUNTRY_CODE` (default `+91`), `MESSAGING_PROVIDER=interakt` (or `auto` when key is set).
+**Middleware (Option A):** n8n receives the single Interakt webhook, forwards the **raw payload** + `Interakt-Signature` header to Zoho (`ZOHO_INTERAKT_WEBHOOK_URL`, default `https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php`), then runs the Vaani path. CTWA / `vaani_managed` gate unchanged.
+
+**n8n env:** `INTERAKT_API_KEY`, `INTERAKT_COUNTRY_CODE` (default `+91`), `MESSAGING_PROVIDER=interakt` (or `auto` when key is set), `ZOHO_INTERAKT_WEBHOOK_URL`.
+
+**SSP Vaani WhatsApp display number (Supabase `clients.whatsapp_display_number`):** `919644329000` (+91 96443 29000). With Interakt, the live send/receive number is whichever WABA is connected in their Interakt account — must match this line after cutover.
 
 **New lead / first contact (Interakt webhook → n8n):**
 

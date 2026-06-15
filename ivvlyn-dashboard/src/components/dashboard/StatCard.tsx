@@ -50,13 +50,13 @@ export default function StatCard({ stat }: Props) {
   }, [target]);
 
   const className =
-    "block w-full rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-6 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50";
+    "block w-full min-w-0 rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-4 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50 sm:p-6";
 
   const body = (
     <>
       <p className="text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]">{stat.label}</p>
       <p
-        className="mt-2 text-[42px] font-light leading-none text-white"
+        className="mt-2 text-[32px] font-light leading-none text-white sm:text-[42px]"
         style={{ color: stat.valueColor ?? "#FFFFFF" }}
         suppressHydrationWarning
       >

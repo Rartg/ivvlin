@@ -83,7 +83,35 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
           </button>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 space-y-2 md:hidden">
+          {localVisits.length === 0 ? (
+            <div className="py-6 text-center text-[13px] text-[#666]">No upcoming site visits scheduled.</div>
+          ) : (
+            localVisits.map((visit) => (
+              <button
+                key={`${visit.leadName}-${visit.time}-mobile`}
+                type="button"
+                onClick={() => setSelectedVisit(visit)}
+                className="w-full rounded-lg border border-[#1A1A1A] bg-[#111] p-3 text-left transition-colors hover:border-[#333]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[13px] font-medium text-white">{visit.leadName}</p>
+                  <span
+                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[9px] uppercase tracking-[0.08em] ${statusClasses[visit.status]}`}
+                  >
+                    {statusLabel[visit.status]}
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] text-[#888]">{visit.project}</p>
+                <p className="mt-1 text-[11px] text-[#666]">
+                  {visit.time} · {visit.salesperson}
+                </p>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <div className="grid min-w-[640px] grid-cols-5 border-b border-[#1A1A1A] pb-2 text-[10px] uppercase tracking-[0.1em] text-[#444]">
             <p>Lead Name</p>
             <p>Project</p>
@@ -117,8 +145,8 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
       </motion.section>
 
       {showAddVisit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-[#252525] bg-[#111111] p-5">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 pb-safe sm:items-center sm:p-4">
+          <div className="w-full max-w-lg rounded-xl border border-[#252525] bg-[#111111] p-4 sm:p-5">
             <div className="flex items-center justify-between">
               <p className="text-[14px] font-medium text-white">Add Site Visit</p>
               <button type="button" onClick={() => setShowAddVisit(false)} className="text-[12px] text-[#777] hover:text-white">
@@ -139,8 +167,8 @@ export default function SiteVisitsTable({ visits, delay = 0 }: Props) {
       )}
 
       {selectedVisit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-xl rounded-xl border border-[#252525] bg-[#111111] p-5">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 pb-safe sm:items-center sm:p-4">
+          <div className="max-h-[min(88dvh,640px)] w-full max-w-xl overflow-y-auto rounded-xl border border-[#252525] bg-[#111111] p-4 sm:p-5">
             <div className="flex items-center justify-between">
               <p className="text-[15px] font-medium text-white">{selectedVisit.leadName}</p>
               <button type="button" onClick={() => setSelectedVisit(null)} className="text-[12px] text-[#777] hover:text-white">

@@ -9,6 +9,11 @@ Env vars (n8n docker / .env):
   INTERAKT_API_KEY          — from app.interakt.ai/settings/developer-setting
   INTERAKT_COUNTRY_CODE     — default +91
   MESSAGING_PROVIDER        — interakt | meta | auto (default auto: Interakt if key set)
+  ZOHO_INTERAKT_WEBHOOK_URL — existing Zoho Interakt hook (default bothooks placeholder)
+
+Interakt dashboard → single webhook URL → n8n middleware:
+  POST https://<n8n-host>/webhook/interakt-inbound
+  n8n forwards raw payload to Zoho, then Vaani path (CTWA gate unchanged).
 
 Applied by deploy-natural-vaani-reply.py after other patches.
 """
@@ -20,6 +25,48 @@ import uuid
 from copy import deepcopy
 
 MARKER = "[ivvlyn] interakt integration"
+ZOHO_MARKER = "[ivvlyn] interakt zoho forward v3"
+ZOHO_DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
+
+PREP_ZOHO_FORWARD_JS = rf"""// {ZOHO_MARKER}
+const raw = $('Webhook - Interakt Inbound').first().json || {{}};
+const headers = raw.headers || {{}};
+const sig = String(
+  headers['interakt-signature'] || headers['Interakt-Signature'] || headers['INTERAKT-SIGNATURE'] || ''
+).trim();
+const url = String($env.ZOHO_INTERAKT_WEBHOOK_URL || '{ZOHO_DEFAULT_URL}').trim();
+
+let body = raw.body;
+if (typeof body === 'string' && body.trim()) {{
+  try {{ body = JSON.parse(body); }} catch (e) {{ body = {{ payload: body }}; }}
+}} else if (body === undefined || body === null || body === '') {{
+  body = raw;
+}}
+
+return [{{ json: {{ zoho_url: url, zoho_body: body, interakt_signature: sig }} }}];
+"""
+
+ZOHO_FORWARD_HTTP_JS = rf"""// {ZOHO_MARKER} http
+const prep = $input.first().json || {{}};
+const url = String(prep.zoho_url || '').trim();
+const body = prep.zoho_body || {{}};
+const sig = String(prep.interakt_signature || '').trim();
+if (!url) throw new Error('zoho_forward_missing_url');
+
+const out = await this.helpers.httpRequest({{
+  method: 'POST',
+  url,
+  headers: {{
+    'Content-Type': 'application/json',
+    'Interakt-Signature': sig,
+  }},
+  body,
+  json: true,
+  timeout: 15000,
+}});
+
+return [{{ json: {{ ...out, zoho_forward_ok: true, zoho_url: url }} }}];
+"""
 
 PARSE_INTERAKT_JS = r"""const raw = $input.first()?.json || {};
 const body = raw.body || raw;
@@ -215,6 +262,9 @@ return [{ json: {
 PREP_NEW_JS = (
     INBOUND_EVENT_HELPER
     + r"""
+const routed = (() => {
+  try { return $('Vaani Engagement Router').first().json || {}; } catch (e) { return {}; }
+})();
 const isIG = ev.channel.startsWith('instagram');
 const isFB = ev.channel.startsWith('facebook');
 const isWA = ev.channel === 'whatsapp';
@@ -224,8 +274,9 @@ if (isWA) {
   if (d.length === 10) d = '91' + d;
   phone = d;
 }
-const src = ev.source || (isWA ? 'interakt_inbound' : 'meta_router');
-const displayName = ev.name || (isWA ? 'WhatsApp Lead' : 'Social Media Lead');
+const src = routed.source || ev.source || (isWA ? 'interakt_inbound' : 'meta_router');
+const displayName = ev.name || routed.name || (isWA ? 'WhatsApp Lead' : 'Social Media Lead');
+const project = routed.primary_project_name || ev.ad_project || '';
 return [{ json: {
   channel: ev.channel,
   senderId: ev.sid,
@@ -240,8 +291,10 @@ return [{ json: {
   facebook_psid: isFB ? ev.sid : '',
   preferred_channel: ev.channel,
   comment_id: ev.extra?.comment_id || '',
-  primary_project_name: ev.ad_project || '',
-  property_interest: ev.ad_project || '',
+  primary_project_name: project,
+  property_interest: project,
+  ad_project: project,
+  ctwa_matched: !!routed.ctwa_matched,
   messaging_provider: ev.messaging_provider || '',
 } }];
 """
@@ -301,7 +354,7 @@ INTERAKT_LEAD_CAPTURE_BODY = (
     "    return { countryCode: cc, phoneNumber: local, type: 'Template', "
     "      template: { name: tpl, languageCode: String($env.INTERAKT_TEMPLATE_LANG || 'en').trim(), bodyValues: [msg.substring(0, 900)] } }; "
     "  } "
-    "  return { countryCode: cc, phoneNumber: local, type: 'Text', message: msg.substring(0, 4096) }; "
+    "  return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; "
     "} "
     "var inner = {}; inner.body = msg; "
     "var to = digits; "
@@ -335,7 +388,7 @@ INTERAKT_REPLY_BODY = (
     "  var local = digits; "
     "  var ccDigits = cc.replace(/\\D/g, ''); "
     "  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
-    "  return { countryCode: cc, phoneNumber: local, type: 'Text', message: msg }; "
+    "  return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg } }; "
     "} "
     "var inner = {}; inner.body = msg; "
     "var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; "
@@ -391,6 +444,95 @@ def _set_js(w: dict, name: str, js: str) -> bool:
     return True
 
 
+def _ensure_prep_zoho_node(w: dict, wh_pos: list) -> None:
+    prep_name = "Prep Zoho Forward"
+    px, py = wh_pos[0] + 90, wh_pos[1] - 200
+    existing = _node_by_name(w, prep_name)
+    if existing:
+        existing.setdefault("parameters", {})["jsCode"] = PREP_ZOHO_FORWARD_JS
+        return
+    w.setdefault("nodes", []).append(
+        {
+            "parameters": {"jsCode": PREP_ZOHO_FORWARD_JS},
+            "id": str(uuid.uuid4()),
+            "name": prep_name,
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [px, py],
+        }
+    )
+
+
+def _ensure_zoho_forward_node(w: dict) -> None:
+    """Parallel forward of raw Interakt payload to legacy Zoho webhook (Option A middleware)."""
+    wh = _node_by_name(w, "Webhook - Interakt Inbound")
+    if not wh:
+        return
+
+    pos = wh.get("position") or [-912, 7400]
+    _ensure_prep_zoho_node(w, pos)
+
+    node_name = "Forward to Zoho"
+    existing = _node_by_name(w, node_name)
+    zx, zy = pos[0] + 180, pos[1] - 200
+
+    if existing:
+        existing["type"] = "n8n-nodes-base.code"
+        existing["typeVersion"] = 2
+        existing["parameters"] = {"jsCode": ZOHO_FORWARD_HTTP_JS}
+        existing["onError"] = "continueRegularOutput"
+        existing["position"] = [zx, zy]
+    else:
+        w.setdefault("nodes", []).append(
+            {
+                "parameters": {"jsCode": ZOHO_FORWARD_HTTP_JS},
+                "id": str(uuid.uuid4()),
+                "name": node_name,
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [zx, zy],
+                "onError": "continueRegularOutput",
+            }
+        )
+
+    con = w.setdefault("connections", {})
+    wh_out = con.setdefault("Webhook - Interakt Inbound", {}).setdefault("main", [[]])[0]
+    wh_out[:] = [
+        e
+        for e in wh_out
+        if isinstance(e, dict) and e.get("node") not in ("Forward to Zoho",)
+    ]
+    targets = {e.get("node") for e in wh_out if isinstance(e, dict)}
+    if "Prep Zoho Forward" not in targets:
+        wh_out.insert(0, {"node": "Prep Zoho Forward", "type": "main", "index": 0})
+    if "Parse Interakt Inbound" not in targets:
+        wh_out.append({"node": "Parse Interakt Inbound", "type": "main", "index": 0})
+
+    con["Prep Zoho Forward"] = {
+        "main": [[{"node": "Forward to Zoho", "type": "main", "index": 0}]]
+    }
+
+    note = _node_by_name(w, "📲 Interakt Setup")
+    if note:
+        content = (note.get("parameters") or {}).get("content") or ""
+        if ZOHO_MARKER not in content:
+            note["parameters"]["content"] = (
+                f"📲 INTERAKT MIDDLEWARE {MARKER}\n\n"
+                f"{ZOHO_MARKER}\n\n"
+                "Interakt → paste ONE webhook URL:\n"
+                "  https://n8n.ivvlin.com/webhook/interakt-inbound\n\n"
+                "n8n branches:\n"
+                "  1) Forward raw payload → Zoho (ZOHO_INTERAKT_WEBHOOK_URL)\n"
+                "  2) Parse → CTWA gate → Vaani (existing leads + CTWA only)\n\n"
+                "Env: INTERAKT_API_KEY, INTERAKT_COUNTRY_CODE (+91),\n"
+                "  MESSAGING_PROVIDER=interakt,\n"
+                f"  ZOHO_INTERAKT_WEBHOOK_URL (default {ZOHO_DEFAULT_URL})\n\n"
+                "Outbound: Interakt /v1/public/message/ when key is set."
+            )
+            note["parameters"]["height"] = 300
+            note["parameters"]["width"] = 440
+
+
 def _ensure_interakt_nodes(w: dict) -> None:
     if _node_by_name(w, "Webhook - Interakt Inbound"):
         return
@@ -410,7 +552,7 @@ def _ensure_interakt_nodes(w: dict) -> None:
                     "httpMethod": "POST",
                     "path": "interakt-inbound",
                     "responseMode": "responseNode",
-                    "options": {},
+                    "options": {"rawBody": True},
                 },
                 "id": wh_id,
                 "name": "Webhook - Interakt Inbound",
@@ -476,15 +618,20 @@ def _ensure_interakt_nodes(w: dict) -> None:
             {
                 "parameters": {
                     "content": (
-                        f"📲 INTERAKT INBOUND {MARKER}\n\n"
-                        "Paste in Interakt → Settings → Developer → Webhook URL:\n"
+                        f"📲 INTERAKT MIDDLEWARE {MARKER}\n\n"
+                        f"{ZOHO_MARKER}\n\n"
+                        "Interakt → paste ONE webhook URL:\n"
                         "  https://n8n.ivvlin.com/webhook/interakt-inbound\n\n"
-                        "Env: INTERAKT_API_KEY, INTERAKT_COUNTRY_CODE (+91), MESSAGING_PROVIDER=interakt\n\n"
-                        "Flow: message_received → CTWA detect → same router as Meta WhatsApp.\n"
-                        "Outbound: Send WA nodes use Interakt /v1/public/message/ when key is set."
+                        "n8n branches:\n"
+                        "  1) Forward raw payload → Zoho (ZOHO_INTERAKT_WEBHOOK_URL)\n"
+                        "  2) Parse → CTWA gate → Vaani (existing leads + CTWA only)\n\n"
+                        "Env: INTERAKT_API_KEY, INTERAKT_COUNTRY_CODE (+91),\n"
+                        "  MESSAGING_PROVIDER=interakt,\n"
+                        f"  ZOHO_INTERAKT_WEBHOOK_URL (default {ZOHO_DEFAULT_URL})\n\n"
+                        "Outbound: Interakt /v1/public/message/ when key is set."
                     ),
-                    "height": 220,
-                    "width": 420,
+                    "height": 300,
+                    "width": 440,
                 },
                 "id": note_id,
                 "name": "📲 Interakt Setup",
@@ -497,7 +644,12 @@ def _ensure_interakt_nodes(w: dict) -> None:
 
     con = w.setdefault("connections", {})
     con["Webhook - Interakt Inbound"] = {
-        "main": [[{"node": "Parse Interakt Inbound", "type": "main", "index": 0}]]
+        "main": [
+            [
+                {"node": "Forward to Zoho", "type": "main", "index": 0},
+                {"node": "Parse Interakt Inbound", "type": "main", "index": 0},
+            ]
+        ]
     }
     con["Parse Interakt Inbound"] = {
         "main": [
@@ -549,6 +701,11 @@ def _patch_send_node(w: dict, name: str, url_expr: str, auth_expr: str, body_exp
 def patch_interakt_integration(w: dict) -> dict:
     """Idempotent Interakt inbound + outbound patches."""
     _ensure_interakt_nodes(w)
+    _ensure_zoho_forward_node(w)
+
+    wh = _node_by_name(w, "Webhook - Interakt Inbound")
+    if wh:
+        wh.setdefault("parameters", {}).setdefault("options", {})["rawBody"] = True
 
     parse_node = _node_by_name(w, "Parse Interakt Inbound")
     if parse_node and MARKER not in (parse_node.get("parameters") or {}).get("jsCode", ""):
@@ -561,13 +718,8 @@ def patch_interakt_integration(w: dict) -> dict:
     _set_js(w, "Prep Existing Payload", PREP_EXISTING_JS)
     _set_js(w, "Prep New Lead Payload", PREP_NEW_JS)
 
-    _patch_send_node(
-        w,
-        "Send WhatsApp to Lead",
-        INTERAKT_SEND_URL_EXPR,
-        INTERAKT_AUTH_EXPR,
-        INTERAKT_LEAD_CAPTURE_BODY,
-    )
+    # Send WhatsApp to Lead: welcome path patched by patch_whatsapp_templates._patch_welcome_send
+    # (must read Prepare WA Request after intro video — not $json from Graph response).
     _patch_send_node(
         w,
         "Send Enhanced WA Reply",
