@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
+import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { Channel } from "@/lib/types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,12 +26,27 @@ export type N8nMessageRow = {
   channel?: string | null;
 };
 
+/** Short label for outbound bubbles (Vaani vs Interakt chatbot vs agent). */
+export function messageSenderLabel(
+  senderType: string | null | undefined,
+  direction: "inbound" | "outbound",
+): string | null {
+  if (direction === "inbound") return null;
+  const st = String(senderType || "").toLowerCase();
+  if (st === "vaani_ai" || st === "automated") return "Vaani";
+  if (st === "interakt_bot" || st === "chatbot" || st === "bot" || st === "automation") return "Chatbot";
+  if (st === "agent" || st === "human" || st === "vaani_human") return "Agent";
+  return null;
+}
+
 export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): ThreadMessage {
   const dir = String(row.direction || "").toLowerCase();
   const direction: "inbound" | "outbound" =
     dir === "outbound" || dir === "out" ? "outbound" : "inbound";
   const st = String(row.sender_type || "").toLowerCase();
-  const isAuto = direction === "outbound" && (st === "vaani_ai" || st === "automated");
+  const isAuto =
+    direction === "outbound" &&
+    (st === "vaani_ai" || st === "automated" || st === "interakt_bot" || st === "chatbot" || st === "bot");
   const created = row.created_at || new Date().toISOString();
   const body = String(row.message_body || "").trim();
   const id = row.id
@@ -42,6 +58,7 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
     direction,
     message: body || "(empty)",
     is_automated: isAuto,
+    sender_type: row.sender_type ?? null,
     channel: ((row.channel as Channel) || "whatsapp") as Channel,
     status: null,
     lifecycle_state: undefined,
@@ -63,6 +80,42 @@ export async function fetchN8nMessagesForLeadKeys(
     .limit(250);
   if (error) return [];
   return (data ?? []) as N8nMessageRow[];
+}
+
+export type LatestN8nPreview = { preview: string; created_at: string };
+
+/** Latest n8n message snippet per text lead_id (one query per uuid — avoids global limit starvation). */
+export async function fetchLatestN8nPreviewsByLeadUuid(
+  db: SupabaseClient,
+  pairs: Array<{ uuid: string; textLeadId: string }>,
+): Promise<Map<string, LatestN8nPreview>> {
+  const uuids = messageTableLeadUuidKeys(pairs.map((p) => p.uuid));
+  if (!uuids.length) return new Map();
+
+  const uuidToText = new Map(
+    pairs.filter((p) => UUID_RE.test(p.uuid.trim())).map((p) => [p.uuid.trim(), p.textLeadId]),
+  );
+  const out = new Map<string, LatestN8nPreview>();
+
+  await Promise.all(
+    uuids.map(async (uuid) => {
+      const { data, error } = await db
+        .from("messages")
+        .select("lead_id, message_body, created_at")
+        .eq("lead_id", uuid)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (error || !data?.[0]) return;
+      const row = data[0] as { lead_id?: string; message_body?: string | null; created_at?: string | null };
+      const textLeadId = uuidToText.get(String(row.lead_id || uuid));
+      if (!textLeadId) return;
+      const preview = inboxPreviewText(String(row.message_body || ""));
+      if (!preview) return;
+      out.set(textLeadId, { preview, created_at: row.created_at || "" });
+    }),
+  );
+
+  return out;
 }
 
 export function mergeThreadMessagesByTime(a: ThreadMessage[], b: ThreadMessage[]): ThreadMessage[] {

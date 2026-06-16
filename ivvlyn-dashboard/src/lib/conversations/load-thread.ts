@@ -36,13 +36,12 @@ export async function loadMergedThreadForLead(
     .filter((r) => !isInternalInboxMarker(r))
     .map((r) => rowToThreadMessage(r));
 
-  if (svc) {
-    const lrTyped = leadRes.data as { id?: string; lead_id?: string } | null;
-    const mergeKeys = [leadId, lrTyped?.id].filter(Boolean) as string[];
-    const n8nRows = await fetchN8nMessagesForLeadKeys(svc, mergeKeys);
-    const n8nThread = n8nRows.map((r, i) => n8nMessageToThreadMessage(r, i));
-    threadMessages = mergeThreadMessagesByTime(threadMessages, n8nThread);
-  }
+  const lrTyped = leadRes.data as { id?: string; lead_id?: string } | null;
+  const mergeKeys = [leadId, lrTyped?.id].filter(Boolean) as string[];
+  const db = svc ?? supabase;
+  const n8nRows = await fetchN8nMessagesForLeadKeys(db, mergeKeys);
+  const n8nThread = n8nRows.map((r, i) => n8nMessageToThreadMessage(r, i));
+  threadMessages = mergeThreadMessagesByTime(threadMessages, n8nThread);
 
   return threadMessages;
 }

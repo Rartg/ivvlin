@@ -199,6 +199,44 @@ CLAUDE_WA_URGENT_PROMPT = (
     + "return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
 )
 
+
+def _claude_followup_messages_expr(task_prompt: str) -> str:
+    """Build a valid n8n messages= expression (toDisplayFirstName + json.dumps rules)."""
+    return (
+        "={{ (() => { "
+        + VAANI_VOICE_HELPERS_JS
+        + "const lead = $('Route By Action').item.json; "
+        + "const displayName = toDisplayFirstName(lead.name) || 'there (omit placeholder names)'; "
+        + "const prompt = "
+        + "`FOLLOW-UP CONTEXT:\\nLead first name: ${displayName}\\nInterest: ${lead.bhk_preference || 'property'} in "
+        + "${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: "
+        + "${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\n"
+        + task_prompt
+        + "` + "
+        + json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)
+        + "; "
+        + "return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+    )
+
+
+CLAUDE_PROPERTIES_PROMPT = _claude_followup_messages_expr(
+    "Write a WhatsApp property follow-up 130-150 words. Mention 2 specific properties with details. "
+    "Create urgency. End with weekend site visit offer. Use 4-6 emojis naturally. "
+    "Sound like a real person, not a bot. Return ONLY the message."
+)
+
+CLAUDE_SOCIAL_PROOF_PROMPT = _claude_followup_messages_expr(
+    "Write a WhatsApp social proof message 120-140 words. Share a specific success story with client "
+    "testimonial. Make it relatable and inspiring. Soft call-to-action for private showing. "
+    "Use 3-5 emojis naturally. Sound like sharing a friend's success story. Return ONLY the message."
+)
+
+CLAUDE_BREAKUP_PROMPT = _claude_followup_messages_expr(
+    "Write a warm goodbye message under 80 words. Tone: Understanding friend, zero pressure. "
+    "We understand they might be busy, no hard feelings, we're here whenever ready. "
+    "Include 2-3 emojis. Sound human and caring, NOT salesy. Return ONLY the message."
+)
+
 SMS_TO_WA_RENAMES = {
     "SMS Enabled Check": "WA Enabled Check - Urgent",
     "Claude - SMS Urgent": "Claude - WhatsApp Urgent",
@@ -493,46 +531,22 @@ def _patch_claude_whatsapp_urgent(w: dict) -> None:
 
 
 def _patch_followup_claude_prompts(w: dict) -> None:
-    """Append Vaani female voice + real first-name rules to follow-up Claude nodes."""
-    nodes = (
-        "Claude - Properties Message",
-        "Claude - Social Proof",
-        "Claude - Breakup Message",
-    )
+    """Set valid n8n expressions on follow-up Claude nodes (avoid broken string surgery)."""
+    node_exprs = {
+        "Claude - Properties Message": CLAUDE_PROPERTIES_PROMPT,
+        "Claude - Social Proof": CLAUDE_SOCIAL_PROOF_PROMPT,
+        "Claude - Breakup Message": CLAUDE_BREAKUP_PROMPT,
+    }
     for n in w.get("nodes", []):
-        if n.get("name") not in nodes:
+        name = n.get("name")
+        if name not in node_exprs:
             continue
         params = (n.get("parameters") or {}).get("bodyParameters", {}).get("parameters") or []
         for bp in params:
             if bp.get("name") != "messages":
                 continue
-            val = bp.get("value") or ""
-            if VOICE_MARKER in val:
-                continue
-            rules = VAANI_FOLLOWUP_PROMPT_RULES.replace('"', '\\"')
-            if "Return ONLY the message." in val:
-                bp["value"] = val.replace(
-                    "Return ONLY the message.",
-                    "Return ONLY the message." + rules + f' // {VOICE_MARKER}',
-                    1,
-                )
-            elif "Return ONLY message." in val:
-                bp["value"] = val.replace(
-                    "Return ONLY message.",
-                    "Return ONLY message." + rules + f' // {VOICE_MARKER}',
-                    1,
-                )
-            else:
-                bp["value"] = val + rules + f' // {VOICE_MARKER}'
-            # Prefer first name in context, not raw CRM placeholder
-            bp["value"] = bp["value"].replace(
-                "Lead: ${lead.name}",
-                "Lead first name: ${(lead.name || '').trim().split(/\\\\s+/)[0] || 'there'} (skip if Followup/Test placeholder)",
-            )
-            bp["value"] = bp["value"].replace(
-                "Lead: ${$('Route By Action').item.json.name}",
-                "Lead first name: use real first name only; never Followup/Test/Mr.",
-            )
+            bp["value"] = node_exprs[name]
+            break
 
 
 def _patch_send_whatsapp_urgent(w: dict) -> None:

@@ -113,6 +113,17 @@ def _patch_message_logging(w: dict) -> dict:
     return mod.patch_message_logging(w)
 
 
+def _patch_interakt_message_logging(w: dict) -> dict:
+    """Log Interakt chatbot + customer webhooks to Supabase messages (full thread)."""
+    path = ROOT / "scripts" / "patch_interakt_message_logging.py"
+    spec = importlib.util.spec_from_file_location("patch_interakt_message_logging", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_interakt_message_logging.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_interakt_message_logging(w)
+
+
 def _patch_site_visit_record(w: dict) -> dict:
     path = ROOT / "scripts" / "patch_site_visit_record.py"
     spec = importlib.util.spec_from_file_location("patch_site_visit_record", path)
@@ -1399,6 +1410,7 @@ def main() -> None:
     w = sp_mod.patch_salesperson_from_supabase(w)
     w = _patch_meta_webhook_verify(w)
     w = _patch_message_logging(w)
+    w = _patch_interakt_message_logging(w)
     w = _patch_demo_followup_stages(w)
     w = _patch_notify_graph_http(w)
     slim = strip_for_put(w)

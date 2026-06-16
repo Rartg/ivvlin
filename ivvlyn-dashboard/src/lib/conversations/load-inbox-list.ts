@@ -2,8 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Channel } from "@/lib/types";
 import type { TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
-import { messageTableLeadUuidKeys } from "@/lib/conversations/n8n-messages";
-import { isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
+import { fetchLatestN8nPreviewsByLeadUuid } from "@/lib/conversations/n8n-messages";
+import {
+  conversationTimeIso,
+  inboxPreviewFromRow,
+  type ConversationRowInput,
+} from "@/lib/conversations/thread-map";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export type InboxListItem = {
@@ -75,34 +79,19 @@ function mapLeadToItem(l: LeadRow, overrides?: Partial<InboxListItem>): InboxLis
   };
 }
 
-/** Targeted n8n preview backfill for list rows missing preview (max 25 leads). */
-async function backfillN8nPreviews(items: InboxListItem[]): Promise<InboxListItem[]> {
-  const svc = createServiceRoleClient();
-  if (!svc) return items;
+/** Backfill previews from n8n `messages` — always prefer the latest row when newer. */
+async function backfillN8nPreviews(
+  items: InboxListItem[],
+  supabase: SupabaseClient,
+): Promise<InboxListItem[]> {
+  const withUuid = items.filter((i) => i.lead_uuid);
+  if (!withUuid.length) return items;
 
-  const need = items.filter((i) => !i.preview?.trim() && i.lead_uuid).slice(0, 25);
-  const uuids = messageTableLeadUuidKeys(need.map((i) => i.lead_uuid!));
-  if (!uuids.length) return items;
-
-  const { data: msgData } = await svc
-    .from("messages")
-    .select("lead_id, message_body, created_at")
-    .in("lead_id", uuids)
-    .order("created_at", { ascending: false })
-    .limit(uuids.length * 3);
-
-  const uuidToText = new Map(need.map((i) => [i.lead_uuid!, i.lead_id]));
-  const latestByLead = new Map<string, { preview: string; created_at: string }>();
-
-  for (const m of msgData ?? []) {
-    const row = m as { lead_id: string; message_body: string | null; created_at: string | null };
-    const textLeadId = uuidToText.get(String(row.lead_id || ""));
-    if (!textLeadId) continue;
-    if (latestByLead.has(textLeadId)) continue;
-    const preview = (row.message_body || "").trim();
-    if (!preview) continue;
-    latestByLead.set(textLeadId, { preview, created_at: row.created_at || "" });
-  }
+  const db = createServiceRoleClient() ?? supabase;
+  const latestByLead = await fetchLatestN8nPreviewsByLeadUuid(
+    db,
+    withUuid.map((i) => ({ uuid: i.lead_uuid!, textLeadId: i.lead_id })),
+  );
 
   if (!latestByLead.size) return items;
 
@@ -112,10 +101,8 @@ async function backfillN8nPreviews(items: InboxListItem[]): Promise<InboxListIte
       if (!hit) return row;
       const hitTime = new Date(hit.created_at).getTime();
       const rowTime = new Date(row.created_at).getTime();
-      if (!row.preview || hitTime >= rowTime) {
-        return { ...row, preview: hit.preview, created_at: hit.created_at || row.created_at };
-      }
-      return row;
+      if (row.preview?.trim() && hitTime < rowTime) return row;
+      return { ...row, preview: hit.preview, created_at: hit.created_at || row.created_at };
     })
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
@@ -136,16 +123,19 @@ export async function fetchInboxList(
       .select(CONVERSATIONS_LIST_SELECT)
       .eq("client_id", clientId)
       .order("timestamp", { ascending: false, nullsFirst: false })
-      .limit(120),
+      .limit(400),
   ]);
 
   const team = (teamRes.data ?? []) as TeamMember[];
   const convTyped = (convRes.data ?? []) as Array<{
     lead_id: string | null;
     content?: string | null;
+    message?: string | null;
     timestamp?: string | null;
     channel: Channel;
     conversation_status?: string | null;
+    metadata?: Record<string, unknown> | null;
+    direction?: string | null;
   }>;
 
   const latestByLead = new Map<
@@ -157,10 +147,24 @@ export async function fetchInboxList(
   for (const c of convTyped) {
     if (!c.lead_id) continue;
     if (latestByLead.has(c.lead_id)) continue;
-    if (isInternalInboxMarker(c as unknown as ConversationRowInput)) continue;
+
+    const row: ConversationRowInput = {
+      id: c.lead_id,
+      content: c.content,
+      message: c.message,
+      timestamp: c.timestamp,
+      channel: c.channel,
+      metadata: c.metadata ?? null,
+      conversation_status: c.conversation_status ?? null,
+      direction: c.direction ?? null,
+    };
+
+    const preview = inboxPreviewFromRow(row);
+    if (!preview) continue;
+
     latestByLead.set(c.lead_id, {
-      preview: typeof c.content === "string" ? c.content : null,
-      created_at: c.timestamp ?? new Date(0).toISOString(),
+      preview,
+      created_at: conversationTimeIso(row),
       channel: c.channel,
       conversation_status: c.conversation_status ?? null,
     });
@@ -179,7 +183,7 @@ export async function fetchInboxList(
 
   const leadMetaById = new Map(leadRows.map((l) => [l.lead_id, l]));
 
-  let items: InboxListItem[] = Array.from(latestByLead.entries())
+  let convItems: InboxListItem[] = Array.from(latestByLead.entries())
     .map(([leadId, latest]) => {
       const l = leadMetaById.get(leadId);
       const resolved =
@@ -214,18 +218,38 @@ export async function fetchInboxList(
         channel: latest.channel,
         latest_conversation_status: resolved ? "resolved" : latest.conversation_status,
       });
-    })
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    });
 
-  if (items.length === 0) {
-    const { data: recentLeadRows } = await supabase
-      .from("leads")
-      .select(`${LEAD_SELECT}, created_at`)
-      .eq("client_id", clientId)
-      .order("created_at", { ascending: false })
-      .limit(30);
-    items = ((recentLeadRows ?? []) as LeadRow[]).map((l) => mapLeadToItem(l));
+  const convByLeadId = new Map(convItems.map((i) => [i.lead_id, i]));
+
+  const { data: recentLeadRows } = await supabase
+    .from("leads")
+    .select(`${LEAD_SELECT}, created_at`)
+    .eq("client_id", clientId)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  let items: InboxListItem[] = ((recentLeadRows ?? []) as LeadRow[]).map((l) => {
+    const convHit = convByLeadId.get(l.lead_id);
+    if (convHit) {
+      return {
+        ...mapLeadToItem(l),
+        preview: convHit.preview,
+        created_at: convHit.created_at,
+        channel: convHit.channel,
+        latest_conversation_status: convHit.latest_conversation_status,
+      };
+    }
+    return mapLeadToItem(l);
+  });
+
+  for (const ci of convItems) {
+    if (!items.some((i) => i.lead_id === ci.lead_id)) {
+      items.push(ci);
+    }
   }
+
+  items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   const deepLinkPromise =
     activeLeadId && !items.some((i) => i.lead_id === activeLeadId)
@@ -237,15 +261,19 @@ export async function fetchInboxList(
           .maybeSingle()
       : Promise.resolve({ data: null });
 
-  const [withPreviews, deepLinkRes] = await Promise.all([backfillN8nPreviews(items), deepLinkPromise]);
+  const [withPreviews, deepLinkRes] = await Promise.all([
+    backfillN8nPreviews(items, supabase),
+    deepLinkPromise,
+  ]);
 
   items = withPreviews;
   const deep = deepLinkRes.data as LeadRow | null;
-  if (deep) {
+  if (deep && !items.some((i) => i.lead_id === deep.lead_id)) {
     items = [
       mapLeadToItem(deep, { created_at: deep.last_customer_message_at ?? deep.created_at }),
       ...items,
     ];
+    items = await backfillN8nPreviews(items, supabase);
   }
 
   const resolvedActiveLeadId = activeLeadId ?? items[0]?.lead_id ?? null;

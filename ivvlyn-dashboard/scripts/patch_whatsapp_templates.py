@@ -285,14 +285,8 @@ def _patch_welcome_send(w: dict) -> None:
         + "if (!tplName) throw new Error('wa_welcome_template_missing'); "
         + "return ivvMetaTemplate(to, tplName, tplLang, params); "
     )
-    for n in w.get("nodes", []):
-        if n.get("name") != "Send WhatsApp to Lead":
-            continue
-        p = n.setdefault("parameters", {})
-        p["jsonBody"] = body
-        # Keep existing url/auth from lead_capture patch (Clean Client Config) — only override if still broken
-        return
-    raise SystemExit("Send WhatsApp to Lead not found")
+    # Must set Interakt URL + Basic auth when INTERAKT_API_KEY is set (lead-capture patch leaves Meta Graph).
+    _patch_send_node(w, "Send WhatsApp to Lead", body, client_node="Clean Client Config")
 
 
 def _patch_claude_prompts_json_hint(w: dict) -> None:

@@ -20,22 +20,42 @@ import re
 import sys
 from pathlib import Path
 
-# Dynamic Graph endpoint + Bearer from Supabase clients row (same as Send WA)
-GRAPH_MESSAGES_URL = (
-    "={{ 'https://graph.facebook.com/v18.0/' + (function(){ "
-    "var j = $('Fetch Client Config 1').first().json; "
-    "var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
-    "return String(c.whatsapp_phone_id || '').trim(); "
-    "})() + '/messages' }}"
+# Dynamic endpoint: Interakt when INTERAKT_API_KEY set, else Graph API
+USE_INTERAKT_JS = (
+    "(function(){ "
+    "var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); "
+    "var iKey = String($env.INTERAKT_API_KEY || '').trim(); "
+    "if (prov === 'meta') return false; "
+    "if (prov === 'interakt') return !!iKey; "
+    "return !!iKey; "
+    "})()"
 )
 
-AUTH_BEARER = (
+MESSAGES_URL = (
     "={{ (function(){ "
+    f"if ({USE_INTERAKT_JS}) return 'https://api.interakt.ai/v1/public/message/'; "
     "var j = $('Fetch Client Config 1').first().json; "
     "var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
-    "return 'Bearer ' + String(c.whatsapp_access_token || '').replace(/[\\r\\n\\t ]+/g, ''); "
+    "var id = String(c.whatsapp_phone_id || '').trim(); "
+    "if (!id) { try { id = String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim(); } catch (e) {} } "
+    "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
     "})() }}"
 )
+
+AUTH_HEADER = (
+    "={{ (function(){ "
+    f"if ({USE_INTERAKT_JS}) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); "
+    "var j = $('Fetch Client Config 1').first().json; "
+    "var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
+    "var t = String(c.whatsapp_access_token || '').replace(/[\\r\\n\\t ]+/g, ''); "
+    "if (!t) { try { t = String($('Clean Client Config').first().json.whatsapp_access_token || '').replace(/[\\r\\n\\t ]+/g, ''); } catch (e) {} } "
+    "return 'Bearer ' + t; "
+    "})() }}"
+)
+
+# Back-compat alias
+GRAPH_MESSAGES_URL = MESSAGES_URL
+AUTH_BEARER = AUTH_HEADER
 
 
 def _wrap(body_expr: str) -> str:
@@ -54,14 +74,23 @@ def _wrap(body_expr: str) -> str:
         "return t; "
         "} "
         f"var body = {body_expr}; "
+        f"var useInterakt = {USE_INTERAKT_JS}; "
+        "var to = __salesTo(); "
+        "if (!to) throw new Error('notify_missing_sales_phone'); "
+        "if (useInterakt) { "
+        "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
+        "  var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); "
+        "  var ccDigits = ccNorm.replace(/\\D/g, ''); "
+        "  var local = to; "
+        "  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
+        "  return JSON.stringify({ countryCode: ccNorm, phoneNumber: local, type: 'Text', "
+        "data: { message: String(body || '').substring(0, 4096) } }); "
+        "} "
         "var inner = {}; inner.body = body; "
-        "var o = {}; o.messaging_product = 'whatsapp'; o.to = __salesTo(); o.type = 'text'; o.text = inner; "
+        "var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'text'; o.text = inner; "
         "return JSON.stringify(o); "
         "})() }}"
     )
-
-
-# Exact n8n node name -> inner JS expression for `var body = ...`
 NOTIFY_BODY_INNER: dict[str, str] = {
     "Notify Salesperson - Properties1": (
         "'🏠 ' + $('Route By Intent').item.json.name + "
@@ -145,10 +174,34 @@ NOTIFY_BODY_INNER: dict[str, str] = {
     ),
 }
 
+WELCOME_NOTIFY_JSON_BODY = (
+    "={{ (function(){ "
+    f"var useInterakt = {USE_INTERAKT_JS}; "
+    "var toRaw = String($('Get Assigned Salesperson').first().json.salesperson_phone || '').replace(/\\D/g, ''); "
+    "var to = toRaw; "
+    "if (to.length === 10) to = '91' + to; "
+    "var body = String($json.alert_message || ('🔔 New lead — ' + "
+    "($('Normalize Lead Data').first().json.name || 'Lead') + ' | Phone: ' + "
+    "($('Normalize Lead Data').first().json.phone || '') + ' | ID: ' + "
+    "($('Normalize Lead Data').first().json.lead_id || '') + ' | Source: ' + "
+    "($('Normalize Lead Data').first().json.source || ''))).substring(0, 4096); "
+    "if (useInterakt) { "
+    "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
+    "  var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); "
+    "  var ccDigits = ccNorm.replace(/\\D/g, ''); "
+    "  var local = to; "
+    "  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
+    "  return { countryCode: ccNorm, phoneNumber: local, type: 'Text', data: { message: body } }; "
+    "} "
+    "var inner = {}; inner.body = body; "
+    "var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'text'; o.text = inner; "
+    "return o; "
+    "})() }}"
+)
+
 # jsonBody already mostly dynamic — only normalize URL/auth + brace relax if needed
 KEEP_JSONBODY_NAMES = frozenset(
     {
-        "Notify Salesperson via WhatsApp",
         "Notify Salesperson - Visit Booked",
         "Notify Salesperson - Human Timeout",
         "Notify Salesperson - Duplicate",
@@ -168,7 +221,7 @@ def _notify_needs_repair(jb: str | None) -> bool:
 
 
 def _ensure_graph_auth_headers(p: dict) -> None:
-    """Graph message calls must send Bearer from Fetch Client Config 1."""
+    """Interakt Basic or Graph Bearer from client config."""
     hdrs = p.setdefault("headerParameters", {})
     plist = hdrs.setdefault("parameters", [])
     if not isinstance(plist, list):
@@ -183,15 +236,13 @@ def _ensure_graph_auth_headers(p: dict) -> None:
         elif h.get("name") == "Content-Type":
             ctype = h
     if auth is None:
-        plist.append({"name": "Authorization", "value": AUTH_BEARER})
+        plist.insert(0, {"name": "Authorization", "value": AUTH_HEADER})
     else:
-        val = str(auth.get("value", ""))
-        if val.startswith("Bearer ") and len(val) > 80 and "Fetch Client Config 1" not in val:
-            auth["value"] = AUTH_BEARER
-        elif "Fetch Client Config 1" not in val and "{{" not in val and not val.startswith("={{"):
-            auth["value"] = AUTH_BEARER
+        auth["value"] = AUTH_HEADER
     if ctype is None:
         plist.append({"name": "Content-Type", "value": "application/json"})
+    else:
+        ctype["value"] = "application/json"
     p["authentication"] = "none"
 
 
@@ -207,17 +258,16 @@ def patch_notify_http_nodes(w: dict) -> dict:
         if clean_name.startswith("Notify Harshit") or clean_name.startswith("Notify Client"):
             n["onError"] = "continueRegularOutput"
             continue
-        if isinstance(url, str) and re.match(r"^https://graph\.facebook\.com/v[\d.]+/1124732580715083/messages$", url):
-            p["url"] = GRAPH_MESSAGES_URL
-        elif isinstance(url, str) and url.startswith("https://graph.facebook.com") and "1124732580715083" in url:
-            p["url"] = GRAPH_MESSAGES_URL
 
+        p["url"] = MESSAGES_URL
         _ensure_graph_auth_headers(p)
 
         n["onError"] = "continueRegularOutput"
 
         jb = p.get("jsonBody")
-        if clean_name in NOTIFY_BODY_INNER:
+        if clean_name == "Notify Salesperson via WhatsApp":
+            p["jsonBody"] = WELCOME_NOTIFY_JSON_BODY
+        elif clean_name in NOTIFY_BODY_INNER:
             if _notify_needs_repair(jb) or jb != _wrap(NOTIFY_BODY_INNER[clean_name]):
                 p["jsonBody"] = _wrap(NOTIFY_BODY_INNER[clean_name])
         elif clean_name in KEEP_JSONBODY_NAMES:

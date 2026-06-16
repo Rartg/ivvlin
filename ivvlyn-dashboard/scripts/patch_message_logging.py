@@ -128,6 +128,34 @@ def _rewire(con: dict, source: str, old_target: str, new_middle: str) -> None:
     con[new_middle] = {"main": [[{"node": old_target, "type": "main", "index": 0}]]}
 
 
+def _fix_intro_video_log_wiring(con: dict) -> None:
+    """Main: Intro Video → Send WhatsApp to Lead. Log Intro Video runs in parallel."""
+    log_out = con.get("Log Intro Video Message", {}).get("main") or [[]]
+    if log_out and log_out[0] and any(e.get("node") == "Send WhatsApp to Lead" for e in log_out[0]):
+        con.pop("Log Intro Video Message", None)
+
+    intro_out = con.setdefault("Send Intro Video Link", {}).setdefault("main", [[]])
+    if not intro_out:
+        intro_out.append([])
+    branch = intro_out[0]
+    for edge in branch:
+        if edge.get("node") == "Log Intro Video Message":
+            edge["node"] = "Send WhatsApp to Lead"
+    if not any(e.get("node") == "Send WhatsApp to Lead" for e in branch):
+        branch.insert(0, {"node": "Send WhatsApp to Lead", "type": "main", "index": 0})
+    _append_parallel(con, "Send Intro Video Link", "Log Intro Video Message")
+
+    seen: set[tuple] = set()
+    deduped = []
+    for edge in branch:
+        key = (edge.get("node"), edge.get("type"), edge.get("index", 0))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(edge)
+    intro_out[0] = deduped
+
+
 def _append_parallel(con: dict, source: str, target: str) -> None:
     outs = con.setdefault(source, {}).setdefault("main", [[]])
     if not outs:
@@ -172,9 +200,9 @@ def patch_message_logging(w: dict) -> dict:
 
     _fix_lead_capture_log_wiring(con)
 
-    # Intro video then Vaani text.
+    # Intro video → welcome text on main path; log intro in parallel (serial HTTP log drops send payload).
     if _node_by_name(w, "Send Intro Video Link") and _node_by_name(w, "Send WhatsApp to Lead"):
-        _rewire(con, "Send Intro Video Link", "Send WhatsApp to Lead", "Log Intro Video Message")
+        _fix_intro_video_log_wiring(con)
 
     # Reply path: log inbound in parallel with AI (Check AI Mode output 0).
     _append_parallel(con, "Check AI Mode", "Log Inbound Message")

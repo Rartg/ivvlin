@@ -7,7 +7,7 @@ import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { rowToThreadMessage, isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
-import { n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
+import { n8nMessageToThreadMessage, messageSenderLabel, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
 import {
   bubbleBgClass,
@@ -25,6 +25,8 @@ export type ThreadMessage = {
   direction: "inbound" | "outbound";
   message: string;
   is_automated: boolean;
+  /** n8n `messages.sender_type` — vaani_ai | interakt_bot | lead | agent */
+  sender_type?: string | null;
   channel: Channel;
   status?: string | null;
   lifecycle_state?: string | null;
@@ -295,6 +297,10 @@ export default function ConversationThread({
             (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
           );
         });
+        const preview = String(row.message_body ?? "").trim().replace(/\s+/g, " ").slice(0, 140);
+        if (preview && lead?.lead_id) {
+          onMessageSent?.(lead.lead_id, preview);
+        }
       };
 
       channel
@@ -945,9 +951,15 @@ export default function ConversationThread({
             const shape = bubbleShapeClass(m.direction, group);
             const bg = bubbleBgClass(m.direction);
             const showMeta = group.isLast;
+            const senderLabel = messageSenderLabel(m.sender_type, m.direction);
             return (
               <div key={m.id} className={`flex ${align} ${bubbleRowPadding(m.direction)} ${spacing}`}>
                 <div className={`relative max-w-[min(420px,88%)] px-2.5 py-1.5 shadow-sm ${shape} ${bg}`}>
+                  {senderLabel ? (
+                    <div className="mb-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-100/75">
+                      {senderLabel}
+                    </div>
+                  ) : null}
                   {(() => {
                     const parsed = parseMessage(m.message);
                     if (parsed.kind === "text") {

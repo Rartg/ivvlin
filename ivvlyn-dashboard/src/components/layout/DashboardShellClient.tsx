@@ -76,6 +76,16 @@ export default function DashboardShellClient({
     };
   }, [clientId, shellApiPath]);
 
+  // Close mobile drawer when resizing to desktop width
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (mq.matches) setMobileNavOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   const shell = (
     <Sidebar
       clientName={clientName}
@@ -95,23 +105,23 @@ export default function DashboardShellClient({
 
   if (isFullBleedPage) {
     return (
-      <div className="h-[100dvh] overflow-hidden bg-black text-white supports-[overflow:clip]:overflow-x-clip">
+      <div className="h-screen overflow-hidden bg-black text-white">
         {shell}
-        <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden px-safe lg:pl-[220px]">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden lg:ml-[220px]">
           <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-[100dvh] overflow-x-hidden bg-black text-white supports-[overflow:clip]:overflow-x-clip">
+    <div className="min-h-screen bg-black text-white">
       {shell}
-      <div className="flex min-h-[100dvh] min-w-0 flex-col px-safe lg:pl-[220px]">
+      <div className="flex min-h-screen min-w-0 flex-col lg:ml-[220px]">
         {impersonationBanner}
         <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
-        <main className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 overflow-x-hidden px-3 py-4 pb-safe sm:px-6 sm:py-8">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
           {children}
         </main>
       </div>

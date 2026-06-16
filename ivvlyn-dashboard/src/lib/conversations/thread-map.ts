@@ -1,5 +1,5 @@
 import type { Channel } from "@/lib/types";
-import { encodeMediaMessage } from "@/lib/messaging/media-message";
+import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
 
 /** Mirrors `ThreadMessage` from ConversationThread without importing client module. */
 export type ThreadMessageShape = {
@@ -51,6 +51,24 @@ export function conversationBody(row: ConversationRowInput): string {
 export function conversationTimeIso(row: ConversationRowInput): string {
   const t = row.timestamp ?? row.created_at;
   return typeof t === "string" ? t : new Date().toISOString();
+}
+
+/** Short snippet for inbox list rows (handles media + whitespace). */
+export function inboxPreviewText(body: string): string {
+  const t = body.trim();
+  if (!t) return "";
+  if (t.startsWith(MEDIA_PREFIX)) return "📎 Media";
+  if (t.includes("ivvlyn-media://") || t.includes("![") || /^\[(image|audio|video|document)\]/i.test(t)) {
+    return "📎 Media";
+  }
+  return t.replace(/\s+/g, " ").slice(0, 140);
+}
+
+/** Latest customer-visible preview for an inbox row, or null if none. */
+export function inboxPreviewFromRow(row: ConversationRowInput): string | null {
+  if (isInternalInboxMarker(row)) return null;
+  const text = inboxPreviewText(conversationBody(row));
+  return text || null;
 }
 
 function metaBool(m: Record<string, unknown> | null | undefined, k: string): boolean {

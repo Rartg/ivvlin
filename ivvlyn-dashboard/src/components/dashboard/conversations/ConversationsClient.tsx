@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Settings2, Star } from "lucide-react";
 import type { Channel } from "@/lib/types";
@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
+import { fetchLatestN8nPreviewsByLeadUuid, n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
+import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 export { parseInboxFilter, buildConversationsPath } from "@/lib/conversations/inbox-filter";
@@ -90,10 +91,46 @@ export default function ConversationsClient({
   const [searchingHistory, setSearchingHistory] = useState(false);
   const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(initialActiveLeadId));
   const [showMobileTeamPanel, setShowMobileTeamPanel] = useState(false);
+  const activeIdRef = useRef<string | null>(initialActiveLeadId);
+  const activeLeadUuidRef = useRef<string | null>(null);
 
   useEffect(() => {
     setListItems(items);
   }, [items]);
+
+  /** Hydrate / refresh list previews from n8n `messages` (Vaani + Interakt chatbot). */
+  useEffect(() => {
+    if (!clientId || clientId === "demo-client") return;
+    const withUuid = items.filter((i) => i.lead_uuid);
+    if (!withUuid.length) return;
+
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    void fetchLatestN8nPreviewsByLeadUuid(
+      supabase,
+      withUuid.map((i) => ({ uuid: i.lead_uuid!, textLeadId: i.lead_id })),
+    ).then((map) => {
+      if (cancelled || !map.size) return;
+      setListItems((prev) =>
+        prev
+          .map((row) => {
+            const hit = map.get(row.lead_id);
+            if (!hit) return row;
+            const hitTime = new Date(hit.created_at).getTime();
+            const rowTime = new Date(row.created_at).getTime();
+            if (row.preview?.trim() && hitTime < rowTime) return row;
+            return { ...row, preview: hit.preview, created_at: hit.created_at || row.created_at };
+          })
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, items]);
 
   useEffect(() => {
     if (clientId === "demo-client") {
@@ -182,12 +219,27 @@ export default function ConversationsClient({
           const row = payload.new as {
             lead_id?: string;
             content?: string | null;
+            message?: string | null;
             timestamp?: string | null;
             channel?: Channel;
             conversation_status?: string | null;
+            metadata?: Record<string, unknown> | null;
+            direction?: string | null;
           };
-          if (!row.lead_id || isInternalInboxMarker(row as ConversationRowInput)) return;
-          const preview = typeof row.content === "string" ? row.content : null;
+          if (!row.lead_id) return;
+          const convRow: ConversationRowInput = {
+            id: row.lead_id,
+            content: row.content,
+            message: row.message,
+            timestamp: row.timestamp,
+            channel: row.channel ?? "whatsapp",
+            metadata: row.metadata ?? null,
+            conversation_status: row.conversation_status ?? null,
+            direction: row.direction ?? null,
+          };
+          if (isInternalInboxMarker(convRow)) return;
+          const preview = inboxPreviewFromRow(convRow);
+          if (!preview) return;
           const created_at = row.timestamp ?? new Date().toISOString();
           setListItems((prev) => {
             const idx = prev.findIndex((i) => i.lead_id === row.lead_id);
@@ -263,6 +315,51 @@ export default function ConversationsClient({
                 : item,
             ),
           );
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "messages" },
+        (payload) => {
+          const row = payload.new as N8nMessageRow;
+          const leadUuid = String(row.lead_id ?? "").trim();
+          const preview = inboxPreviewText(String(row.message_body ?? ""));
+          const created_at = row.created_at ?? new Date().toISOString();
+          if (!leadUuid || !preview) return;
+
+          const tm = n8nMessageToThreadMessage(row, 0);
+
+          setListItems((prev) => {
+            const idx = prev.findIndex((i) => i.lead_uuid === leadUuid);
+            if (idx === -1) return prev;
+            const hitTime = new Date(created_at).getTime();
+            const rowTime = new Date(prev[idx].created_at).getTime();
+            if (prev[idx].preview?.trim() && hitTime < rowTime) return prev;
+            const copy = [...prev];
+            copy[idx] = { ...copy[idx], preview, created_at };
+            copy.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            return copy;
+          });
+
+          if (activeLeadUuidRef.current !== leadUuid || !activeIdRef.current) return;
+          const leadId = activeIdRef.current;
+          setThreadByLead((prev) => {
+            const cur = prev[leadId] ?? [];
+            if (cur.some((m) => m.id === tm.id)) return prev;
+            const dupe = cur.some(
+              (m) =>
+                m.created_at === tm.created_at &&
+                m.direction === tm.direction &&
+                m.message === tm.message,
+            );
+            if (dupe) return prev;
+            return {
+              ...prev,
+              [leadId]: [...cur, tm].sort(
+                (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+              ),
+            };
+          });
         },
       );
 
@@ -352,6 +449,11 @@ export default function ConversationsClient({
         }
       : null);
   const activeThread = activeId ? threadByLead[activeId] ?? [] : [];
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+    activeLeadUuidRef.current = activeLead?.lead_uuid ?? null;
+  }, [activeId, activeLead?.lead_uuid]);
 
   function navigateFilter(next: InboxQueueFilter) {
     setQueueFilter(next);
@@ -569,7 +671,13 @@ export default function ConversationsClient({
               mode={activeLead?.mode ?? "ai"}
               loading={loadingThread}
               onMessageSent={(leadId, preview) => {
-                setListItems((prev) => prev.map((x) => (x.lead_id === leadId ? { ...x, preview } : x)));
+                setListItems((prev) =>
+                  prev.map((x) =>
+                    x.lead_id === leadId
+                      ? { ...x, preview, created_at: new Date().toISOString() }
+                      : x,
+                  ),
+                );
               }}
               onLeadPatched={(patch) => {
                 setListItems((prev) =>

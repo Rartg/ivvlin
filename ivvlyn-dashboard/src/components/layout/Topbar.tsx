@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,12 +15,21 @@ type Props = {
   onToggleSidebar?: () => void;
 };
 
-type PanelAnchor = {
-  top: number;
-  right: number;
-};
+const MOBILE_MQ = "(max-width: 1023px)";
 
-const DESKTOP_PANEL_MQ = "(min-width: 1024px)";
+function useIsMobileViewport() {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_MQ);
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  return isMobile;
+}
 
 export default function Topbar({ clientName, onToggleSidebar }: Props) {
   const router = useRouter();
@@ -30,15 +39,14 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
   const [items, setItems] = useState<DashboardNotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [isDesktopPanel, setIsDesktopPanel] = useState(false);
-  const [panelAnchor, setPanelAnchor] = useState<PanelAnchor | null>(null);
+  const isMobile = useIsMobileViewport();
   const hasLoadedRef = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
   const planRef = useRef<HTMLDivElement>(null);
 
   const dateText = new Intl.DateTimeFormat("en-IN", {
-    weekday: "short",
+    weekday: "long",
     month: "short",
     day: "numeric",
   }).format(new Date());
@@ -59,50 +67,14 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
-  useLayoutEffect(() => {
-    if (!open || typeof window === "undefined") return;
-
-    const mq = window.matchMedia(DESKTOP_PANEL_MQ);
-    const syncMode = () => setIsDesktopPanel(mq.matches);
-    syncMode();
-
-    function updateAnchor() {
-      if (!mq.matches) {
-        setPanelAnchor(null);
-        return;
-      }
-      const bell = bellRef.current;
-      if (!bell) return;
-      const rect = bell.getBoundingClientRect();
-      setPanelAnchor({
-        top: rect.bottom + 10,
-        right: Math.max(12, window.innerWidth - rect.right),
-      });
-    }
-
-    updateAnchor();
-    const onMqChange = () => {
-      syncMode();
-      updateAnchor();
-    };
-    mq.addEventListener("change", onMqChange);
-    window.addEventListener("resize", updateAnchor);
-    window.addEventListener("scroll", updateAnchor, true);
-    return () => {
-      mq.removeEventListener("change", onMqChange);
-      window.removeEventListener("resize", updateAnchor);
-      window.removeEventListener("scroll", updateAnchor, true);
-    };
-  }, [open]);
-
   useEffect(() => {
-    if (!open) return;
+    if (!open || !isMobile) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [open]);
+  }, [open, isMobile]);
 
   async function loadNotifications(silent = false) {
     if (!silent && !hasLoadedRef.current) setLoading(true);
@@ -150,42 +122,25 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
     setOpen(false);
   }
 
-  const notificationPortal =
-    open && mounted
+  const mobileNotificationPortal =
+    open && mounted && isMobile
       ? createPortal(
           <>
             <button
               type="button"
               aria-label="Close notifications"
-              className="fixed inset-0 z-[200] bg-black/65 backdrop-blur-[2px]"
+              className="fixed inset-0 z-[200] bg-black/65 backdrop-blur-[2px] lg:hidden"
               onClick={closeNotifications}
             />
             <div
               ref={panelRef}
-              className={cn(
-                "fixed z-[201] flex flex-col overflow-hidden border border-white/10 bg-[#0a0a0a] shadow-2xl shadow-black/50",
-                isDesktopPanel
-                  ? "w-[min(400px,calc(100vw-1.5rem))] rounded-xl"
-                  : "inset-x-0 bottom-0 max-h-[min(88dvh,640px)] rounded-t-2xl pb-safe shadow-[0_-12px_40px_rgba(0,0,0,0.55)]",
-              )}
-              style={
-                isDesktopPanel && panelAnchor
-                  ? { top: panelAnchor.top, right: panelAnchor.right, maxHeight: "min(60vh, 420px)" }
-                  : undefined
-              }
+              className="fixed inset-x-0 bottom-0 z-[201] flex max-h-[min(88dvh,640px)] flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-[#0a0a0a] pb-safe shadow-[0_-12px_40px_rgba(0,0,0,0.55)] lg:hidden"
               role="dialog"
               aria-modal="true"
               aria-label="Notifications"
             >
-              {!isDesktopPanel ? (
-                <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-white/20" aria-hidden />
-              ) : null}
-              <NotificationPanelBody
-                items={items}
-                loading={loading}
-                onClose={closeNotifications}
-                showClose={!isDesktopPanel}
-              />
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-white/20" aria-hidden />
+              <NotificationPanelBody items={items} loading={loading} onClose={closeNotifications} showClose mobile />
             </div>
           </>,
           document.body,
@@ -194,8 +149,8 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-black/90 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex min-h-[56px] w-full max-w-[1600px] items-center justify-between gap-2 px-3 py-2 sm:min-h-[64px] sm:gap-4 sm:px-6 sm:py-3">
+      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-black/80 backdrop-blur-md pt-safe lg:pt-0">
+        <div className="mx-auto flex min-h-[56px] w-full max-w-[1600px] items-center justify-between gap-2 px-3 py-2 sm:gap-6 sm:px-6 lg:min-h-[72px] lg:py-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <button
@@ -206,7 +161,7 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
               >
                 <Menu className="size-[17px]" />
               </button>
-              <p className="truncate text-[16px] font-semibold tracking-tight text-white sm:text-[18px] md:text-[20px]">
+              <p className="truncate text-[16px] font-semibold tracking-tight text-white sm:text-[18px] lg:text-[20px]">
                 Dashboard
               </p>
               <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-violet-200/90">
@@ -214,8 +169,8 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
                 Live
               </span>
             </div>
-            <p className="mt-0.5 hidden truncate text-[12px] text-[#737373] sm:block md:text-[13px]">
-              <span className="text-[#a3a3a3]">{clientName}</span>
+            <p className="mt-0.5 hidden truncate text-[12px] text-[#737373] sm:block lg:text-[13px]">
+              Good morning, <span className="text-[#a3a3a3]">{clientName}</span>
               <span className="hidden md:inline"> — {dateText}</span>
             </p>
           </div>
@@ -229,39 +184,50 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
               All systems operational
             </div>
 
-            <button
-              ref={bellRef}
-              type="button"
-              onClick={() => {
-                setPlanOpen(false);
-                const opening = !open;
-                setOpen(opening);
-                if (opening) void loadNotifications(hasLoadedRef.current);
-              }}
-              className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-[#a3a3a3] transition-colors hover:border-violet-500/30 hover:bg-violet-500/10 hover:text-white sm:h-10 sm:w-10"
-              aria-expanded={open}
-              aria-haspopup="dialog"
-              aria-label="Notifications"
-            >
-              <Bell className="size-[17px] sm:size-[18px]" />
-              {badgeCount > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-violet-500 px-1 text-[9px] font-semibold text-white sm:h-[18px] sm:min-w-[18px] sm:text-[10px]">
-                  {actionableCount > 9 ? "9+" : badgeCount}
-                </span>
+            <div className="relative">
+              <button
+                ref={bellRef}
+                type="button"
+                onClick={() => {
+                  setPlanOpen(false);
+                  const opening = !open;
+                  setOpen(opening);
+                  if (opening) void loadNotifications(hasLoadedRef.current);
+                }}
+                className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-[#a3a3a3] transition-colors hover:border-violet-500/30 hover:bg-violet-500/10 hover:text-white lg:h-10 lg:w-10"
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-label="Notifications"
+              >
+                <Bell className="size-[17px] lg:size-[18px]" />
+                {badgeCount > 0 ? (
+                  <span className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-violet-500 px-1 text-[9px] font-semibold text-white lg:h-[18px] lg:min-w-[18px] lg:text-[10px]">
+                    {actionableCount > 9 ? "9+" : badgeCount}
+                  </span>
+                ) : null}
+              </button>
+
+              {open && mounted && !isMobile ? (
+                <div
+                  ref={panelRef}
+                  className="absolute right-0 top-[calc(100%+10px)] z-50 hidden w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#0a0a0a] shadow-2xl shadow-black/50 lg:flex"
+                  role="dialog"
+                  aria-label="Notifications"
+                >
+                  <NotificationPanelBody items={items} loading={loading} onClose={closeNotifications} />
+                </div>
               ) : null}
-            </button>
+            </div>
 
             <button
               type="button"
               onClick={() => void handleLogout()}
               disabled={loggingOut}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.03] text-[#d4d4d4] transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-70 sm:h-10 sm:w-auto sm:gap-2 sm:px-3"
+              className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.03] px-2.5 text-[11px] font-medium text-[#d4d4d4] transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-70 lg:h-10 lg:px-3"
               aria-label={loggingOut ? "Logging out" : "Logout"}
             >
               <LogOut className="size-4" />
-              <span className="hidden sm:inline text-[11px] font-medium">
-                {loggingOut ? "Logging out..." : "Logout"}
-              </span>
+              <span className="hidden sm:inline">{loggingOut ? "Logging out..." : "Logout"}</span>
             </button>
 
             <div className="hidden h-8 w-px bg-white/[0.08] md:block" />
@@ -308,7 +274,7 @@ export default function Topbar({ clientName, onToggleSidebar }: Props) {
           </div>
         </div>
       </header>
-      {notificationPortal}
+      {mobileNotificationPortal}
     </>
   );
 }
@@ -318,18 +284,22 @@ function NotificationPanelBody({
   loading,
   onClose,
   showClose = false,
+  mobile = false,
 }: {
   items: DashboardNotificationItem[];
   loading: boolean;
   onClose: () => void;
   showClose?: boolean;
+  mobile?: boolean;
 }) {
   return (
     <>
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/[0.06] px-4 py-3">
         <div className="min-w-0">
-          <p className="text-[15px] font-medium text-white">Notifications</p>
-          <p className="text-[12px] text-[#737373]">Leads and CRM sync for your workspace</p>
+          <p className={cn("font-medium text-white", mobile ? "text-[15px]" : "text-[13px]")}>Notifications</p>
+          <p className={cn("text-[#737373]", mobile ? "text-[12px]" : "text-[11px]")}>
+            Leads and CRM sync for your workspace
+          </p>
         </div>
         {showClose ? (
           <button
@@ -342,23 +312,23 @@ function NotificationPanelBody({
           </button>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="max-h-[min(60vh,360px)] overflow-y-auto overscroll-contain">
         {loading && items.length === 0 ? (
-          <div className="px-4 py-10 text-center text-[13px] text-[#737373]">Loading…</div>
+          <div className="px-4 py-8 text-center text-[12px] text-[#737373]">Loading…</div>
         ) : items.length === 0 ? (
-          <div className="px-4 py-10 text-center text-[13px] text-[#737373]">Nothing new yet.</div>
+          <div className="px-4 py-8 text-center text-[12px] text-[#737373]">Nothing new yet.</div>
         ) : (
           <ul className="divide-y divide-white/[0.06]">
             {items.map((n) => (
               <li key={n.id}>
                 <Link
                   href={n.href}
-                  className="block px-4 py-3.5 transition-colors hover:bg-white/[0.04] active:bg-white/[0.06]"
+                  className="block px-4 py-3 transition-colors hover:bg-white/[0.04] active:bg-white/[0.06]"
                   onClick={onClose}
                 >
-                  <p className="break-words text-[14px] font-medium leading-snug text-white">{n.title}</p>
-                  <p className="mt-1 break-words text-[12px] leading-snug text-[#a3a3a3]">{n.body}</p>
-                  <p className="mt-1.5 text-[11px] text-[#525252]">
+                  <p className="break-words text-[12px] font-medium leading-snug text-white lg:text-[12px]">{n.title}</p>
+                  <p className="mt-0.5 break-words text-[11px] leading-snug text-[#a3a3a3]">{n.body}</p>
+                  <p className="mt-1 text-[10px] text-[#525252]">
                     <RelativeTime at={n.created_at} />
                   </p>
                 </Link>
@@ -367,10 +337,13 @@ function NotificationPanelBody({
           </ul>
         )}
       </div>
-      <div className="shrink-0 border-t border-white/[0.06] px-3 py-2 pb-safe">
+      <div className={cn("shrink-0 border-t border-white/[0.06] px-3 py-2", mobile && "pb-safe")}>
         <Link
           href="/dashboard/conversations"
-          className="block rounded-xl bg-violet-500/15 px-3 py-3 text-center text-[13px] font-medium text-violet-200 hover:bg-violet-500/25 active:bg-violet-500/30"
+          className={cn(
+            "block rounded-lg px-2 py-2 text-center text-[11px] font-medium text-violet-300 hover:bg-violet-500/10",
+            mobile && "rounded-xl bg-violet-500/15 py-3 text-[13px] text-violet-200 hover:bg-violet-500/25",
+          )}
           onClick={onClose}
         >
           Open inbox
