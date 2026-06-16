@@ -10,6 +10,9 @@ import { conversationBody, conversationTimeIso, type ConversationRowInput } from
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { pipelineFromLeads as buildPipelineFromLeads } from "@/lib/dashboard/pipeline-buckets";
+import { fetchLeadAggregateCounts, fetchLeadMessageContextMap, fetchScoredLeadMetricsRows } from "@/lib/leads/lead-metrics";
+import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
+import { temperatureFromScore } from "@/lib/leads/temperature";
 
 export type PipelineStage = {
   stage: string;
@@ -26,7 +29,7 @@ export type AIActivitySummary = {
 
 /** Columns verified against live `public.leads` — invalid names break the whole dashboard query. */
 const DASHBOARD_LEADS_SELECT =
-  "id, lead_id, name, phone, email, score, status, stage, primary_source, sources, message, last_reply_at, last_customer_message_at, last_agent_response_at, created_at, inbox_status, property_interest, next_follow_up" as const;
+  "id, lead_id, name, phone, email, score, status, stage, primary_source, sources, message, last_reply_at, last_customer_message_at, last_agent_response_at, created_at, inbox_status, property_interest, next_follow_up, bhk_preference, location_preference, budget, follow_up_step" as const;
 
 export type BriefingItem = {
   icon: "Moon" | "Calendar" | "RefreshCw" | "PhoneCall" | "Bot";
@@ -203,27 +206,15 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-/** Display label for Live Inbox — new leads stay NEW until score ≥ 50. */
+/** Display label for Live Inbox — cold ≤25, warm 26–69, hot ≥70. */
 export function resolveLeadDisplayStatus(
-  status: string | null,
-  stage: string | null,
+  _status: string | null,
+  _stage: string | null,
   score: number | null,
 ): LeadItem["status"] {
-  const st = String(status ?? "").toLowerCase();
-  if (st === "hot" || st === "warm" || st === "cold" || st === "new") {
-    return st as LeadItem["status"];
-  }
-
-  const stageLower = String(stage ?? "").toLowerCase();
   const s = typeof score === "number" ? score : 0;
-
-  if (stageLower === "new" || stageLower === "contacted" || !stageLower) {
-    if (s < 50) return "new";
-  }
-  if (s >= 70) return "hot";
-  if (s >= 50) return "warm";
-  if (s > 0) return "cold";
-  return "new";
+  if (s <= 0) return "new";
+  return temperatureFromScore(s);
 }
 
 function trendPct(today: number, yesterday: number): string {
@@ -342,10 +333,11 @@ export async function fetchLiveDashboardOverview(
     { count: totalLeads },
     { count: leadsToday },
     { count: leadsYesterday },
-    { count: hotLeads },
     { count: visitsUpcoming },
     { data: leadRows },
     { data: siteVisitLeadRows },
+    aggregateCounts,
+    pipelineScoredRows,
     { data: visitRowsUpcoming },
     { data: visitRowsToday },
     { data: convRows },
@@ -366,11 +358,6 @@ export async function fetchLiveDashboardOverview(
       .gte("created_at", startOfYesterday.toISOString())
       .lt("created_at", startOfToday.toISOString()),
     supabase
-      .from("leads")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .gte("score", 70),
-    supabase
       .from("site_visits")
       .select("id", { count: "exact", head: true })
       .eq("client_id", clientId)
@@ -384,6 +371,8 @@ export async function fetchLiveDashboardOverview(
       .order("created_at", { ascending: false })
       .limit(250),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
+    fetchLeadAggregateCounts(db, clientId, new Set<string>()),
+    fetchScoredLeadMetricsRows(db, clientId),
     db
       .from("site_visits")
       .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
@@ -459,9 +448,38 @@ export async function fetchLiveDashboardOverview(
     inbox_status: string | null;
     property_interest: string | null;
     next_follow_up: string | null;
+    bhk_preference: string | null;
+    location_preference: string | null;
+    budget: string | null;
+    follow_up_step: number | null;
   };
 
-  const rows = (leadRows ?? []) as LeadRow[];
+  const rowsRaw = (leadRows ?? []) as LeadRow[];
+  const messageMap = await fetchLeadMessageContextMap(
+    db,
+    rowsRaw.map((r) => r.id).filter(Boolean),
+  );
+
+  const rows = rowsRaw.map((row) => {
+    const messages = messageMap.get(row.id);
+    const enriched = enrichLeadWithMessageScore({
+      ...row,
+      inboundMessages: messages?.inbound,
+      outboundMessages: messages?.outbound,
+    });
+    return {
+      ...row,
+      score: enriched.score,
+      status: enriched.status,
+      stage: enriched.stage,
+      bhk_preference: enriched.bhk_preference ?? row.bhk_preference,
+      location_preference: enriched.location_preference ?? row.location_preference,
+      budget: enriched.budget ?? row.budget,
+      last_reply_at: enriched.last_reply_at ?? row.last_reply_at,
+    };
+  }) as LeadRow[];
+
+  const hotLeads = aggregateCounts.hot;
 
   const siteVisitLeadIds = new Set<string>();
   for (const v of siteVisitLeadRows ?? []) {
@@ -557,8 +575,10 @@ export async function fetchLiveDashboardOverview(
     })
     .sort((a, b) => new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime());
 
-  const pipelineRows = rows.filter((l) => new Date(l.created_at) >= since30d);
-  const pipelineInput = pipelineRows.length ? pipelineRows : rows;
+  const pipelineRows = pipelineScoredRows.filter(
+    (l) => l.created_at && new Date(l.created_at) >= since30d,
+  );
+  const pipelineInput = pipelineRows.length ? pipelineRows : pipelineScoredRows;
   const { pipeline: rawPipeline, siteVisitCount } = buildPipelineFromLeads(pipelineInput, siteVisitLeadIds);
   const pipeline: PipelineStage[] = rawPipeline.map(({ stage, count, isActive }) => ({
     stage,
@@ -605,12 +625,12 @@ export async function fetchLiveDashboardOverview(
     },
     {
       label: "Hot Leads",
-      value: hotLeads ?? 0,
+      value: hotLeads,
       trend: "Score ≥ 70",
       trendUp: true,
       valueColor: "#FF6B35",
       href: "/dashboard/leads?bucket=hot",
-      sparkline: sparklineToward(hotLeads ?? 0),
+      sparkline: sparklineToward(hotLeads),
       sparkColor: "#fb923c",
     },
     {
@@ -625,7 +645,8 @@ export async function fetchLiveDashboardOverview(
   ];
 
   const sourceMap = new Map<string, number>();
-  for (const l of pipelineRows.length ? pipelineRows : rows) {
+  const sourceRows = rows.filter((l) => new Date(l.created_at) >= since30d);
+  for (const l of sourceRows.length ? sourceRows : rows) {
     const label = leadSourceLabel(l);
     sourceMap.set(label, (sourceMap.get(label) ?? 0) + 1);
   }
@@ -822,7 +843,7 @@ export async function fetchLiveDashboardOverview(
   const briefingItems = buildBriefingItems({
     leadsToday: t,
     visitsToday: (visitRowsToday ?? []).length,
-    hotLeads: hotLeads ?? 0,
+    hotLeads,
     inboxUnread,
     messagesToday: outboundToday,
     leadsTodayRows: rows.filter((l) => {

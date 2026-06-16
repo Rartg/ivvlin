@@ -258,6 +258,69 @@ function enforceProjectSalesperson(text, lead) {
   return t;
 }
 
+function wantsLocation(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s) return false;
+  if (/button_reply/i.test(s) && /location/i.test(s)) return true;
+  try {
+    const j = JSON.parse(s);
+    const title = String(j?.button_reply?.title || j?.title || "").toLowerCase();
+    if (title.includes("location") || title.includes("map")) return true;
+  } catch (e) {
+    /* not JSON */
+  }
+  return /\b(location|google\s*maps?|maps?\s*link|gmaps|directions?|pin\s*drop|kahan\s*hai|kaha\s*hai|kidhar|address\s*(bhej|send|share|do|de)|location\s*(bhej|send|share|do|de|on)|send\s*(the\s*)?location|share\s*(the\s*)?location|exact\s*location|site\s*location|map\s*pe|maps\s*pe)\b/i.test(
+    s,
+  );
+}
+
+function enforceProjectLocation(text, lead) {
+  const inbound = String(lead?.message_body || lead?.message || "");
+  if (!wantsLocation(inbound)) return String(text || "").trim();
+
+  let t = String(text || "").trim();
+  const mapLink = String(lead?.primary_map_link || "").trim();
+  const locText = String(lead?.primary_location_text || "").trim();
+  const projName = String(lead?.primary_project_name || lead?.property_interest || "Project").trim();
+  const spName = String(lead?.primary_salesperson_name || "").trim();
+  const spPhone = formatSpPhone(lead?.primary_salesperson_phone || "");
+
+  if (mapLink) {
+    t = t
+      .replace(/\bsearch (it |)on Google Maps[^.!\n]*/gi, "")
+      .replace(/\byou can see (it |)(on |)Google Maps[^.!\n]*/gi, "")
+      .replace(/\bsee (it |)(on |)Google Maps[^.!\n]*/gi, "")
+      .trim();
+    if (!t.includes(mapLink)) {
+      const block = [
+        "📍 " + projName + " — site location",
+        locText || "",
+        "🗺️ Google Maps: " + mapLink,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      t = (t ? t + "\n\n" : "") + block;
+    }
+    t = t.replace(/\s*—\s*\.\s*$/m, "").trim();
+  } else if (locText && !t.includes(locText)) {
+    t = (t ? t + "\n\n" : "") + "📍 " + locText;
+  }
+
+  if (spName && spPhone) {
+    const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+    const hasPhone = tail && t.replace(/\D/g, "").includes(tail);
+    const hasName = new RegExp(spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
+    if (!hasPhone || !hasName) {
+      t +=
+        "\n\nSite visit ke liye aap hamare specialist " +
+        spName +
+        " se directly baat kar sakte hain: " +
+        spPhone;
+    }
+  }
+  return t.trim();
+}
+
 function enforceProjectMedia(text, lead) {
   let t = String(text || "").trim();
   const brochure = String(lead?.primary_brochure_url || "").trim();
@@ -301,6 +364,7 @@ text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
 text = enforceProjectMedia(text, lead);
+text = enforceProjectLocation(text, lead);
 text = enforceProjectSalesperson(text, lead);
 let merge = {};
 try {

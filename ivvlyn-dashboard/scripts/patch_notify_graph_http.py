@@ -33,11 +33,10 @@ USE_INTERAKT_JS = (
 
 MESSAGES_URL = (
     "={{ (function(){ "
+    "var id = ''; "
+    "try { var j = $('Clean Client Config').first().json; var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); id = String(c.whatsapp_phone_id || '').trim(); } catch (e) {} "
+    "if (!id) { try { var j2 = $('Fetch Client Config 1').first().json; var c2 = Array.isArray(j2) ? (j2[0] || {}) : (j2 || {}); id = String(c2.whatsapp_phone_id || '').trim(); } catch (e2) {} } "
     f"if ({USE_INTERAKT_JS}) return 'https://api.interakt.ai/v1/public/message/'; "
-    "var j = $('Fetch Client Config 1').first().json; "
-    "var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
-    "var id = String(c.whatsapp_phone_id || '').trim(); "
-    "if (!id) { try { id = String($('Clean Client Config').first().json.whatsapp_phone_id || '').trim(); } catch (e) {} } "
     "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
     "})() }}"
 )
@@ -57,6 +56,34 @@ AUTH_HEADER = (
 GRAPH_MESSAGES_URL = MESSAGES_URL
 AUTH_BEARER = AUTH_HEADER
 
+GRAPH_NOTIFY_URL = (
+    "={{ (function(){ "
+    "var id = ''; "
+    "try { "
+    "  var j = $('Clean Client Config').first().json; "
+    "  var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
+    "  id = String(c.whatsapp_phone_id || '').trim(); "
+    "} catch (e) {} "
+    "if (!id) { try { var j2 = $('Fetch Client Config 1').first().json; var c2 = Array.isArray(j2) ? (j2[0] || {}) : (j2 || {}); id = String(c2.whatsapp_phone_id || '').trim(); } catch (e2) {} } "
+    "if (!id) id = String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); "
+    "return 'https://graph.facebook.com/v18.0/' + id + '/messages'; "
+    "})() }}"
+)
+
+GRAPH_NOTIFY_AUTH = (
+    "={{ (function(){ "
+    "var t = ''; "
+    "try { "
+    "  var j = $('Clean Client Config').first().json; "
+    "  var c = Array.isArray(j) ? (j[0] || {}) : (j || {}); "
+    "  t = String(c.whatsapp_access_token || '').replace(/[\\r\\n\\t ]+/g, ''); "
+    "} catch (e) {} "
+    "if (!t) { try { var j2 = $('Fetch Client Config 1').first().json; var c2 = Array.isArray(j2) ? (j2[0] || {}) : (j2 || {}); t = String(c2.whatsapp_access_token || '').replace(/[\\r\\n\\t ]+/g, ''); } catch (e2) {} } "
+    "if (!t) t = String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').replace(/[\\r\\n\\t ]+/g, ''); "
+    "return 'Bearer ' + t; "
+    "})() }}"
+)
+
 
 def _wrap(body_expr: str) -> str:
     """body_expr = JS expression evaluating to string (message text).
@@ -74,7 +101,7 @@ def _wrap(body_expr: str) -> str:
         "return t; "
         "} "
         f"var body = {body_expr}; "
-        f"var useInterakt = {USE_INTERAKT_JS}; "
+        "var useInterakt = false; "
         "var to = __salesTo(); "
         "if (!to) throw new Error('notify_missing_sales_phone'); "
         "if (useInterakt) { "
@@ -177,25 +204,57 @@ NOTIFY_BODY_INNER: dict[str, str] = {
 WELCOME_NOTIFY_JSON_BODY = (
     "={{ (function(){ "
     f"var useInterakt = {USE_INTERAKT_JS}; "
-    "var toRaw = String($('Get Assigned Salesperson').first().json.salesperson_phone || '').replace(/\\D/g, ''); "
-    "var to = toRaw; "
-    "if (to.length === 10) to = '91' + to; "
-    "var body = String($json.alert_message || ('🔔 New lead — ' + "
-    "($('Normalize Lead Data').first().json.name || 'Lead') + ' | Phone: ' + "
-    "($('Normalize Lead Data').first().json.phone || '') + ' | ID: ' + "
-    "($('Normalize Lead Data').first().json.lead_id || '') + ' | Source: ' + "
-    "($('Normalize Lead Data').first().json.source || ''))).substring(0, 4096); "
+    "function fmtPhone(d) { "
+    "  var t = String(d || '').replace(/\\D/g, ''); "
+    "  if (t.length === 10) t = '91' + t; "
+    "  return t; "
+    "} "
+    "var bm = $('Budget Matcher').first().json || {}; "
+    "var lead = $('Normalize Lead Data').first().json || {}; "
+    "var to = fmtPhone(bm.primary_salesperson_phone || bm.salesperson_phone || ''); "
+    "if (!to) { try { var gas = $('Get Assigned Salesperson').first().json || {}; to = fmtPhone(gas.salesperson_phone || ''); } catch (e) {} } "
+    "if (!to) { try { var cc = $('Clean Client Config').first().json; var c = Array.isArray(cc) ? (cc[0] || {}) : (cc || {}); to = fmtPhone(c.salesperson_phone || ''); } catch (e) {} } "
+    "if (!to) throw new Error('notify_missing_sales_phone'); "
+    "var spName = String(bm.primary_salesperson_name || bm.assigned_to || 'Team').trim(); "
+    "var spFirst = spName.split(/\\s+/)[0] || 'there'; "
+    "var proj = String("
+    "  bm.primary_project_name || (bm.primary_project && (bm.primary_project.display_name || bm.primary_project.name)) || "
+    "  lead.ad_project || lead.primary_project_name || 'project'"
+    ").trim().replace(/-/g, ' '); "
+    "var msgSnippet = String(lead.message || lead.message_body || '').substring(0, 220); "
+    "var leadId = String(lead.lead_id || bm.lead_id || ''); "
+    "var src = String(lead.source || lead.primary_source || ''); "
+    "var tplName = String($env.SSP_WA_TPL_SALES_NEW_LEAD || 'ssp_sales_new_lead').trim(); "
+    "var tplLang = String($env.INTERAKT_TEMPLATE_LANG || $env.SSP_WA_TEMPLATE_LANG || 'en').trim(); "
+    "var bodyVals = [proj, String(lead.name || 'Unknown'), String(lead.phone || ''), leadId, src, msgSnippet]; "
     "if (useInterakt) { "
     "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
     "  var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); "
     "  var ccDigits = ccNorm.replace(/\\D/g, ''); "
     "  var local = to; "
     "  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
-    "  return { countryCode: ccNorm, phoneNumber: local, type: 'Text', data: { message: body } }; "
+    "  if (!tplName) throw new Error('wa_sales_new_lead_template_missing'); "
+    "  return { countryCode: ccNorm, phoneNumber: local, type: 'Template', "
+    "    template: { name: tplName, languageCode: tplLang, bodyValues: bodyVals } }; "
     "} "
-    "var inner = {}; inner.body = body; "
-    "var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'text'; o.text = inner; "
-    "return o; "
+    "if (tplName) { "
+    "  var params = bodyVals.map(function(p){ return { type: 'text', text: String(p || '').substring(0, 1024) }; }); "
+    "  var langObj = {}; langObj.code = tplLang; "
+    "  var tpl = {}; tpl.name = tplName; tpl.language = langObj; "
+    "  tpl.components = [{ type: 'body', parameters: params }]; "
+    "  var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'template'; o.template = tpl; "
+    "  return o; "
+    "} "
+    "var body = '🆕 NEW LEAD — ' + proj + '\\n\\n'"
+    "  + 'Name: ' + String(lead.name || 'Unknown') + '\\n'"
+    "  + 'Phone: ' + String(lead.phone || '') + '\\n'"
+    "  + 'Lead ID: ' + leadId + '\\n'"
+    "  + 'Source: ' + src + '\\n'"
+    "  + 'Message: ' + msgSnippet; "
+    "body += '\\n\\nVaani is sending welcome + brochure now. Please call within 15 minutes!'; "
+    "var inner = {}; inner.body = String(body).substring(0, 4096); "
+    "var o2 = {}; o2.messaging_product = 'whatsapp'; o2.to = to; o2.type = 'text'; o2.text = inner; "
+    "return o2; "
     "})() }}"
 )
 
@@ -220,7 +279,7 @@ def _notify_needs_repair(jb: str | None) -> bool:
     return False
 
 
-def _ensure_graph_auth_headers(p: dict) -> None:
+def _ensure_graph_auth_headers(p: dict, *, internal_team: bool = False) -> None:
     """Interakt Basic or Graph Bearer from client config."""
     hdrs = p.setdefault("headerParameters", {})
     plist = hdrs.setdefault("parameters", [])
@@ -235,15 +294,20 @@ def _ensure_graph_auth_headers(p: dict) -> None:
             auth = h
         elif h.get("name") == "Content-Type":
             ctype = h
+    auth_val = GRAPH_NOTIFY_AUTH if internal_team else AUTH_HEADER
     if auth is None:
-        plist.insert(0, {"name": "Authorization", "value": AUTH_HEADER})
+        plist.insert(0, {"name": "Authorization", "value": auth_val})
     else:
-        auth["value"] = AUTH_HEADER
+        auth["value"] = auth_val
     if ctype is None:
         plist.append({"name": "Content-Type", "value": "application/json"})
     else:
         ctype["value"] = "application/json"
     p["authentication"] = "none"
+
+
+def _is_salesperson_notify_node(name: str) -> bool:
+    return name.startswith("Notify Salesperson")
 
 
 def patch_notify_http_nodes(w: dict) -> dict:
@@ -252,15 +316,21 @@ def patch_notify_http_nodes(w: dict) -> dict:
         clean_name = raw_name.strip()
         p = n.get("parameters") or {}
         url = p.get("url") or ""
-        if "graph.facebook.com" not in str(url):
+        is_sp_notify = _is_salesperson_notify_node(clean_name)
+        if is_sp_notify and "graph.facebook.com" not in str(url) and "interakt.ai" not in str(url):
+            pass
+        elif not is_sp_notify and "graph.facebook.com" not in str(url):
             continue
-        # Billing / env-specific helpers — leave URL expression if not static id
         if clean_name.startswith("Notify Harshit") or clean_name.startswith("Notify Client"):
             n["onError"] = "continueRegularOutput"
             continue
 
-        p["url"] = MESSAGES_URL
-        _ensure_graph_auth_headers(p)
+        if is_sp_notify:
+            p["url"] = MESSAGES_URL
+            _ensure_graph_auth_headers(p, internal_team=False)
+        else:
+            p["url"] = MESSAGES_URL
+            _ensure_graph_auth_headers(p)
 
         n["onError"] = "continueRegularOutput"
 

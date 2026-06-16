@@ -1,4 +1,7 @@
 import type { Channel, Lead, LeadStage, LeadStatus } from "@/lib/types";
+import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
+import type { LeadMessageContext } from "@/lib/leads/lead-metrics";
+import { temperatureFromScore } from "@/lib/leads/temperature";
 
 type LeadRow = Record<string, unknown>;
 
@@ -20,26 +23,57 @@ function asLeadStage(v: unknown): LeadStage {
     "new",
     "contacted",
     "qualified",
+    "follow_up",
+    "interested",
+    "site_visit_booked",
+    "site_visit_completed",
+    "site_visit_no_show",
+    "negotiation",
+    "won",
+    "lost",
+    "dnd",
+    // legacy workflow labels (display only)
     "visit_scheduled",
     "visited",
     "negotiating",
     "closed_won",
     "closed_lost",
-    "site_visit_booked",
-    "site_visit_completed",
-    "site_visit_no_show",
     "visit_time_collected",
     "visit_day_collected",
     "visit_push",
     "budget_received",
     "configuration_sent",
+    "intro_sent",
   ];
   if (ok.includes(s)) return s as LeadStage;
   return "new";
 }
 
+function asLeadStatusFromScore(_status: string, score: number): LeadStatus {
+  const t = temperatureFromScore(score);
+  if (t === "hot" || t === "warm" || t === "cold") return t;
+  return "new";
+}
+
 /** Map a `public.leads` row to the dashboard `Lead` shape (live schema uses `primary_source`, `last_contact_at`, etc.). */
-export function mapDbLeadRowToLead(r: LeadRow, clientId: string): Lead {
+export function mapDbLeadRowToLead(
+  r: LeadRow,
+  clientId: string,
+  messages?: LeadMessageContext,
+): Lead {
+  const enriched = enrichLeadWithMessageScore({
+    score: typeof r.score === "number" ? r.score : r.score != null ? Number(r.score) : null,
+    status: r.status as string | null,
+    stage: r.stage as string | null,
+    budget: (r.budget as string) ?? null,
+    bhk_preference: (r.bhk_preference as string) ?? null,
+    location_preference: (r.location_preference as string) ?? null,
+    last_reply_at: (r.last_reply_at as string) ?? null,
+    follow_up_step: typeof r.follow_up_step === "number" ? r.follow_up_step : Number(r.follow_up_step ?? 0),
+    inboundMessages: messages?.inbound,
+    outboundMessages: messages?.outbound,
+  });
+
   const ch = asChannel(r.channel);
   const nextFu = r.next_follow_up ? String(r.next_follow_up) : null;
   return {
@@ -56,19 +90,19 @@ export function mapDbLeadRowToLead(r: LeadRow, clientId: string): Lead {
     instagram_username: null,
     preferred_channel: ch,
     message: (r.message as string) ?? null,
-    budget: (r.budget as string) ?? null,
-    bhk_preference: (r.bhk_preference as string) ?? null,
-    location_preference: (r.location_preference as string) ?? null,
-    score: typeof r.score === "number" ? r.score : r.score != null ? Number(r.score) : null,
-    status: asLeadStatus(r.status),
-    stage: asLeadStage(r.stage),
+    budget: enriched.budget ?? null,
+    bhk_preference: enriched.bhk_preference ?? null,
+    location_preference: enriched.location_preference ?? null,
+    score: enriched.score,
+    status: asLeadStatusFromScore(enriched.status, enriched.score),
+    stage: asLeadStage(enriched.stage),
     mode: String(r.mode).toLowerCase() === "human" ? "human" : "ai",
     dnd: Boolean(r.dnd),
     preferred_lang: (r.preferred_lang as string) ?? null,
     follow_up_step: typeof r.follow_up_step === "number" ? r.follow_up_step : Number(r.follow_up_step ?? 0),
     follow_up_paused: Boolean(r.follow_up_paused),
     assigned_to: (r.assigned_to as string) ?? null,
-    last_reply_at: (r.last_reply_at as string) ?? null,
+    last_reply_at: enriched.last_reply_at ?? (r.last_reply_at as string) ?? null,
     last_contact: (r.last_contact_at as string) ?? null,
     visit_date: nextFu ? nextFu.slice(0, 10) : null,
     visit_time: nextFu && nextFu.length > 10 ? nextFu.slice(11, 16) : null,

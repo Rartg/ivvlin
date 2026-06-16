@@ -154,6 +154,16 @@ def _patch_visit_followup(w: dict) -> dict:
     return mod.patch_visit_followup(w)
 
 
+def _patch_sync_lead_score(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_sync_lead_score.py"
+    spec = importlib.util.spec_from_file_location("patch_sync_lead_score", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_sync_lead_score.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_sync_lead_score(w)
+
+
 def _patch_meta_webhook_verify(w: dict) -> dict:
     path = ROOT / "scripts" / "patch_meta_webhook_verify.py"
     spec = importlib.util.spec_from_file_location("patch_meta_webhook_verify", path)
@@ -185,6 +195,36 @@ def _patch_whatsapp_templates(w: dict) -> dict:
     return mod.patch_whatsapp_templates(w)
 
 
+def _patch_ctwa_production(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_ctwa_production.py"
+    spec = importlib.util.spec_from_file_location("patch_ctwa_production", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_ctwa_production.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_ctwa_production(w)
+
+
+def _patch_location_request(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_location_request.py"
+    spec = importlib.util.spec_from_file_location("patch_location_request", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_location_request.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_location_request(w)
+
+
+def _patch_new_lead_salesperson_notify(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_new_lead_salesperson_notify.py"
+    spec = importlib.util.spec_from_file_location("patch_new_lead_salesperson_notify", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_new_lead_salesperson_notify.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_new_lead_salesperson_notify(w)
+
+
 def _patch_notify_graph_http(w: dict) -> dict:
     """Load sibling script — salesperson WhatsApp Graph nodes use live token + dynamic `to`."""
     path = ROOT / "scripts" / "patch_notify_graph_http.py"
@@ -209,6 +249,7 @@ SYSTEM_EXPR = """={{ (() => {
     '\\nSalesperson contact: When confirming a site visit, ALWAYS include the salesperson FULL NAME from CRM snapshot '
     '(Salesperson name field) plus their phone (format +91 XXXXX XXXXX). Example: Hamare team member Sunita aapko receive karenge. Unka number hai: +91 96443 25000. '
     'Never say only "team member" without the name when CRM snapshot has a name. Also share Project location and Project map link.' +
+    '\\nLocation / map rule (mandatory): When the customer asks for location, Google Maps link, directions, where the project is, or address on map — paste the exact Project map link from CRM on its own line (🗺️), plus Project location text. Never tell them to search Google Maps without the link. Also share salesperson name + phone from CRM when they ask for location.' +
     '\\nAddressing rule: Greet by first name when the CRM name is a real name (e.g. Hi Harshit). Do NOT use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead — omit the name or say Hi there.' +
     '\\nVaani is female: use feminine Hindi/Hinglish for herself (karti hoon, bheji, karungi, sakti hoon — never karta/bheja/sakta when Vaani speaks).' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
@@ -293,6 +334,7 @@ MESSAGES_EXPR = """={{ (() => {
     (String(lead.primary_project_name || '').trim()
       ? '\\nProject handling rule: Primary project is already known as "' + String(lead.primary_project_name).trim() + '". Do NOT ask "which project are you interested in?". Continue on this project unless customer explicitly asks to switch projects.\\n'
       : '') +
+    '\\nLocation rule: If the latest message asks for location/map/directions, your reply MUST include the Project map link and Project location from CRM snapshot. Do not only describe the area — send the link.\\n' +
     '\\nLatest inbound message:\\n' +
     (msg || '(empty)') +
     '\\n\\nName greeting rule: If Lead name above is a real first name, greet with that first name only (e.g. Hi Harshit). Never use Mr./Mrs./Ms. with a single word or placeholder like Test.\\n' +
@@ -1299,18 +1341,17 @@ def patch_normalize_lead_data_context(w: dict) -> None:
 
 def patch_get_assigned_salesperson_fallback(w: dict) -> None:
     """
-    Remove 18 Avenue-specific env fallback in Get Assigned Salesperson.
+    Use project salesperson from Budget Matcher when available (see patch_new_lead_salesperson_notify).
     """
-    for n in w.get("nodes", []):
-        if n.get("name") != "Get Assigned Salesperson":
-            continue
-        c = n.get("parameters", {}).get("jsCode")
-        if not isinstance(c, str):
-            raise SystemExit("Get Assigned Salesperson: missing jsCode")
-        c = c.replace("$env.E18AV_SALESPERSON_PHONE", "$env.SSP_SALESPERSON_PHONE")
-        n["parameters"]["jsCode"] = c
+    path = ROOT / "scripts" / "patch_new_lead_salesperson_notify.py"
+    if not path.is_file():
         return
-    raise SystemExit("Get Assigned Salesperson node not found")
+    spec = importlib.util.spec_from_file_location("patch_new_lead_salesperson_notify", path)
+    if spec is None or spec.loader is None:
+        return
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.patch_get_assigned_salesperson(w)
 
 
 def patch_edit_fields_defaults(w: dict) -> None:
@@ -1481,6 +1522,7 @@ def main() -> None:
     w = _patch_site_visit_record(w)
     w = _patch_visit_map_send(w)
     w = _patch_visit_followup(w)
+    w = _patch_sync_lead_score(w)
     import importlib.util
     sp_path = ROOT / "scripts" / "patch_salesperson_from_supabase.py"
     sp_spec = importlib.util.spec_from_file_location("patch_salesperson", sp_path)
@@ -1488,6 +1530,9 @@ def main() -> None:
     sp_mod = importlib.util.module_from_spec(sp_spec)
     sp_spec.loader.exec_module(sp_mod)
     w = sp_mod.patch_salesperson_from_supabase(w)
+    w = _patch_ctwa_production(w)
+    w = _patch_location_request(w)
+    w = _patch_new_lead_salesperson_notify(w)
     w = _patch_meta_webhook_verify(w)
     w = _patch_message_logging(w)
     w = _patch_interakt_message_logging(w)

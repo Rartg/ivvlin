@@ -25,10 +25,11 @@ _vmod = importlib.util.module_from_spec(_vspec)
 assert _vspec.loader is not None
 _vspec.loader.exec_module(_vmod)
 VAANI_FOLLOWUP_PROMPT_RULES = _vmod.VAANI_FOLLOWUP_PROMPT_RULES
+VAANI_FOLLOWUP_TEMPLATE_JSON_RULES = _vmod.VAANI_FOLLOWUP_TEMPLATE_JSON_RULES
 VAANI_VOICE_HELPERS_JS = _vmod.VAANI_VOICE_HELPERS_JS
 VOICE_MARKER = "[ivvlyn] vaani voice rules"
 
-MARKER = "[ivvlyn] followup whatsapp only"
+MARKER = "[ivvlyn] followup whatsapp only v2 template-params"
 WA_COMPARISON_MARKER = "[ivvlyn] whatsapp comparison instead of email"
 TIMING_MARKER = "[ivvlyn] followup timing fix"
 SKIP_NO_UPDATE_MARKER = "[ivvlyn] skip noop no update"
@@ -188,7 +189,7 @@ return [{ json: { ...email, wa_nudge_text: msg, phone: lead.phone || '' } }];
 def _claude_followup_messages_expr(task_prompt: str) -> str:
     """n8n-safe messages expression — no `/regex/` literals (break n8n expression parser)."""
     task_js = json.dumps(task_prompt)
-    rules_js = json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)
+    rules_js = json.dumps(VAANI_FOLLOWUP_PROMPT_RULES + VAANI_FOLLOWUP_TEMPLATE_JSON_RULES)
     return (
         "={{ (() => {\n"
         "const lead = $('Route By Action').item.json || {};\n"
@@ -216,27 +217,31 @@ def _claude_followup_messages_expr(task_prompt: str) -> str:
 
 
 CLAUDE_WA_URGENT_PROMPT = _claude_followup_messages_expr(
-    "Write an urgent WhatsApp follow-up (80-100 words). Create urgency (limited units/price increase/high demand). "
-    "Include a clear call-to-action for site visit or reply. Use 2-4 emojis naturally. "
-    "Sound human, not bot. Return ONLY the message."
+    "Fill template ssp_followup_urgent (3 params). "
+    "params[0]=lead first name or 'there'. "
+    "params[1]=project display name (e.g. Singapore Marina). "
+    "params[2]=one urgency sentence (limited units, price rise, or high demand) — 15-30 words."
 )
 
 CLAUDE_PROPERTIES_PROMPT = _claude_followup_messages_expr(
-    "Write a WhatsApp property follow-up 130-150 words. Mention 2 specific properties with details. "
-    "Create urgency. End with weekend site visit offer. Use 4-6 emojis naturally. "
-    "Sound like a real person, not a bot. Return ONLY the message."
+    "Fill template ssp_followup_properties (2 params). "
+    "params[0]=lead first name or 'there'. "
+    "params[1]=middle paragraph ONLY (fits after 'Hope you are doing well.'): mention 2 specific "
+    "matching properties with brief details, light urgency, 50-90 words. No greeting or sign-off."
 )
 
 CLAUDE_SOCIAL_PROOF_PROMPT = _claude_followup_messages_expr(
-    "Write a WhatsApp social proof message 120-140 words. Share a specific success story with client "
-    "testimonial. Make it relatable and inspiring. Soft call-to-action for private showing. "
-    "Use 3-5 emojis naturally. Sound like sharing a friend's success story. Return ONLY the message."
+    "Fill template ssp_followup_social (2 params). "
+    "params[0]=lead first name or 'there'. "
+    "params[1]=one success story paragraph with relatable client testimonial — 40-80 words. "
+    "No greeting or sign-off."
 )
 
 CLAUDE_BREAKUP_PROMPT = _claude_followup_messages_expr(
-    "Write a warm goodbye message under 80 words. Tone: Understanding friend, zero pressure. "
-    "We understand they might be busy, no hard feelings, we're here whenever ready. "
-    "Include 2-3 emojis. Sound human and caring, NOT salesy. Return ONLY the message."
+    "Fill template ssp_followup_breakup (3 params). "
+    "params[0]=lead first name or 'there'. "
+    "params[1]=one warm understanding sentence (zero pressure, they may be busy). "
+    "params[2]=project or area name to explore later. No greeting or sign-off."
 )
 
 CLAUDE_COMPARISON_WA_JSON_BODY = (
@@ -251,8 +256,14 @@ CLAUDE_COMPARISON_WA_JSON_BODY = (
     "  var sp = rawName.indexOf(' ');\n"
     "  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n"
     "}\n"
-    f"var rules = {json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)};\n"
-    "var task = 'Write a WhatsApp message comparing 3 properties for this lead. For each property include name, location, BHK/size, price range, 3-4 positive highlights (unique strengths only — different pros per project), and approximate EMI. Do NOT mention cons, downsides, negatives, drawbacks, or anything with ❌. Use WhatsApp-friendly formatting (short lines, *bold* for property names). 280-380 words. End with a clear CTA to reply for site visit or a call. Use 3-5 emojis naturally. Return ONLY the message text — no JSON, no HTML, no subject line.';\n"
+    f"var rules = {json.dumps(VAANI_FOLLOWUP_PROMPT_RULES + VAANI_FOLLOWUP_TEMPLATE_JSON_RULES)};\n"
+    "var task = 'Fill template ssp_followup_comparison (2 params). "
+    "params[0]=lead first name or there. "
+    "params[1]=WhatsApp 3-property comparison body ONLY (template supplies Hi and closing): "
+    "for each property include name, location, BHK/size, price range, 3-4 positive highlights "
+    "(unique per project), approximate EMI. No cons or negatives. "
+    "WhatsApp-friendly short lines, *bold* property names. 280-380 words. "
+    "End with CTA to reply for site visit or call.';\n"
     "var prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n"
     "  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n"
     "  + ' in ' + String(lead.location_preference || '')\n"

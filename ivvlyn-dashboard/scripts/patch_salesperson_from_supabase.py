@@ -39,6 +39,7 @@ function matchProject(list, lead) {
     lead.property_interest,
     lead.project,
     lead.message,
+    lead.message_body,
   ].filter(Boolean).join(' '));
   if (!list.length) return null;
   if (hay) {

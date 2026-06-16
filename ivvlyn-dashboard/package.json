@@ -17,6 +17,7 @@
     "audit:ssp": "node scripts/audit-ssp-client.mjs",
     "patch:ssp-demo": "node scripts/patch-ssp-demo-prep.mjs",
     "seed:admin": "node scripts/seed-admin-login.mjs",
+    "backfill:scores": "tsx scripts/backfill-lead-scores.ts",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {

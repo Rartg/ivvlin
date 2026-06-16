@@ -9,7 +9,12 @@ import ConversationThread from "@/components/dashboard/ConversationThread";
 import InboxTeamPanel, { type TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { isLatestConversationResolved, leadNeedsReply } from "@/lib/inbox/lead-filters";
+import { isLatestConversationResolved } from "@/lib/inbox/lead-filters";
+import {
+  markLeadChatOpened,
+  readOpenedLeadIds,
+  showInboxUnreadDot,
+} from "@/lib/inbox/opened-leads";
 import { cn } from "@/lib/utils";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 import RelativeTime from "@/components/ui/relative-time";
@@ -91,12 +96,22 @@ export default function ConversationsClient({
   const [searchingHistory, setSearchingHistory] = useState(false);
   const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(initialActiveLeadId));
   const [showMobileTeamPanel, setShowMobileTeamPanel] = useState(false);
+  const [openedLeadIds, setOpenedLeadIds] = useState<Set<string>>(() => new Set());
   const activeIdRef = useRef<string | null>(initialActiveLeadId);
   const activeLeadUuidRef = useRef<string | null>(null);
 
   useEffect(() => {
     setListItems(items);
   }, [items]);
+
+  useEffect(() => {
+    setOpenedLeadIds(readOpenedLeadIds(clientId, currentUserId));
+  }, [clientId, currentUserId]);
+
+  useEffect(() => {
+    if (!initialActiveLeadId) return;
+    setOpenedLeadIds(markLeadChatOpened(clientId, currentUserId, initialActiveLeadId));
+  }, [clientId, currentUserId, initialActiveLeadId]);
 
   /** Hydrate / refresh list previews from n8n `messages` (Vaani + Interakt chatbot). */
   useEffect(() => {
@@ -407,7 +422,7 @@ export default function ConversationsClient({
       list = list.filter((i) => isLatestConversationResolved(i.latest_conversation_status, i.inbox_status));
     }
     if (queueFilter === "unread") {
-      list = list.filter((i) => leadNeedsReply(i));
+      list = list.filter((i) => showInboxUnreadDot(i, openedLeadIds));
     }
     if (queueFilter === "pinned") {
       list = list.filter((i) => i.inbox_starred);
@@ -421,7 +436,7 @@ export default function ConversationsClient({
       if (!deepSearchLeadIds) return false;
       return deepSearchLeadIds.has(i.lead_id);
     });
-  }, [listItems, query, channelTab, queueFilter, currentUserId, deepSearchLeadIds]);
+  }, [listItems, query, channelTab, queueFilter, currentUserId, deepSearchLeadIds, openedLeadIds]);
 
   const activeLead =
     listItems.find((i) => i.lead_id === activeId) ??
@@ -462,6 +477,7 @@ export default function ConversationsClient({
 
   async function openLead(leadId: string) {
     setActiveId(leadId);
+    setOpenedLeadIds(markLeadChatOpened(clientId, currentUserId, leadId));
     setShowMobileThread(true);
     setShowMobileTeamPanel(false);
     router.replace(buildConversationsPath(leadId, queueFilter));
@@ -607,8 +623,8 @@ export default function ConversationsClient({
                         >
                           {i.mode === "human" ? "Human" : "AI"}
                         </span>
-                        {leadNeedsReply(i) ? (
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500" title="Needs reply" aria-hidden />
+                        {showInboxUnreadDot(i, openedLeadIds) ? (
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500" title="New — not opened yet" aria-hidden />
                         ) : null}
                       </div>
                       <div className="whitespace-nowrap text-[11px] text-[#888]">

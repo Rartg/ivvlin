@@ -58,3 +58,11 @@ VAANI_FOLLOWUP_PROMPT_RULES = (
     "When comparing or recommending properties: highlight only strengths and differentiators — "
     "never list cons, downsides, negatives, drawbacks, or ❌/minus points for any project."
 )
+
+VAANI_FOLLOWUP_TEMPLATE_JSON_RULES = (
+    "\\n\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON — no markdown fences, no extra text: "
+    '{\\"params\\":[\\"value1\\",\\"value2\\", ...]}. '
+    "Vaani sends an approved WhatsApp template — params are variable values ONLY (not the full message). "
+    "The template already includes Hi {{1}}, closing lines, and signature. "
+    "Never put the lead's name in params[1+] unless that variable is the name field."
+)

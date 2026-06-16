@@ -5,11 +5,8 @@ import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
+import { fetchLeadAggregateCounts, fetchLeadMessageContextMap } from "@/lib/leads/lead-metrics";
 import {
-  countLeadsByBucket,
-  leadIsCold,
-  leadIsHot,
-  leadIsWarm,
   parseLeadsFilterParam,
   type LeadsFilterParam,
 } from "@/lib/dashboard/pipeline-buckets";
@@ -61,17 +58,11 @@ export default async function LeadsPage({
 
   const db = createServiceRoleClient() ?? supabase;
 
-  const [{ data: leadsRows }, { data: visitRows }] = await Promise.all([
-    db
-      .from("leads")
-      .select(
-        "id, lead_id, name, phone, email, score, status, stage, channel, primary_source, sources, created_at, last_contact_at, last_reply_at, bhk_preference, location_preference, budget, property_interest, mode, assigned_to, next_follow_up, message, preferred_lang, follow_up_step, follow_up_paused, dnd, instagram_psid",
-      )
-      .eq("client_id", clientId)
-      .order("created_at", { ascending: false })
-      .limit(500),
-    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
-  ]);
+  const { data: visitRows } = await db
+    .from("site_visits")
+    .select("lead_id")
+    .eq("client_id", clientId)
+    .limit(5000);
 
   const siteVisitLeadIds = new Set<string>();
   for (const v of visitRows ?? []) {
@@ -79,13 +70,26 @@ export default async function LeadsPage({
     if (id) siteVisitLeadIds.add(id);
   }
 
-  const leads = (leadsRows ?? []).map((r) => mapDbLeadRowToLead(r as Record<string, unknown>, clientId)) as Lead[];
+  const [{ data: leadsRows }, aggregateCounts] = await Promise.all([
+    db
+      .from("leads")
+      .select(
+        "id, lead_id, name, phone, email, score, status, stage, channel, primary_source, sources, created_at, last_contact_at, last_reply_at, bhk_preference, location_preference, budget, property_interest, mode, assigned_to, next_follow_up, message, preferred_lang, follow_up_step, follow_up_paused, dnd, instagram_psid",
+      )
+      .eq("client_id", clientId)
+      .order("created_at", { ascending: false })
+      .limit(2000),
+    fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds),
+  ]);
 
-  const bucketCounts = countLeadsByBucket(leads, siteVisitLeadIds);
+  const leadUuids = (leadsRows ?? []).map((r) => String((r as { id?: string }).id ?? "")).filter(Boolean);
+  const messageMap = await fetchLeadMessageContextMap(db, leadUuids);
 
-  const hotCount = leads.filter(leadIsHot).length;
-  const warmCount = leads.filter(leadIsWarm).length;
-  const coldCount = leads.filter(leadIsCold).length;
+  const leads = (leadsRows ?? []).map((r) => {
+    const row = r as Record<string, unknown>;
+    const id = String(row.id ?? "");
+    return mapDbLeadRowToLead(row, clientId, messageMap.get(id)) as Lead;
+  });
 
   const resolved = searchParams ? await searchParams : undefined;
   const initialBucket = ((): LeadsFilterParam => {
@@ -104,17 +108,7 @@ export default async function LeadsPage({
           leads={leads}
           siteVisitLeadIds={[...siteVisitLeadIds]}
           initialBucket={initialBucket}
-          counts={{
-            all: leads.length,
-            hot: hotCount,
-            warm: warmCount,
-            cold: coldCount,
-            site_visit: bucketCounts.site_visit,
-            lost: leads.filter((l) => l.status === "lost").length,
-            new: bucketCounts.new,
-            qualified: bucketCounts.qualified,
-            closed: bucketCounts.closed,
-          }}
+          counts={aggregateCounts}
         />
       </Suspense>
     </>

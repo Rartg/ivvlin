@@ -25,7 +25,7 @@ assert _vspec.loader is not None
 _vspec.loader.exec_module(_vmod)
 VAANI_VOICE_HELPERS_JS = _vmod.VAANI_VOICE_HELPERS_JS
 
-MARKER = "[ivvlyn] wa meta templates v1 interakt"
+MARKER = "[ivvlyn] wa meta templates v2 followup-force-tpl"
 
 
 def _escape_n8n_regex_backrefs(js: str) -> str:
@@ -80,6 +80,11 @@ WA_HELPERS_JS = (
     "var out=defaults.slice();var s=String(parsed.session_text||'').trim();"
     "if(s&&out.length>1)out[1]=s.substring(0,1024);"
     "return out.map(function(p){return String(p||'').substring(0,1024);});} "
+    "function ivvFillTemplateParams(parsed,defaults){"
+    "if(parsed.params&&parsed.params.length>=defaults.length){"
+    "return parsed.params.slice(0,defaults.length).map(function(p,i){"
+    "return String(p||defaults[i]||'').substring(0,1024);});} "
+    "return defaults.map(function(p){return String(p||'').substring(0,1024);});} "
     "function ivvInteraktAddr(to){var cc=String($env.INTERAKT_COUNTRY_CODE||'+91').trim();"
     "if(!cc.startsWith('+'))cc='+'+cc.replace(/\\D/g,'');"
     "var local=String(to||'').replace(/\\D/g,'');var ccDigits=cc.replace(/\\D/g,'');"
@@ -99,6 +104,22 @@ WA_HELPERS_JS = (
     "if(isNaN(d.getTime()))return String(iso||'');"
     "return new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short',"
     "hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).format(d)+' IST';} "
+    "function ivvIsLeadForm(src){src=String(src||'').toLowerCase();"
+    "return src.indexOf('lead_form')>=0||src.indexOf('meta_lead')>=0;} "
+    "function ivvIsInboundWa(src){src=String(src||'').toLowerCase();"
+    "return src.indexOf('inbound')>=0||src.indexOf('ctwa')>=0;} "
+    "function ivvWelcomePitch(bm){bm=bm||{};var proj=bm.primary_project||{};"
+    "var projectName=String(proj.display_name||bm.primary_project_name||proj.name||'our project').trim();"
+    "var loc=String(bm.primary_location_text||proj.location_text||'').trim();"
+    "var pitch=String(proj.description||'').trim();"
+    "if(!pitch||pitch.length<40){"
+    "pitch=projectName+(loc?(' ke paas, '+loc):'')+' — premium project hai Sarthak Singapore Group ka.';"
+    "}return String(pitch).substring(0,1024);} "
+    "function ivvWelcomeBrochureBlock(bm){bm=bm||{};"
+    "var brochure=String(bm.primary_brochure_url||bm.alternate_brochure_url||'').trim();"
+    "if(brochure){"
+    "return ('Yeh lo brochure — saari details isme hain:\\n'+brochure+'\\n\\nKya aap site visit schedule karna chahenge?').substring(0,1024);"
+    "}return 'Main aapko pricing aur floor plans jaldi share karti hoon.\\n\\nBudget range kya hai aapka? Site visit schedule karna chahenge?';} "
 )
 
 USE_INTERAKT_JS = (
@@ -142,10 +163,12 @@ def _send_expr(
     tpl_env: str,
     tpl_default: str,
     defaults_js: str,
-    force_template_js: str = "false",
+    force_template: bool = False,
     interakt_text_only: bool = True,
 ) -> str:
     """Build n8n jsonBody expression for dual session/template Meta send."""
+    force_template_js = "true" if force_template else "false"
+    fill_fn = "ivvFillTemplateParams" if force_template else "ivvFillParams"
     if claude_node:
         claude_src = (
             f"String($('{claude_node}').item.json.content && "
@@ -175,7 +198,7 @@ def _send_expr(
         + f"var claudeRaw = {claude_src}; "
         + "var parsed = ivvParseClaude(claudeRaw); "
         + f"var defaults = {defaults_js}; "
-        + "var params = ivvFillParams(parsed, defaults); "
+        + f"var params = {fill_fn}(parsed, defaults); "
         + f"var tplName = ivvTplEnv('{tpl_env}', '{tpl_default}'); "
         + "var tplLang = ivvTplEnv('SSP_WA_TEMPLATE_LANG', 'en'); "
         + f"var forceTpl = {force_template_js}; "
@@ -256,26 +279,30 @@ def _patch_send_node(
 
 
 def _patch_welcome_send(w: dict) -> None:
-    # Meta Lead Form = template. Inbound WhatsApp (hii/CTWA) = session text from Claude.
+    # Meta Lead Form = both intro + welcome templates (lead never messaged).
+    # CTWA / inbound WhatsApp = session text from Claude.
     # After Send Intro Video Link, $json is Graph API response — read prep row explicitly.
     body = _n8n_json_body(
         "var prep = $('Prepare WA Request').first().json || {}; "
         + "var nl = $('Normalize Lead Data').first().json || {}; "
+        + "var bm = $('Budget Matcher').first().json || {}; "
         + "var src = String(nl.primary_source || nl.source || prep.source || '').toLowerCase(); "
-        + "var isLeadForm = src.indexOf('lead_form') >= 0 || src.indexOf('meta_lead') >= 0; "
-        + "var isInbound = src.indexOf('inbound') >= 0 || src.indexOf('ctwa') >= 0 || src.indexOf('interakt') >= 0; "
+        + "var isLeadForm = ivvIsLeadForm(src); "
+        + "var isInbound = ivvIsInboundWa(src); "
         + "var leadName = String(nl.name || prep.name || '').trim(); "
         + "var to = ivvPhone(prep.wa_to || nl.phone || prep.phone || prep.phone_number); "
         + "if (!to) throw new Error('wa_welcome_missing_phone'); "
         + "var claudeRaw = String(prep.wa_message_text || '').trim(); "
         + "var parsed = ivvParseClaude(claudeRaw); "
-        + "var project = String(nl.primary_project_name || nl.property_interest || prep.ad_project || 'Singapore Marina').trim(); "
-        + "var defaults = [ivvFirstName(leadName), project, "
+        + "var project = String(nl.primary_project_name || nl.property_interest || prep.ad_project || bm.primary_project_name || 'Singapore Marina').trim(); "
+        + "var leadFormDefaults = [ivvFirstName(leadName), ivvWelcomePitch(bm), ivvWelcomeBrochureBlock(bm)]; "
+        + "var ctwaDefaults = [ivvFirstName(leadName), project, "
         + "String(parsed.session_text || claudeRaw || 'I would love to share details and arrange a site visit.').substring(0,240)]; "
-        + "var params = ivvFillParams(parsed, defaults); "
+        + "var defaults = isLeadForm ? leadFormDefaults : ctwaDefaults; "
+        + "var params = isLeadForm ? ivvFillTemplateParams(parsed, defaults) : ivvFillParams(parsed, defaults); "
         + "var tplName = ivvTplEnv('SSP_WA_TPL_LEAD_WELCOME', 'ssp_lead_welcome'); "
         + "var tplLang = ivvTplEnv('SSP_WA_TEMPLATE_LANG', 'en'); "
-        + "var useSession = isInbound || ivvSessionOpen(nl) || (!isLeadForm && !!claudeRaw); "
+        + "var useSession = !isLeadForm && (isInbound || ivvSessionOpen(nl) || !!claudeRaw); "
         + f"if ({USE_INTERAKT_JS}) {{ "
         + "  if (useSession) { "
         + "    var msg = String(parsed.session_text || claudeRaw || '').trim(); "
@@ -305,14 +332,13 @@ def _patch_claude_prompts_json_hint(w: dict) -> None:
         "params = template variable values in order; session_text = full message if session mode."
     )
     prompt_nodes = {
-        "Claude - WhatsApp Urgent": 3,
         "Claude - 24hr Reminder": 3,
         "Claude - 2hr Reminder": 4,
         "Claude - No Show": 2,
         "Claude - Post Visit": 3,
     }
-    # Follow-up engine Claude nodes (Properties / Social Proof / Breakup) use plain text —
-    # patched by patch_followup_whatsapp_only.repatch_followup_claude_prompts (never JSON-hint here).
+    # Follow-up engine Claude nodes use JSON params (patch_followup_whatsapp_only) — template-only sends.
+    # Visit / urgent JSON hints below are for non-follow-up nodes only.
     for n in w.get("nodes", []):
         nm = n.get("name")
         if nm not in prompt_nodes:
@@ -476,7 +502,8 @@ def patch_whatsapp_templates(w: dict) -> dict:
     _patch_prepare_wa_request(w)
     _patch_welcome_send(w)
 
-    # Follow-up sends
+    # Follow-up sends — always approved template (Claude fills params only; replies stay free-form)
+    _FOLLOWUP_TPL = dict(force_template=True, interakt_text_only=False)
     _patch_send_node(
         w,
         "Send WhatsApp - Properties",
@@ -489,6 +516,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
                 "'We have premium options in ' + String(lead.location_preference || 'Indore') + "
                 "+ ' matching your interest.']"
             ),
+            **_FOLLOWUP_TPL,
         ),
     )
     _patch_send_node(
@@ -503,6 +531,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
                 "String(lead.property_interest || lead.primary_project_name || 'our project'), "
                 "'Limited units available — reply to reserve a visit slot.']"
             ),
+            **_FOLLOWUP_TPL,
         ),
     )
     _patch_send_node(
@@ -517,6 +546,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
                 "'A family recently booked at ' + String(lead.property_interest || 'Singapore Marina') + "
                 "+ ' and loved the amenities.']"
             ),
+            **_FOLLOWUP_TPL,
         ),
     )
     _patch_send_node(
@@ -527,16 +557,12 @@ def patch_whatsapp_templates(w: dict) -> dict:
             claude_node="Claude - Email Comparison",
             claude_from_input=False,
             tpl_env="SSP_WA_TPL_FOLLOWUP_4",
-            tpl_default="ssp_followup_properties",
+            tpl_default="ssp_followup_comparison",
             defaults_js=(
                 "[ivvFirstName(lead.name), "
-                "String((function(){ "
-                "var t = String($('Claude - Email Comparison').item.json.content && "
-                "$('Claude - Email Comparison').item.json.content[0] && "
-                "$('Claude - Email Comparison').item.json.content[0].text || '').trim(); "
-                "return t ? t.substring(0, 240) : '3-property comparison matching your budget'; "
-                "})())]"
+                "'Here is a quick comparison of 3 projects matching your budget — reply for site visit or call.']"
             ),
+            **_FOLLOWUP_TPL,
         ),
     )
 
@@ -553,6 +579,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
                 "'Take your time — no rush at all.', "
                 "String(lead.property_interest || lead.location_preference || 'Indore')]"
             ),
+            **_FOLLOWUP_TPL,
         ),
     )
 

@@ -53,6 +53,9 @@ return [{{ json: {{ ...lead, email_comparison_ok: ok }} }}];
 
 ENRICH_REPLY_SP_JS = f"""// {REPLY_SP_MARKER}
 {MATCH_PROJECT_JS}
+function cleanUrl(u) {{
+  return String(u || '').replace(/[\\r\\n\\t]+/g, '').trim();
+}}
 const lead = $('Rule-Based Scoring Engine').first().json || {{}};
 const clientId = String(lead.client_id || $env.SSP_CLIENT_ID || '').trim();
 let list = [];
@@ -70,7 +73,11 @@ if (clientId) {{
     list = Array.isArray(rows) ? rows : [];
   }} catch (e) {{ list = []; }}
 }}
-const matched = matchProject(list, lead);
+const leadForMatch = {{
+  ...lead,
+  message: lead.message || lead.message_body || '',
+}};
+const matched = matchProject(list, leadForMatch);
 const spName = String(matched?.salesperson_name || '').trim();
 const spPhone = cleanPhone(matched?.salesperson_phone || '');
 const projName = String(
@@ -79,6 +86,10 @@ const projName = String(
 return [{{ json: {{
   ...lead,
   primary_project_name: projName,
+  primary_brochure_url: cleanUrl(lead.primary_brochure_url || matched?.brochure_url || ''),
+  primary_video_url: cleanUrl(lead.primary_video_url || matched?.video_url || ''),
+  primary_map_link: cleanUrl(lead.primary_map_link || matched?.map_link || ''),
+  primary_location_text: String(lead.primary_location_text || matched?.location_text || '').trim(),
   primary_salesperson_name: spName,
   primary_salesperson_phone: spPhone,
   salesperson_phone: spPhone,

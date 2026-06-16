@@ -1,5 +1,13 @@
 /** Shared lead pipeline bucket logic (dashboard widget + leads page filters). */
 
+import { resolveLeadScore, type EngagementScoreInput } from "@/lib/leads/engagement-score";
+import {
+  leadIsColdByScore,
+  leadIsHotByScore,
+  leadIsWarmByScore,
+  temperatureFromScore,
+} from "@/lib/leads/temperature";
+
 export type PipelineBucket =
   | "new"
   | "qualified"
@@ -95,44 +103,44 @@ const SITE_VISIT_STAGES = new Set([
   "visit_push",
 ]);
 
-const CLOSED_STAGES = new Set(["closed_won", "closed_lost"]);
-const QUALIFIED_STAGES = new Set(["qualified", "negotiating", "contacted", "budget_received", "configuration_sent"]);
+const CLOSED_STAGES = new Set(["closed_won", "closed_lost", "won", "lost"]);
+/** CRM stages that mean "qualified" only when score is still cold (≤25). */
+const QUALIFIED_STAGES = new Set(["qualified", "negotiating", "negotiation", "interested"]);
 
-export type LeadBucketInput = {
+function hasQualificationSignals(lead: LeadBucketInput): boolean {
+  return Boolean(
+    String(lead.bhk_preference ?? "").trim() ||
+      String(lead.budget ?? "").trim() ||
+      String(lead.location_preference ?? "").trim(),
+  );
+}
+
+export type LeadBucketInput = EngagementScoreInput & {
   lead_id?: string;
   stage?: string | null;
   status?: string | null;
-  score?: number | null;
 };
 
 function leadScoreValue(lead: LeadBucketInput): number {
-  if (typeof lead.score === "number" && !Number.isNaN(lead.score)) return lead.score;
-  if (lead.score != null) {
-    const n = Number(lead.score);
-    if (!Number.isNaN(n)) return n;
-  }
-  return 0;
+  return resolveLeadScore(lead);
 }
 
-/** Temperature (hot/warm/cold) — independent of pipeline stage; a hot lead can also be in site visit. */
+/** Temperature from score only — cold ≤25, warm 26–69, hot ≥70. */
 export function leadIsHot(lead: LeadBucketInput): boolean {
-  const status = String(lead.status ?? "").toLowerCase();
-  const score = leadScoreValue(lead);
-  return status === "hot" || score >= 70;
+  return leadIsHotByScore({ score: leadScoreValue(lead) });
 }
 
 export function leadIsWarm(lead: LeadBucketInput): boolean {
-  if (leadIsHot(lead)) return false;
-  const status = String(lead.status ?? "").toLowerCase();
-  const score = leadScoreValue(lead);
-  return status === "warm" || (score >= 50 && score < 70);
+  return leadIsWarmByScore({ score: leadScoreValue(lead) });
 }
 
 export function leadIsCold(lead: LeadBucketInput): boolean {
-  if (leadIsHot(lead) || leadIsWarm(lead)) return false;
-  const status = String(lead.status ?? "").toLowerCase();
-  const score = leadScoreValue(lead);
-  return status === "cold" || score < 50;
+  return leadIsColdByScore({ score: leadScoreValue(lead) });
+}
+
+/** Display / pill status derived from score (ignores stale DB status). */
+export function leadTemperatureStatus(lead: LeadBucketInput): "hot" | "warm" | "cold" {
+  return temperatureFromScore(leadScoreValue(lead));
 }
 
 export function leadCreatedToday(createdAt: string | null | undefined, tz = "Asia/Kolkata"): boolean {
@@ -168,13 +176,19 @@ export function classifyLeadBucket(
   const leadId = String(lead.lead_id ?? "");
   const stage = String(lead.stage ?? "").toLowerCase();
   const status = String(lead.status ?? "").toLowerCase();
-  const score = typeof lead.score === "number" ? lead.score : 0;
 
   if (leadIsSiteVisitBucket(leadId, stage, status, siteVisitLeadIds)) return "site_visit";
   if (CLOSED_STAGES.has(stage) || status === "closed" || status === "lost") return "closed";
-  if (QUALIFIED_STAGES.has(stage)) return "qualified";
+
+  // Score bands first — hot/warm must not be swallowed by early CRM stages like "contacted".
   if (leadIsHot(lead)) return "hot";
   if (leadIsWarm(lead)) return "warm";
+
+  // Cold (≤25) but shared BHK / budget / location → qualified nurture bucket.
+  if (QUALIFIED_STAGES.has(stage) || (leadIsCold(lead) && hasQualificationSignals(lead))) {
+    return "qualified";
+  }
+
   return "new";
 }
 

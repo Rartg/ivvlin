@@ -4,11 +4,13 @@ type Props = {
   score: number;
 };
 
+import { temperatureFromScore } from "@/lib/leads/temperature";
+
 function scoreColor(score: number) {
-  if (score >= 90) return { color: "#4ADE80", bg: "#0F3A22" };
-  if (score >= 70) return { color: "#16A34A", bg: "#10311f" };
-  if (score >= 50) return { color: "#D97706", bg: "#2A1F0A" };
-  return { color: "#888888", bg: "#2A2A2A" };
+  const t = temperatureFromScore(score);
+  if (t === "hot") return { color: "#FF6B35", bg: "#3a1a0f" };
+  if (t === "warm") return { color: "#F59E0B", bg: "#2A1F0A" };
+  return { color: "#60A5FA", bg: "#1e293b" };
 }
 
 export default function ScoreBar({ score }: Props) {

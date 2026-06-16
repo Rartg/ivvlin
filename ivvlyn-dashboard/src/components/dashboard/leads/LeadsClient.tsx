@@ -10,6 +10,7 @@ import {
   leadIsCold,
   leadIsHot,
   leadIsWarm,
+  leadTemperatureStatus,
   parseLeadsFilterParam,
   PIPELINE_BUCKET_LABEL,
   PIPELINE_BUCKET_STYLE,
@@ -205,23 +206,8 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
     return list;
   }, [leads, filter, siteVisitSet, channelFilter, sortKey, query]);
 
-  const chipCounts = useMemo(
-    () => ({
-      all: leads.length,
-      hot: leads.filter(leadIsHot).length,
-      warm: leads.filter(leadIsWarm).length,
-      cold: leads.filter(leadIsCold).length,
-      site_visit: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "site_visit").length,
-      new: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "new").length,
-      qualified: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "qualified").length,
-      closed: leads.filter((l) => classifyLeadBucket(l, siteVisitSet) === "closed").length,
-      lost: leads.filter((l) => l.status === "lost").length,
-    }),
-    [leads, siteVisitSet],
-  );
-
   const extraChips = EXTRA_PIPELINE_CHIPS.filter(
-    (b) => !VISIBLE_CHIPS.some((c) => c.value === b) && (chipCounts[b] ?? 0) > 0,
+    (b) => !VISIBLE_CHIPS.some((c) => c.value === b) && (counts[b] ?? 0) > 0,
   );
 
   const activeFilterLabel = useMemo(() => {
@@ -295,7 +281,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                           ),
                     )}
                   >
-                    {label} ({chipCounts[countKey]})
+                    {label} ({counts[countKey]})
                   </button>
                 );
               })}
@@ -317,7 +303,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                           ),
                     )}
                   >
-                    {PIPELINE_BUCKET_LABEL[bucket]} ({chipCounts[bucket] ?? 0})
+                    {PIPELINE_BUCKET_LABEL[bucket]} ({counts[bucket] ?? 0})
                   </button>
                 );
               })}
@@ -414,7 +400,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                           </TableCell>
 
                           <TableCell>
-                            <LeadStatusPill status={l.status} />
+                            <LeadStatusPill status={leadTemperatureStatus(l)} />
                           </TableCell>
 
                           <TableCell>
@@ -485,7 +471,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                               <div className="truncate text-[14px] font-medium text-white">{l.name ?? "Lead"}</div>
                               <div className="mt-0.5 text-[12px] text-[#888]">{phone ?? "No phone"}</div>
                             </div>
-                            <LeadStatusPill status={l.status} />
+                            <LeadStatusPill status={leadTemperatureStatus(l)} />
                           </div>
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <ChannelBadge channel={l.channel} />
