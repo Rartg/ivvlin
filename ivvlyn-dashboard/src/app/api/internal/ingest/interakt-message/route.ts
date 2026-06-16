@@ -41,7 +41,8 @@ export async function POST(req: Request) {
 
   let phone = typeof body.phone === "string" ? body.phone.trim() : "";
   let message_body = typeof body.message_body === "string" ? body.message_body.trim() : "";
-  let direction = body.direction === "inbound" ? "inbound" : body.direction === "outbound" ? "outbound" : null;
+  let direction: "inbound" | "outbound" | null =
+    body.direction === "inbound" ? "inbound" : body.direction === "outbound" ? "outbound" : null;
   let sender_type = typeof body.sender_type === "string" ? body.sender_type.trim() : "";
   let provider_message_id =
     typeof body.provider_message_id === "string" ? body.provider_message_id.trim() : undefined;
@@ -71,10 +72,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, skipped: true, reason: "lead_not_found", phone });
   }
 
+  const resolvedDirection: "inbound" | "outbound" = direction;
+
   const result = await insertLeadMessage(svc, {
     leadUuid: lead.lead_uuid,
     message_body,
-    direction,
+    direction: resolvedDirection,
     sender_type,
     provider_message_id,
     created_at,
