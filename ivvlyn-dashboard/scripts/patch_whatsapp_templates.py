@@ -297,15 +297,14 @@ def _patch_claude_prompts_json_hint(w: dict) -> None:
         "params = template variable values in order; session_text = full message if session mode."
     )
     prompt_nodes = {
-        "Claude - Properties Message": 2,
         "Claude - WhatsApp Urgent": 3,
-        "Claude - Social Proof": 2,
-        "Claude - Breakup Message": 3,
         "Claude - 24hr Reminder": 3,
         "Claude - 2hr Reminder": 4,
         "Claude - No Show": 2,
         "Claude - Post Visit": 3,
     }
+    # Follow-up engine Claude nodes (Properties / Social Proof / Breakup) use plain text —
+    # patched by patch_followup_whatsapp_only.repatch_followup_claude_prompts (never JSON-hint here).
     for n in w.get("nodes", []):
         nm = n.get("name")
         if nm not in prompt_nodes:

@@ -1365,6 +1365,17 @@ def walk_jsonbody_pipeline_nodes(w: dict) -> dict:
     return w
 
 
+def _patch_followup_claude_final(w: dict) -> dict:
+    """Follow-up Claude prompts must be applied after all other patches (n8n regex-in-expression safe)."""
+    path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
+    spec = importlib.util.spec_from_file_location("patch_followup_whatsapp_only", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_followup_whatsapp_only.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.repatch_followup_claude_prompts(w)
+
+
 def main() -> None:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/wf-live.json")
     w = json.loads(path.read_text(encoding="utf-8"))
@@ -1413,6 +1424,7 @@ def main() -> None:
     w = _patch_interakt_message_logging(w)
     w = _patch_demo_followup_stages(w)
     w = _patch_notify_graph_http(w)
+    w = _patch_followup_claude_final(w)
     slim = strip_for_put(w)
     sys.stdout.write(json.dumps(slim))
 

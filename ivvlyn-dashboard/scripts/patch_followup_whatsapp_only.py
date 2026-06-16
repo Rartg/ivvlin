@@ -182,42 +182,42 @@ return [{ json: { ...email, wa_nudge_text: msg, phone: lead.phone || '' } }];
 """
 )
 
-CLAUDE_WA_URGENT_PROMPT = (
-    "={{ (() => { "
-    + VAANI_VOICE_HELPERS_JS
-    + "const lead = $('Route By Action').item.json; "
-    + "const displayName = toDisplayFirstName(lead.name) || 'there (omit placeholder names)'; "
-    + "const prompt = "
-    + "`FOLLOW-UP CONTEXT:\\nLead first name: ${displayName}\\nInterest: ${lead.bhk_preference || 'property'} in "
-    + "${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: "
-    + "${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite an urgent WhatsApp follow-up "
-    + "(80-100 words). Create urgency (limited units/price increase/high demand). Include a clear "
-    + "call-to-action for site visit or reply. Use 2-4 emojis naturally. Sound human, not bot. "
-    + "Return ONLY the message.` + "
-    + json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)
-    + "; "
-    + "return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
-)
-
 
 def _claude_followup_messages_expr(task_prompt: str) -> str:
-    """Build a valid n8n messages= expression (toDisplayFirstName + json.dumps rules)."""
+    """n8n-safe messages expression — no `/regex/` literals (break n8n expression parser)."""
+    task_js = json.dumps(task_prompt)
+    rules_js = json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)
     return (
-        "={{ (() => { "
-        + VAANI_VOICE_HELPERS_JS
-        + "const lead = $('Route By Action').item.json; "
-        + "const displayName = toDisplayFirstName(lead.name) || 'there (omit placeholder names)'; "
-        + "const prompt = "
-        + "`FOLLOW-UP CONTEXT:\\nLead first name: ${displayName}\\nInterest: ${lead.bhk_preference || 'property'} in "
-        + "${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: "
-        + "${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\n"
-        + task_prompt
-        + "` + "
-        + json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)
-        + "; "
-        + "return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+        "={{ (() => {\n"
+        "const lead = $('Route By Action').item.json || {};\n"
+        "var rawName = String(lead.name || '').trim();\n"
+        "var low = rawName.toLowerCase();\n"
+        "var displayName = 'there (omit placeholder names)';\n"
+        "if (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && "
+        "low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && "
+        "low !== 'customer' && low !== 'whatsapp') {\n"
+        "  var sp = rawName.indexOf(' ');\n"
+        "  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n"
+        "}\n"
+        f"var task = {task_js};\n"
+        f"var rules = {rules_js};\n"
+        "var prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n"
+        "  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n"
+        "  + ' in ' + String(lead.location_preference || '')\n"
+        "  + '\\nBudget: ' + String(lead.budget || 'flexible')\n"
+        "  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n"
+        "  + '\\nScore: ' + String(lead.new_score)\n"
+        "  + '\\n\\n' + task + rules;\n"
+        'return [{\"role\":\"user\",\"content\":prompt}];\n'
+        "})() }}"
     )
 
+
+CLAUDE_WA_URGENT_PROMPT = _claude_followup_messages_expr(
+    "Write an urgent WhatsApp follow-up (80-100 words). Create urgency (limited units/price increase/high demand). "
+    "Include a clear call-to-action for site visit or reply. Use 2-4 emojis naturally. "
+    "Sound human, not bot. Return ONLY the message."
+)
 
 CLAUDE_PROPERTIES_PROMPT = _claude_followup_messages_expr(
     "Write a WhatsApp property follow-up 130-150 words. Mention 2 specific properties with details. "
@@ -722,6 +722,13 @@ def _patch_route_connection_to_wa_urgent(w: dict) -> None:
         return
     target = SMS_TO_WA_RENAMES["SMS Enabled Check"]
     rb[1] = [{"node": target, "type": "main", "index": 0}]
+
+
+def repatch_followup_claude_prompts(w: dict) -> dict:
+    """Re-apply follow-up Claude nodes last in deploy — must win over any later string surgery."""
+    _patch_followup_claude_prompts(w)
+    _patch_claude_whatsapp_urgent(w)
+    return w
 
 
 def patch_followup_whatsapp_only(w: dict) -> dict:
