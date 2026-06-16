@@ -94,13 +94,14 @@ function stagePrompt(kind) {
       ctx +
       'Write a WhatsApp social proof message 120-140 words. Share a specific success story with client testimonial. Make it relatable and inspiring. Soft call-to-action for private showing. Use 3-5 emojis naturally. Sound like sharing a friend\'s success story. Return ONLY the message.' +
       voiceRules,
+    comparison:
+      ctx +
+      'Write a WhatsApp message comparing 3 properties for this lead. For each property include name, location, BHK/size, price range, 3-4 positive highlights (unique strengths only — different pros per project), and approximate EMI. Do NOT mention cons, downsides, negatives, drawbacks, or anything with ❌. Use WhatsApp-friendly formatting (short lines, *bold* for property names). 280-380 words. End with a clear CTA to reply for site visit or a call. Use 3-5 emojis naturally. Return ONLY the message text — no JSON, no HTML, no subject line.' +
+      voiceRules,
     breakup:
       ctx +
       'Write a warm goodbye message under 80 words. Tone: Understanding friend, zero pressure. We understand they might be busy, no hard feelings, we\'re here whenever ready. Include 2-3 emojis. Sound human and caring, NOT salesy. Return ONLY the message.' +
       voiceRules,
-    email:
-      ctx +
-      'Create a professional email comparing 3 properties. Include property details, pros/cons, EMI calculations. Return JSON with subject and body fields. Body should be HTML formatted. Professional but warm tone with occasional emojis.',
   };
   return prompts[kind];
 }
@@ -116,7 +117,7 @@ async function claudeText(userPrompt, polish = true) {
     },
     body: {
       model: String(client.claude_model || 'claude-haiku-4-5-20251001'),
-      max_tokens: 800,
+      max_tokens: 900,
       system: String(client.system_prompt || ''),
       messages: [{ role: 'user', content: userPrompt }],
     },
@@ -127,9 +128,9 @@ async function claudeText(userPrompt, polish = true) {
   return polish ? polishVaaniMessage(raw, lead.name) : raw;
 }
 
-async function sendWhatsApp(label, msg) {
-  const header = `📍 *${label}*\n_(demo preview — production timing unchanged)_\n\n`;
-  const full = (header + msg).substring(0, 4096);
+async function sendWhatsApp(msg) {
+  const full = String(msg || '').trim().substring(0, 4096);
+  if (!full) throw new Error('demo_empty_message');
   if (useInterakt) {
     let cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();
     if (!cc.startsWith('+')) cc = '+' + cc.replace(/\D/g, '');
@@ -165,52 +166,14 @@ async function sendWhatsApp(label, msg) {
 }
 
 const sent = [];
-const stages = [
-  { key: 'properties', label: 'Stage 1 — Properties follow-up (4hr)' },
-  { key: 'urgent', label: 'Stage 2 — Urgent WhatsApp (24hr)' },
-  { key: 'social', label: 'Stage 3 — Social proof (3 days)' },
-];
+const stages = ['properties', 'urgent', 'social', 'comparison', 'breakup'];
 
-for (const stage of stages) {
-  const text = await claudeText.call(this, stagePrompt(stage.key));
-  await sendWhatsApp.call(this, stage.label, text);
-  sent.push(stage.label);
+for (const key of stages) {
+  const text = await claudeText.call(this, stagePrompt(key));
+  await sendWhatsApp.call(this, text);
+  sent.push(key);
   await sleep(18000);
 }
-
-// Stage 4 — email comparison + WA nudge
-const emailRaw = await claudeText.call(this, stagePrompt('email'), false);
-let subject = 'Property comparison for you';
-let htmlBody = emailRaw;
-try {
-  const parsed = JSON.parse(emailRaw.match(/\{[\s\S]*\}/)?.[0] || emailRaw);
-  subject = parsed.subject || subject;
-  htmlBody = parsed.body || parsed.html || emailRaw;
-} catch (e) {}
-
-const first = toDisplayFirstName(lead.name);
-const greet = first ? (`Hi ${first}! 👋`) : 'Hi there! 👋';
-const nudge =
-  `📍 *Stage 4 — Email + WhatsApp nudge (5 days)*\n_(demo preview)_\n\n` +
-  `${greet}\n\nMaine aapke email par 3 projects ka detailed comparison bheji hai.\n` +
-  `Subject: ${subject}\n\nAgar inbox mein na dikhe to spam/promotions check karein. Reply karein agar call ya site visit chahiye.`;
-await sendWhatsApp.call(this, 'Stage 4 — Email nudge', nudge);
-sent.push('Stage 4 — Email + WA nudge');
-
-await sleep(18000);
-
-const breakup = await claudeText.call(this, stagePrompt('breakup'));
-await sendWhatsApp.call(this, 'Stage 5 — Breakup / goodbye (8 days)', breakup);
-sent.push('Stage 5 — Breakup');
-
-await sleep(18000);
-
-await sendWhatsApp.call(
-  this,
-  'Stage 6 — Cold lock (14 days)',
-  'At this stage Vaani stops all automated follow-ups. The lead is marked cold_locked in CRM and only your sales team can reach out manually. No further auto messages from Vaani. 🔒'
-);
-sent.push('Stage 6 — Cold lock (info only)');
 
 return [{ json: { ok: true, phone, sent, marker: '""" + MARKER + r"""' } }];
 """
@@ -266,7 +229,7 @@ def patch_demo_followup_stages(w: dict) -> dict:
             },
             {
                 "parameters": {
-                    "content": f"⚠️ TEMP DEMO ONLY\n{MARKER}\n\nPOST /webhook/demo-followup-stages\n{{\"phone\":\"6265447844\"}}\n\nSends all follow-up stages ~18s apart. Remove patch when done.",
+                    "content": f"⚠️ TEMP DEMO ONLY\n{MARKER}\n\nPOST /webhook/demo-followup-stages\n{{\"phone\":\"6265447844\"}}\n\nSends 5 WhatsApp follow-ups (incl. comparison on WA) ~18s apart. Plain messages only.",
                     "height": 220,
                     "width": 420,
                 },

@@ -34,7 +34,7 @@ EMAIL_COMPARISON_JSON_BODY = (
     "  if (!email || !email.includes('@')) {"
     "    return { skip_email_comparison: true, reason: 'no_email' };"
     "  }"
-    "  const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nCreate a professional email comparing 3 properties. Include property details, pros/cons, EMI calculations. Return JSON with subject and body fields. Body should be HTML formatted. Professional but warm tone with occasional emojis.`;"
+    "  const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite a WhatsApp message comparing 3 properties. Include property details, unique positive highlights per project, and EMI estimates. Do NOT mention cons, downsides, or negatives. Return ONLY the WhatsApp message text.`;"
     "  return {"
     "    model: 'claude-haiku-4-5-20251001',"
     "    max_tokens: 600,"

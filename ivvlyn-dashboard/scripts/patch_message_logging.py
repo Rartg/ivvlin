@@ -71,7 +71,18 @@ LOG_INBOUND_CAPTURE_EXPR = f"""={{{{ (() => {{
 
 LOG_INTRO_VIDEO_EXPR = f"""={{{{ (() => {{
   const leadKey = {UUID_LEAD_EXPR};
-  const link = 'https://youtu.be/NKRHTXwnvC0?si=beAcNthc0L5n0F8X';
+  let link = '';
+  try {{
+    const prep = $('Prepare WA Request').first().json || {{}};
+    link = String(prep.primary_video_url || '').trim();
+  }} catch (e) {{}}
+  if (!link) {{
+    try {{
+      const bm = $('Budget Matcher').first().json || {{}};
+      link = String(bm.primary_video_url || (bm.primary_project && bm.primary_project.video_url) || '').trim();
+    }} catch (e2) {{}}
+  }}
+  if (!link) link = 'https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT';
   const body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n🎥 ' + link;
   return {{
     lead_id: leadKey || null,

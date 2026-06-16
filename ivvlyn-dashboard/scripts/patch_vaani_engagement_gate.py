@@ -43,6 +43,11 @@ DEFAULT_PREFILLS_JSON = json.dumps(
             "slug": "luxuria",
             "prefill": "Interested in Luxuria, send me details #luxuria",
         },
+        {
+            "project": "Oracle City",
+            "slug": "oraclecity",
+            "prefill": "Interested in Oracle City, send me details #oraclecity",
+        },
     ]
 )
 

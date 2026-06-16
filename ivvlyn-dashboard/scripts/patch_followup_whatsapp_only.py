@@ -29,6 +29,7 @@ VAANI_VOICE_HELPERS_JS = _vmod.VAANI_VOICE_HELPERS_JS
 VOICE_MARKER = "[ivvlyn] vaani voice rules"
 
 MARKER = "[ivvlyn] followup whatsapp only"
+WA_COMPARISON_MARKER = "[ivvlyn] whatsapp comparison instead of email"
 TIMING_MARKER = "[ivvlyn] followup timing fix"
 SKIP_NO_UPDATE_MARKER = "[ivvlyn] skip noop no update"
 MERGE_CLIENT_MARKER = "[ivvlyn] merge client config fix"
@@ -45,6 +46,7 @@ SKIP_WA_NOOP_NODES = (
     "NoOp - Skip WA Properties",
     "NoOp - Skip WA Urgent",
     "NoOp - Skip WA Social Proof",
+    "NoOp - Skip WA Comparison",
     "NoOp - Skip WA Breakup",
 )
 
@@ -235,6 +237,36 @@ CLAUDE_BREAKUP_PROMPT = _claude_followup_messages_expr(
     "Write a warm goodbye message under 80 words. Tone: Understanding friend, zero pressure. "
     "We understand they might be busy, no hard feelings, we're here whenever ready. "
     "Include 2-3 emojis. Sound human and caring, NOT salesy. Return ONLY the message."
+)
+
+CLAUDE_COMPARISON_WA_JSON_BODY = (
+    "={{ JSON.stringify((() => {\n"
+    "const lead = $('Route By Action').item.json || {};\n"
+    "var rawName = String(lead.name || '').trim();\n"
+    "var low = rawName.toLowerCase();\n"
+    "var displayName = 'there (omit placeholder names)';\n"
+    "if (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && "
+    "low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && "
+    "low !== 'customer' && low !== 'whatsapp') {\n"
+    "  var sp = rawName.indexOf(' ');\n"
+    "  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n"
+    "}\n"
+    f"var rules = {json.dumps(VAANI_FOLLOWUP_PROMPT_RULES)};\n"
+    "var task = 'Write a WhatsApp message comparing 3 properties for this lead. For each property include name, location, BHK/size, price range, 3-4 positive highlights (unique strengths only — different pros per project), and approximate EMI. Do NOT mention cons, downsides, negatives, drawbacks, or anything with ❌. Use WhatsApp-friendly formatting (short lines, *bold* for property names). 280-380 words. End with a clear CTA to reply for site visit or a call. Use 3-5 emojis naturally. Return ONLY the message text — no JSON, no HTML, no subject line.';\n"
+    "var prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n"
+    "  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n"
+    "  + ' in ' + String(lead.location_preference || '')\n"
+    "  + '\\nBudget: ' + String(lead.budget || 'flexible')\n"
+    "  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n"
+    "  + '\\nScore: ' + String(lead.new_score)\n"
+    "  + '\\n\\n' + task + rules;\n"
+    "return {\n"
+    "  model: 'claude-haiku-4-5-20251001',\n"
+    "  max_tokens: 900,\n"
+    "  system: String(lead.system_prompt || ''),\n"
+    "  messages: [{ role: 'user', content: prompt }],\n"
+    "};\n"
+    "})()) }}"
 )
 
 SMS_TO_WA_RENAMES = {
@@ -619,26 +651,207 @@ def _patch_notify_salesperson_urgent(w: dict) -> None:
             n["parameters"]["jsonBody"] = jb.replace("Urgent SMS sent", "Urgent WhatsApp sent")
 
 
+def _patch_whatsapp_comparison_timing(w: dict) -> None:
+    """Step 4: send 3-property comparison on WhatsApp (no email)."""
+    step4_block = (
+        "  } else if (step === 4 && hoursSinceLast >= 120) {\n"
+        f"    actionNeeded = 'whatsapp_comparison'; // {WA_COMPARISON_MARKER}\n"
+        "    newStep = 5;\n"
+    )
+    for n in w.get("nodes", []):
+        if n.get("name") != "Smart Action Calculator":
+            continue
+        c = n.setdefault("parameters", {}).get("jsCode")
+        if not isinstance(c, str):
+            raise SystemExit("Smart Action Calculator: missing jsCode")
+        if (
+            WA_COMPARISON_MARKER in c
+            and "step === 4 && hoursSinceLast >= 120" in c
+            and "newStep = 5;\n  } else if (step === 5" in c
+        ):
+            return
+
+        c = re.sub(
+            r"newStep = 5;\s*// \[ivvlyn\] skip email followup",
+            "newStep = 4;",
+            c,
+        )
+        c = re.sub(
+            r"\} else if \(step === 4\) \{\s*// \[ivvlyn\] skip email followup[^\}]*\}\s*",
+            "",
+            c,
+            flags=re.DOTALL,
+        )
+        c = re.sub(
+            r"(actionNeeded = 'whatsapp_social_proof';\s*newStep = 4;)\s*(else if \(step === 5)",
+            r"\1\n  } \2",
+            c,
+        )
+        c = c.replace(
+            "    actionNeeded = 'email_comparison';\n",
+            f"    actionNeeded = 'whatsapp_comparison'; // {WA_COMPARISON_MARKER}\n",
+        )
+        if "step === 4 && hoursSinceLast >= 120" in c:
+            c = re.sub(
+                r"\} else if \(step === 4 && hoursSinceLast >= 120\) \{[^\}]+\}",
+                step4_block.rstrip() + "\n  }",
+                c,
+                count=1,
+            )
+        else:
+            for old, new in (
+                (
+                    "    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n  } else if (step === 5",
+                    "    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n"
+                    + step4_block
+                    + "  } else if (step === 5",
+                ),
+                (
+                    "    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n  else if (step === 5",
+                    "    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n"
+                    + step4_block
+                    + "  } else if (step === 5",
+                ),
+            ):
+                if old in c:
+                    c = c.replace(old, new, 1)
+                    break
+        n["parameters"]["jsCode"] = c
+        return
+    raise SystemExit("Smart Action Calculator node not found")
+
+
+def _patch_route_whatsapp_comparison(w: dict) -> None:
+    for n in w.get("nodes", []):
+        if n.get("name") != "Route By Action":
+            continue
+        rules = (n.get("parameters") or {}).get("rules") or {}
+        for rule in rules.get("values") or []:
+            conds = (rule.get("conditions") or {}).get("conditions") or []
+            for cond in conds:
+                if cond.get("rightValue") == "email_comparison":
+                    cond["rightValue"] = "whatsapp_comparison"
+            if rule.get("outputKey") == "email_comparison":
+                rule["outputKey"] = "whatsapp_comparison"
+        break
+    else:
+        raise SystemExit("Route By Action node not found")
+
+    con = w.setdefault("connections", {})
+    rb = con.get("Route By Action", {}).get("main") or []
+    if len(rb) > 3:
+        rb[3] = [{"node": "WA Enabled Check - Comparison", "type": "main", "index": 0}]
+
+
+def _ensure_wa_comparison_nodes(w: dict) -> None:
+    if _nodes_named(w, "WA Enabled Check - Comparison"):
+        return
+    claude = _nodes_named(w, "Claude - Email Comparison")
+    if not claude:
+        raise SystemExit("Claude - Email Comparison node not found")
+    cx, cy = claude[0].get("position") or [672, 4336]
+    soc = _nodes_named(w, "WA Enabled Check - Social Proof")
+    soc_params = copy.deepcopy(soc[0].get("parameters")) if soc else {
+        "conditions": {
+            "options": {"caseSensitive": False, "leftValue": "", "typeValidation": "loose", "version": 1},
+            "conditions": [
+                {
+                    "id": "id-1",
+                    "leftValue": "={{ $json.wa_enabled }}",
+                    "operator": {"type": "boolean", "operation": "true"},
+                }
+            ],
+            "combinator": "and",
+        },
+        "options": {},
+    }
+    w.setdefault("nodes", []).extend(
+        [
+            {
+                "parameters": soc_params,
+                "id": str(uuid.uuid4()),
+                "name": "WA Enabled Check - Comparison",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2.3,
+                "position": [cx - 220, cy],
+            },
+            {
+                "parameters": {},
+                "id": str(uuid.uuid4()),
+                "name": "NoOp - Skip WA Comparison",
+                "type": "n8n-nodes-base.noOp",
+                "typeVersion": 1,
+                "position": [cx - 220, cy + 160],
+            },
+        ]
+    )
+
+
+def _patch_comparison_branch_wiring(w: dict) -> None:
+    _ensure_wa_comparison_nodes(w)
+    con = w.setdefault("connections", {})
+    con["WA Enabled Check - Comparison"] = {
+        "main": [
+            [{"node": "Claude - Email Comparison", "type": "main", "index": 0}],
+            [{"node": "NoOp - Skip WA Comparison", "type": "main", "index": 0}],
+        ]
+    }
+    con["Claude - Email Comparison"] = {
+        "main": [[{"node": "Track Credit - Email", "type": "main", "index": 0}]]
+    }
+    con["Track Credit - Email"] = {
+        "main": [[{"node": "Send WhatsApp - Email Nudge", "type": "main", "index": 0}]]
+    }
+    con["Send WhatsApp - Email Nudge"] = {
+        "main": [[{"node": "Update Lead - Email", "type": "main", "index": 0}]]
+    }
+    con["NoOp - Skip WA Comparison"] = {"main": [[]]}
+
+
+def _patch_claude_comparison_whatsapp(w: dict) -> None:
+    for n in _nodes_named(w, "Claude - Email Comparison"):
+        n.setdefault("parameters", {})["jsonBody"] = CLAUDE_COMPARISON_WA_JSON_BODY
+        n["onError"] = "continueRegularOutput"
+
+
+def _patch_track_credit_comparison(w: dict) -> None:
+    for n in _nodes_named(w, "Track Credit - Email"):
+        jb = n.get("parameters", {}).get("jsonBody")
+        if isinstance(jb, str):
+            n["parameters"]["jsonBody"] = jb.replace('"channel": "email"', '"channel": "whatsapp"')
+
+
+def _patch_prepare_log_comparison(w: dict) -> None:
+    for n in _nodes_named(w, "Prepare Log - Email"):
+        assigns = (
+            n.setdefault("parameters", {})
+            .setdefault("assignments", {})
+            .setdefault("assignments", [])
+        )
+        for a in assigns:
+            if a.get("name") == "message_summary":
+                a["value"] = "3-property comparison sent on WhatsApp"
+
+
 def _patch_sticky_note(w: dict) -> None:
     for n in w.get("nodes", []):
         if n.get("name") != "🔵 WORKFLOW 2: Follow-Up Engine":
             continue
-        c = n.get("parameters", {}).get("content") or ""
-        if MARKER in c:
-            return
         n["parameters"]["content"] = (
             "🔵 WORKFLOW 2: Smart Follow-Up Engine\n\n"
             f"{MARKER}\n"
+            f"{WA_COMPARISON_MARKER}\n"
             "TRIGGER: Every 1 Hour (24/7)\n"
-            "Channels: WhatsApp + Email only (no SMS)\n"
+            "Channels: WhatsApp only\n"
             "Step 1: WhatsApp property recommendations (4hrs)\n"
             "Step 2: WhatsApp urgency (24hrs)\n"
             "Step 3: WhatsApp social proof (3 days)\n"
-            "Step 4: Email comparison + WhatsApp nudge (5 days)\n"
+            "Step 4: WhatsApp 3-property comparison (5 days)\n"
             "Step 5: WhatsApp breakup (8 days)\n"
             "Step 6: Move to cold (14 days)\n"
             "AI generates unique message each time. Salesperson notified at critical stages."
         )
+        return
 
 
 def _ensure_email_wa_nudge_nodes(w: dict) -> None:
@@ -732,11 +945,13 @@ def repatch_followup_claude_prompts(w: dict) -> dict:
 
 
 def patch_followup_whatsapp_only(w: dict) -> dict:
-    """Idempotent: WhatsApp-only follow-up + email paired with WA nudge."""
+    """Idempotent: WhatsApp-only follow-up (no SMS, no email)."""
     for old, new in SMS_TO_WA_RENAMES.items():
         _rename_node(w, old, new)
 
     _patch_smart_action_calculator(w)
+    _patch_whatsapp_comparison_timing(w)
+    _patch_route_whatsapp_comparison(w)
     _patch_read_leads_supabase(w)
     _patch_supabase_auth_headers(w)
     _patch_persist_last_contact(w)
@@ -754,8 +969,10 @@ def patch_followup_whatsapp_only(w: dict) -> dict:
     _patch_track_credit_urgent(w)
     _patch_log_supabase_urgent(w)
     _patch_notify_salesperson_urgent(w)
-    _ensure_email_wa_nudge_nodes(w)
-    _patch_prepare_log_email(w)
+    _patch_claude_comparison_whatsapp(w)
+    _patch_comparison_branch_wiring(w)
+    _patch_track_credit_comparison(w)
+    _patch_prepare_log_comparison(w)
     _patch_sticky_note(w)
     return w
 

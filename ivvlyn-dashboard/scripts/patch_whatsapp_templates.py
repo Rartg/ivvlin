@@ -138,6 +138,7 @@ def _send_expr(
     lead_node: str,
     phone_field: str = "phone",
     claude_from_input: bool = True,
+    claude_node: str | None = None,
     tpl_env: str,
     tpl_default: str,
     defaults_js: str,
@@ -145,11 +146,18 @@ def _send_expr(
     interakt_text_only: bool = True,
 ) -> str:
     """Build n8n jsonBody expression for dual session/template Meta send."""
-    claude_src = (
-        "String($json.content && $json.content[0] && $json.content[0].text || '').trim()"
-        if claude_from_input
-        else "''"
-    )
+    if claude_node:
+        claude_src = (
+            f"String($('{claude_node}').item.json.content && "
+            f"$('{claude_node}').item.json.content[0] && "
+            f"$('{claude_node}').item.json.content[0].text || '').trim()"
+        )
+    elif claude_from_input:
+        claude_src = (
+            "String($json.content && $json.content[0] && $json.content[0].text || '').trim()"
+        )
+    else:
+        claude_src = "''"
     interakt_block = ""
     if interakt_text_only:
         interakt_block = (
@@ -514,26 +522,21 @@ def patch_whatsapp_templates(w: dict) -> dict:
     _patch_send_node(
         w,
         "Send WhatsApp - Email Nudge",
-        _n8n_json_body(
-            "var lead = $('Route By Action').item.json || {}; "
-            + "var to = ivvPhone(lead.phone); "
-            + "if (!to) throw new Error('wa_email_nudge_missing_phone'); "
-            + "var nudge = String($json.wa_nudge_text || '').trim(); "
-            + "var subject = String($json.email_subject || 'Property comparison for you').trim(); "
-            + "var defaults = [ivvFirstName(lead.name), subject]; "
-            + "var parsed = ivvParseClaude(nudge); "
-            + "var params = ivvFillParams(parsed, defaults); "
-            + "var tplName = ivvTplEnv('SSP_WA_TPL_FOLLOWUP_4', 'ssp_followup_email_nudge'); "
-            + "var tplLang = ivvTplEnv('SSP_WA_TEMPLATE_LANG', 'en'); "
-            + "var useSession = ivvSessionOpen(lead); "
-            + f"if ({USE_INTERAKT_JS}) {{ "
-            + "  if (useSession && nudge) return ivvInteraktText(to, polishVaaniMessage(nudge, lead.name)); "
-            + "  if (!tplName) throw new Error('wa_email_nudge_interakt_template_missing'); "
-            + "  return ivvInteraktTemplate(to, tplName, tplLang, params); "
-            + "} "
-            + "if (useSession && nudge) return ivvMetaText(to, polishVaaniMessage(nudge, lead.name)); "
-            + "if (!tplName) throw new Error('wa_email_nudge_template_missing'); "
-            + "return ivvMetaTemplate(to, tplName, tplLang, params); "
+        _send_expr(
+            lead_node="Route By Action",
+            claude_node="Claude - Email Comparison",
+            claude_from_input=False,
+            tpl_env="SSP_WA_TPL_FOLLOWUP_4",
+            tpl_default="ssp_followup_properties",
+            defaults_js=(
+                "[ivvFirstName(lead.name), "
+                "String((function(){ "
+                "var t = String($('Claude - Email Comparison').item.json.content && "
+                "$('Claude - Email Comparison').item.json.content[0] && "
+                "$('Claude - Email Comparison').item.json.content[0].text || '').trim(); "
+                "return t ? t.substring(0, 240) : '3-property comparison matching your budget'; "
+                "})())]"
+            ),
         ),
     )
 

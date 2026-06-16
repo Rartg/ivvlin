@@ -7,8 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-MARKER = "[ivvlyn] intro video interakt v1"
-INTRO_LINK = "https://youtu.be/NKRHTXwnvC0?si=beAcNthc0L5n0F8X"
+MARKER = "[ivvlyn] intro video interakt v2"
+DEFAULT_INTRO_LINK = "https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT"
 
 USE_INTERAKT_JS = (
     "(function(){ "
@@ -48,7 +48,14 @@ INTRO_BODY_EXPR = (
     "var to = rawTo.replace(/\\D/g, ''); "
     "if (to.length === 10) to = '91' + to; "
     "if (!to) throw new Error('wa_send_missing_to_video_link'); "
-    f"var link = '{INTRO_LINK}'; "
+    "var link = String(prep.primary_video_url || '').trim(); "
+    "if (!link) { "
+    "  try { "
+    "    var bm = $('Budget Matcher').first().json || {}; "
+    "    link = String(bm.primary_video_url || (bm.primary_project && bm.primary_project.video_url) || '').trim(); "
+    "  } catch (e) {} "
+    "} "
+    f"if (!link) link = '{DEFAULT_INTRO_LINK}'; "
     "var body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n🎥 ' + link; "
     "if (useInterakt) { "
     "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "

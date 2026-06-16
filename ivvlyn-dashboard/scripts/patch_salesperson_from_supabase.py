@@ -15,6 +15,24 @@ function norm(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 function matchProject(list, lead) {
+  const rawMsg = String(lead.message || lead.message_body || '').trim();
+  const hash = rawMsg.toLowerCase().match(/#([a-z0-9_-]+)/);
+  if (hash) {
+    const tag = hash[1].replace(/[^a-z0-9]/g, '');
+    const map = {
+      miracle: 'singapore-miracle',
+      marina: 'singapore-marina',
+      onestreet: 'singapore-one-street',
+      grandvirasat: 'the-grand-virasat',
+      virasat: 'the-grand-virasat',
+      oraclecity: 'oracle-city',
+      luxuria: 'luxuria',
+    };
+    if (map[tag]) {
+      const p = list.find((x) => norm(x.name) === map[tag]);
+      if (p) return p;
+    }
+  }
   const hay = norm([
     lead.primary_project_name,
     lead.ad_project,
@@ -33,10 +51,10 @@ function matchProject(list, lead) {
     });
     if (hit) return hit;
     const hints = [
-      [/grand\s*virasat|virasat/i, 'the-grand-virasat'],
-      [/one\s*street/i, 'singapore-one-street'],
-      [/marina/i, 'singapore-marina'],
       [/miracle/i, 'singapore-miracle'],
+      [/grand\s*virasat|virasat/i, 'the-grand-virasat'],
+      [/one\s*street|onestreet/i, 'singapore-one-street'],
+      [/marina/i, 'singapore-marina'],
       [/luxuria/i, 'luxuria'],
       [/oracle/i, 'oracle-city'],
     ];
@@ -69,6 +87,7 @@ if (itemJsons.length === 1 && Array.isArray(itemJsons[0])) {{
 const matched = matchProject(list, lead);
 const cleanUrl = (u) => String(u || '').replace(/[\\r\\n\\t]+/g, '').trim();
 const fromProj = matched && matched.brochure_url ? cleanUrl(matched.brochure_url) : '';
+const fromVideo = matched && matched.video_url ? cleanUrl(matched.video_url) : '';
 const projName = lead.primary_project_name || (matched && (matched.display_name || matched.name)) || '';
 let clientName = '';
 let clientPhone = '';
@@ -83,6 +102,7 @@ const spPhone = cleanPhone(matched?.salesperson_phone || lead.salesperson_phone 
 return [{{ json: {{
   ...lead,
   primary_brochure_url: cleanUrl(lead.primary_brochure_url || fromProj || ''),
+  primary_video_url: cleanUrl(lead.primary_video_url || fromVideo || ''),
   primary_project_name: projName,
   primary_map_link: cleanUrl(lead.primary_map_link || matched?.map_link || ''),
   primary_location_text: String(lead.primary_location_text || matched?.location_text || '').trim(),

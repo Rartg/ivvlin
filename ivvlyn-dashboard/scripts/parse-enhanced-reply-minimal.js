@@ -258,6 +258,26 @@ function enforceProjectSalesperson(text, lead) {
   return t;
 }
 
+function enforceProjectMedia(text, lead) {
+  let t = String(text || "").trim();
+  const brochure = String(lead?.primary_brochure_url || "").trim();
+  const video = String(lead?.primary_video_url || "").trim();
+  const inbound = String(lead?.message_body || lead?.message || "").toLowerCase();
+  const wantsVideo = /\b(video|वीडियो|vedio|youtube|clip)\b/i.test(inbound);
+  const wantsBrochure = /\b(brochure|pdf|photo|photos|details|detail)\b/i.test(inbound);
+
+  if (brochure && (wantsBrochure || /drive\.google\.com/i.test(t))) {
+    t = t.replace(/https?:\/\/drive\.google\.com\/[^\s)]+/gi, brochure);
+  }
+  if (video && wantsVideo) {
+    t = t.replace(/https?:\/\/(?:youtu\.be\/|youtube\.com\/)[^\s)]+/gi, video);
+    if (!/(?:youtu\.be\/|youtube\.com\/)/i.test(t)) {
+      t += (t ? "\n\n" : "") + "🎥 " + video;
+    }
+  }
+  return t;
+}
+
 text = stripLeadingPlannerMonologue(String(text || "").trim());
 
 let lead = {};
@@ -280,6 +300,7 @@ try {
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
+text = enforceProjectMedia(text, lead);
 text = enforceProjectSalesperson(text, lead);
 let merge = {};
 try {

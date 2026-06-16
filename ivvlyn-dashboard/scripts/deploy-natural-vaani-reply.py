@@ -249,6 +249,8 @@ MESSAGES_EXPR = """={{ (() => {
     'Primary project: ' + String(lead.primary_project_name || '') + '\\n' +
     'Project location: ' + String(lead.primary_location_text || '') + '\\n' +
     'Project map link: ' + String(lead.primary_map_link || '') + '\\n' +
+    'Project video URL (use when customer asks for video): ' + String(lead.primary_video_url || '') + '\\n' +
+    'Project brochure URL (use when customer asks for brochure/photos/PDF): ' + String(lead.primary_brochure_url || '') + '\\n' +
     'Salesperson name (MUST use on site visit confirm when set): ' + String(lead.primary_salesperson_name || lead.assigned_to || '') + '\\n' +
     'Salesperson phone (project specialist — use on site visit confirm): ' + String(lead.primary_salesperson_phone || '') + '\\n' +
     'Language hint: ' + String(lead.detected_language || '') + '\\n';
@@ -580,7 +582,7 @@ def patch_budget_matcher_project_list(w: dict) -> None:
     Fetch Projects returns one n8n item per row; .first().json is a single object, not an array.
     Empty projectList broke brochure URLs on first-touch welcome.
     """
-    marker = "[ivvlyn] budget matcher all projects"
+    marker = "[ivvlyn] budget matcher ctwa video v2"
     js = r"""const lead = $('Normalize Lead Data').item.json;
 const fetched = $('Fetch Projects - Supabase').all().map((i) => i.json).filter((p) => p && (p.name || p.id));
 const projectList = fetched.length
@@ -611,7 +613,16 @@ function brochureUrl(p) {
   return String(p.brochure_url || p.drive_link || p.google_drive_link || p.brochure_drive_link || '').trim();
 }
 
+function videoUrl(p) {
+  if (!p) return '';
+  return String(p.video_url || p.intro_video_url || p.youtube_url || '').trim();
+}
+
 function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+
+function rawLeadMessage() {
+  return String(lead.message || lead.message_body || lead.message_text || '').trim();
+}
 
 const BROCHURE_FALLBACK = {
   'singapore-one-street': 'https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing',
@@ -622,20 +633,65 @@ const BROCHURE_FALLBACK = {
   '18th-avenue': 'https://lljcjhustpnrnozrlazd.supabase.co/storage/v1/object/public/brochures/18thAvenue%20Bro.pdf',
 };
 
+const VIDEO_FALLBACK = {
+  'singapore-miracle': 'https://youtu.be/-6t81PuwAYw?si=d4PDHB8OQFEd_Qqc',
+  'singapore-marina': 'https://youtu.be/vuPRnuMkPfw?si=6gIqdS2_LolCYZFa',
+  'singapore-one-street': 'https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT',
+  'the-grand-virasat': 'https://youtu.be/SlyFH5_Ywa8?si=u2K7VvS0wOj6XprC',
+  'oracle-city': 'https://youtu.be/HVzU7ZxuI4M?si=J9hZ3cdZGl3vRFil',
+};
+
 const PROJECT_HINTS = [
+  [/miracle/i, 'singapore-miracle'],
   [/oracle\\s*city|singapore\\s*oracle/i, 'oracle-city'],
   [/grand\\s*virasat|virasat/i, 'the-grand-virasat'],
-  [/one\\s*street/i, 'singapore-one-street'],
+  [/one\\s*street|onestreet/i, 'singapore-one-street'],
   [/marina/i, 'singapore-marina'],
-  [/miracle/i, 'singapore-miracle'],
   [/luxuria/i, 'luxuria'],
   [/18th\\s*avenue|18\\s*avenue/i, '18th-avenue'],
 ];
 
+function slugFromCtwa(msg) {
+  const m = String(msg || '').toLowerCase();
+  const hash = m.match(/#([a-z0-9_-]+)/);
+  if (hash) {
+    const tag = hash[1].replace(/[^a-z0-9]/g, '');
+    const map = {
+      miracle: 'singapore-miracle',
+      marina: 'singapore-marina',
+      onestreet: 'singapore-one-street',
+      grandvirasat: 'the-grand-virasat',
+      virasat: 'the-grand-virasat',
+      oraclecity: 'oracle-city',
+      luxuria: 'luxuria',
+    };
+    if (map[tag]) return map[tag];
+  }
+  const ctwa = m.match(/interested in\\s+([^,#.\\n]+)/i);
+  if (ctwa) return norm(ctwa[1]);
+  return '';
+}
+
+function projectBySlug(slug) {
+  if (!slug) return null;
+  const hit = projectList.find((p) => norm(p.name) === slug || norm(p.name).includes(slug.replace(/-/g, ' ')));
+  if (hit) return hit;
+  if (BROCHURE_FALLBACK[slug]) {
+    return {
+      name: slug,
+      display_name: slug.replace(/singapore-/g, 'Singapore ').replace(/-/g, ' '),
+      brochure_url: BROCHURE_FALLBACK[slug],
+      video_url: VIDEO_FALLBACK[slug] || '',
+    };
+  }
+  return null;
+}
+
 const budgetText = lead.budget || '';
 const budgetCr = parseBudgetCrores(budgetText);
+const leadMsgRaw = rawLeadMessage();
 const adProject = lead.ad_project || lead.project || lead.project_interest || lead.primary_project_name || '';
-const interestHay = norm([lead.message, lead.project, lead.project_interest, adProject, lead.property_interest].filter(Boolean).join(' '));
+const interestHay = norm([leadMsgRaw, lead.message, lead.project, lead.project_interest, adProject, lead.property_interest].filter(Boolean).join(' '));
 const isCommercial = /\b(commercial|showroom|shop|office|retail)\b/.test(interestHay);
 
 let primaryProject = null;
@@ -643,6 +699,18 @@ let alternateProject = null;
 let projectMatch = 'none';
 
 if (projectList.length > 0) {
+  const ctwaPhrase = slugFromCtwa(leadMsgRaw);
+  if (ctwaPhrase) {
+    if (ctwaPhrase.includes(' ')) {
+      for (const [re, slug] of PROJECT_HINTS) {
+        if (!re.test(ctwaPhrase)) continue;
+        primaryProject = projectBySlug(slug);
+        if (primaryProject) break;
+      }
+    } else {
+      primaryProject = projectBySlug(ctwaPhrase);
+    }
+  }
   if (adProject) {
     const ap = norm(adProject);
     primaryProject = projectList.find((p) => {
@@ -654,12 +722,8 @@ if (projectList.length > 0) {
   if (!primaryProject && interestHay) {
     for (const [re, slug] of PROJECT_HINTS) {
       if (!re.test(interestHay)) continue;
-      primaryProject = projectList.find((p) => norm(p.name) === slug || norm(p.name).includes(slug.replace(/-/g, ' ')));
+      primaryProject = projectBySlug(slug);
       if (primaryProject) break;
-      if (BROCHURE_FALLBACK[slug]) {
-        primaryProject = { name: slug, display_name: slug.replace(/-/g, ' '), brochure_url: BROCHURE_FALLBACK[slug] };
-        break;
-      }
     }
     if (!primaryProject) {
       primaryProject = projectList.find((p) => {
@@ -703,6 +767,10 @@ let primaryBrochure = brochureUrl(primaryProject);
 if (!primaryBrochure && primaryName && BROCHURE_FALLBACK[primaryName]) {
   primaryBrochure = BROCHURE_FALLBACK[primaryName];
 }
+let primaryVideo = videoUrl(primaryProject);
+if (!primaryVideo && primaryName && VIDEO_FALLBACK[primaryName]) {
+  primaryVideo = VIDEO_FALLBACK[primaryName];
+}
 
 return [{json:{
   ...lead,
@@ -713,6 +781,7 @@ return [{json:{
   has_budget: !!budgetCr,
   primary_project_name: primaryName,
   primary_brochure_url: primaryBrochure,
+  primary_video_url: primaryVideo,
   primary_map_link: primaryProject?.map_link || '',
   primary_location_text: primaryLocation,
   primary_salesperson_name: primarySpName,
