@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 /**
- * Creates Supabase Auth user ssp@gmail.com / test@123 and links profiles.client_id
- * to the Sarthak Singapore Group tenant.
+ * Create or update Supabase Auth for the Sarthak Singapore Group (SSP) client portal.
  *
  * Usage (from ivvlyn-dashboard):
- *   node scripts/seed-ssp-client-login.mjs
+ *   SSP_LOGIN_PASSWORD='your-password' node scripts/seed-ssp-client-login.mjs
+ *
+ * Optional env:
+ *   SSP_LOGIN_EMAIL=info@sarthaksingapore.com   (default)
+ *   SSP_LOGIN_PASSWORD=...                      (required)
+ *   SSP_LEGACY_EMAIL=ssp@gmail.com              (migrate from old login)
+ *   SSP_CLIENT_ID=<uuid>
  *
  * Requires: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
- * Optional: SSP_CLIENT_ID=<uuid of clients row>
  */
 
 import { createClient } from "@supabase/supabase-js";
@@ -40,11 +44,16 @@ loadEnvLocal();
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const email = "ssp@gmail.com";
-const password = "test@123";
+const email = (process.env.SSP_LOGIN_EMAIL || "info@sarthaksingapore.com").trim().toLowerCase();
+const password = process.env.SSP_LOGIN_PASSWORD?.trim();
+const legacyEmail = (process.env.SSP_LEGACY_EMAIL || "ssp@gmail.com").trim().toLowerCase();
 
 if (!url || !serviceKey) {
   console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+  process.exit(1);
+}
+if (!password) {
+  console.error("Set SSP_LOGIN_PASSWORD in the environment (not stored in repo).");
   process.exit(1);
 }
 
@@ -76,17 +85,31 @@ async function resolveClientId() {
   return rows[0].id;
 }
 
+async function findAuthUser(targetEmail, fallbackEmail) {
+  const { data: listed, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  if (error) {
+    console.error("listUsers:", error.message);
+    return null;
+  }
+  const users = listed?.users ?? [];
+  return (
+    users.find((u) => u.email?.toLowerCase() === targetEmail) ||
+    users.find((u) => u.email?.toLowerCase() === fallbackEmail) ||
+    null
+  );
+}
+
 async function main() {
   const clientId = await resolveClientId();
   if (!clientId) process.exit(1);
 
-  const { data: existing } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-  const found = existing?.users?.find((u) => u.email?.toLowerCase() === email.toLowerCase());
+  const found = await findAuthUser(email, legacyEmail);
 
   let userId;
   if (found) {
     userId = found.id;
     const { error: updErr } = await admin.auth.admin.updateUserById(userId, {
+      email,
       password,
       email_confirm: true,
     });
@@ -94,7 +117,11 @@ async function main() {
       console.error("updateUser:", updErr.message);
       process.exit(1);
     }
-    console.log("Updated password for existing user:", email);
+    console.log(
+      found.email?.toLowerCase() === email
+        ? "Updated password for:"
+        : `Migrated ${found.email} → ${email} and updated password.`,
+    );
   } else {
     const { data: created, error: cErr } = await admin.auth.admin.createUser({
       email,

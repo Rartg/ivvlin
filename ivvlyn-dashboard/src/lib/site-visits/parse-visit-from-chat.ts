@@ -112,7 +112,8 @@ export function parseVisitScheduleFromChat(
     if (!body) return false;
     const hasDay = Object.keys(DAY_TO_DOW).some((d) => new RegExp(`\\b${d}\\b`, "i").test(body));
     const hasTime = /(\d{1,2})\s*(?:baje|bje|baj|:|\s*(?:am|pm))/.test(body);
-    return hasDay || hasTime;
+    const hasRelative = /\b(tomorrow|today|kal|parso)\b/i.test(body);
+    return hasDay || hasTime || hasRelative;
   });
 
   const prefer = [
@@ -123,13 +124,21 @@ export function parseVisitScheduleFromChat(
 
   for (const m of prefer) {
     const body = String(m.message_body ?? "");
+    const bodyLow = body.toLowerCase();
     const dow = parseDayOfWeek(body);
     const hm = parseHourMinute(body);
-    if (dow == null && !hm) continue;
+    const hasRelative = /\b(tomorrow|today|kal|parso)\b/i.test(bodyLow);
+    if (dow == null && !hm && !hasRelative) continue;
 
     const anchor = m.created_at ? new Date(m.created_at) : ref;
     const d = new Date(anchor);
-    if (dow != null) {
+    if (/\btomorrow\b/i.test(bodyLow) || /\bkal\b/i.test(bodyLow)) {
+      d.setDate(d.getDate() + 1);
+    } else if (/\bparso\b/i.test(bodyLow)) {
+      d.setDate(d.getDate() + 2);
+    } else if (/\btoday\b/i.test(bodyLow)) {
+      // same day
+    } else if (dow != null) {
       const cur = d.getDay();
       let delta = (dow - cur + 7) % 7;
       if (delta === 0 && hm) {
@@ -150,7 +159,70 @@ export function parseVisitScheduleFromChat(
   return null;
 }
 
-/** True when scheduled_at looks like insert/booking time, not an agreed slot. */
+/** Soft visit window (Hinglish) when no exact day/time was agreed. */
+export function parseSoftVisitWindowFromChat(
+  messages: ChatLine[],
+  referenceIso?: string,
+): Date | null {
+  const ordered = [...messages].sort(
+    (a, b) => new Date(a.created_at ?? 0).getTime() - new Date(b.created_at ?? 0).getTime(),
+  );
+
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const m = ordered[i]!;
+    const isLead = m.direction === "inbound" || m.sender_type === "lead";
+    if (!isLead) continue;
+    const body = String(m.message_body ?? "");
+    const t = body.toLowerCase();
+    const anchor = m.created_at ? new Date(m.created_at) : referenceIso ? new Date(referenceIso) : new Date();
+    if (Number.isNaN(anchor.getTime())) continue;
+
+    const at11 = (days: number) => {
+      const d = new Date(anchor);
+      d.setDate(d.getDate() + days);
+      d.setHours(11, 0, 0, 0);
+      return d;
+    };
+
+    if (
+      (/din/i.test(t) && /(ek|एक|1[\s-]*2|do|दो)/i.test(t) && /\bdekh/i.test(t)) ||
+      /din\s+mein\s+dekh/i.test(t)
+    ) {
+      return at11(2);
+    }
+    if (/\bparso\b/i.test(t) && /\b(dekh|visit|aa|aana|free)\b/i.test(t)) return at11(2);
+    if (/\bkal\b/i.test(t) && /\b(dekh|visit|aa|aana|free|site)\b/i.test(t)) return at11(1);
+    if (/\bweekend\b/i.test(t) && /\b(dekh|visit|free|aa)\b/i.test(t)) {
+      const d = at11(0);
+      const toSat = (6 - d.getDay() + 7) % 7 || 7;
+      d.setDate(d.getDate() + toSat);
+      return d;
+    }
+  }
+
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const m = ordered[i]!;
+    const isBot = m.sender_type === "vaani_ai" || m.direction === "outbound";
+    if (!isBot) continue;
+    const body = String(m.message_body ?? "").toLowerCase();
+    if (!/site visit confirm|visit confirm ho jayega|receive karenge|site par receive/i.test(body)) continue;
+    const anchor = m.created_at ? new Date(m.created_at) : new Date();
+    const d = new Date(anchor);
+    d.setDate(d.getDate() + 2);
+    d.setHours(11, 0, 0, 0);
+    return d;
+  }
+
+  return null;
+}
+
+/** Strict day/time first, then soft Hinglish windows. */
+export function parseAnyVisitScheduleFromChat(
+  messages: ChatLine[],
+  referenceIso?: string,
+): Date | null {
+  return parseVisitScheduleFromChat(messages, referenceIso) ?? parseSoftVisitWindowFromChat(messages, referenceIso);
+}
 export function looksLikeBookingTimestamp(scheduledAt: string, createdAt: string): boolean {
   const s = new Date(scheduledAt).getTime();
   const c = new Date(createdAt).getTime();

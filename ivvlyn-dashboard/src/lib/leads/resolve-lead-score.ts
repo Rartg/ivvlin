@@ -30,8 +30,8 @@ export function enrichLeadWithMessageScore<T extends LeadScoreContext>(
   }
 
   const scored = scoreLeadFromMessages(lead.inboundMessages, lead.outboundMessages ?? [], lead);
-  const dbScore = typeof lead.score === "number" ? lead.score : null;
-  const score = dbScore != null && dbScore > scored.score ? dbScore : scored.score;
+  // Message history is source of truth when available (DB score/stage often stale from n8n).
+  const score = scored.score;
 
   return {
     ...lead,

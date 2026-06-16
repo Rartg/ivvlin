@@ -1,11 +1,9 @@
-import { Suspense } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
-import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
-import { fetchLeadAggregateCounts, fetchLeadMessageContextMap } from "@/lib/leads/lead-metrics";
+import { fetchLeadAggregateCounts } from "@/lib/leads/lead-metrics";
 import {
   parseLeadsFilterParam,
   type LeadsFilterParam,
@@ -28,8 +26,8 @@ export default async function LeadsPage({
     );
   }
 
-  const { data: authData } = await supabase.auth.getUser();
-  const user = authData.user;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
   if (!user) {
     return (
       <div className="p-8 text-white">
@@ -82,13 +80,9 @@ export default async function LeadsPage({
     fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds),
   ]);
 
-  const leadUuids = (leadsRows ?? []).map((r) => String((r as { id?: string }).id ?? "")).filter(Boolean);
-  const messageMap = await fetchLeadMessageContextMap(db, leadUuids);
-
   const leads = (leadsRows ?? []).map((r) => {
     const row = r as Record<string, unknown>;
-    const id = String(row.id ?? "");
-    return mapDbLeadRowToLead(row, clientId, messageMap.get(id)) as Lead;
+    return mapDbLeadRowToLead(row, clientId) as Lead;
   });
 
   const resolved = searchParams ? await searchParams : undefined;
@@ -101,16 +95,11 @@ export default async function LeadsPage({
   })();
 
   return (
-    <>
-      <DashboardRealtime clientId={clientId} />
-      <Suspense fallback={<div className="p-8 text-white">Loading leads…</div>}>
-        <LeadsClient
-          leads={leads}
-          siteVisitLeadIds={[...siteVisitLeadIds]}
-          initialBucket={initialBucket}
-          counts={aggregateCounts}
-        />
-      </Suspense>
-    </>
+    <LeadsClient
+      leads={leads}
+      siteVisitLeadIds={[...siteVisitLeadIds]}
+      initialBucket={initialBucket}
+      counts={aggregateCounts}
+    />
   );
 }

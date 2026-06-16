@@ -3,7 +3,16 @@ import type { NextRequest } from "next/server";
 import { createSupabaseMiddlewareClient } from "@/lib/supabase/middleware";
 import type { UserRole } from "@/lib/types";
 
-const PUBLIC_PATHS = new Set(["/", "/agents", "/pricing", "/about", "/contact", "/login", "/login/18th-avenue"]);
+const PUBLIC_PATHS = new Set([
+  "/",
+  "/agents",
+  "/pricing",
+  "/about",
+  "/contact",
+  "/login",
+  "/login/ssp",
+  "/login/18th-avenue",
+]);
 const STATIC_PREFIXES = ["/_next", "/favicon.ico", "/assets", "/opengraph-image", "/twitter-image"];
 
 function withPath(req: NextRequest, pathname: string) {
@@ -23,8 +32,8 @@ export async function middleware(req: NextRequest) {
 
   const res = NextResponse.next();
   const supabase = createSupabaseMiddlewareClient(req, res);
-  const { data: userData } = await supabase.auth.getUser();
-  const user = userData.user;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
 
   if (!user) {
     if (isAdminRoute || isDashboardRoute) {

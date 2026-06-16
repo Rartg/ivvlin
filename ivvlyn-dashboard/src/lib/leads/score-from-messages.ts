@@ -10,6 +10,8 @@ export type LeadSignals = {
   site_visit_requested: boolean;
   callback_requested: boolean;
   positive_visit_reply: boolean;
+  visit_soft_schedule: boolean;
+  visit_firm_schedule: boolean;
   price_asked: boolean;
   budget_shared: boolean;
   configuration_shared: boolean;
@@ -61,6 +63,26 @@ function parseButtonTitle(raw: string): string {
   }
 }
 
+export function hasFirmVisitSchedule(raw: string): boolean {
+  const text = norm(parseButtonTitle(raw));
+  if (!text) return false;
+  // Soft window only — interest, not a booked slot
+  if (
+    (/din/i.test(text) && /(ek|एक|1[\s-]*2|do|दो)/i.test(text) && /\bdekh/i.test(text)) ||
+    /din\s+mein\s+dekh/i.test(text)
+  ) {
+    return false;
+  }
+  const hasDay = /\b(tomorrow|today|kal|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(
+    text,
+  );
+  const hasTime = /\b(\d{1,2})\s*(?:am|pm|baje|baj)\b/i.test(text) || /\b\d{1,2}:\d{2}\b/.test(text);
+  const explicitBook = /\b(book|schedule)\s*(a\s*)?(site\s*)?visit\b/i.test(text);
+  if (explicitBook && (hasDay || hasTime)) return true;
+  if (hasDay && hasTime) return true;
+  return false;
+}
+
 export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
   const text = norm(parseButtonTitle(raw));
   if (!text) return { weak_reply: true };
@@ -78,10 +100,29 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
     out.delay_signal = true;
   }
   if (
-    /\b(site visit|visit the site|schedule visit|book visit|dekhna hai|dekh sakte|kab aa sakte|when can i visit|come and see)\b/.test(
+    /\b(site visit|visit the site|schedule visit|book visit|dekhna hai|dekh sakte|dekh lenge|dekhte hain|dekhenge|dekhunga|dekhungi|kab aa sakte|when can i visit|come and see|site par|visit kar|aa jayenge|aa sakte ho|milte hain)\b/.test(
       text,
-    )
+    ) ||
+    (/\bdekh/i.test(text) && /\b(din|day|weekend|weekday|kal|parso)\b/i.test(text))
   ) {
+    out.site_visit_requested = true;
+  }
+  if (
+    (/din/i.test(text) && /(ek|एक|1[\s-]*2|do|दो)/i.test(text) && /\bdekh/i.test(text)) ||
+    /din\s+mein\s+dekh/i.test(text)
+  ) {
+    out.site_visit_requested = true;
+    out.positive_visit_reply = true;
+    out.visit_soft_schedule = true;
+  }
+  if (/\b(tomorrow|today|kal|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(text)) {
+    if (hasFirmVisitSchedule(text)) {
+      out.visit_firm_schedule = true;
+      out.site_visit_requested = true;
+    }
+  }
+  if (hasFirmVisitSchedule(text)) {
+    out.visit_firm_schedule = true;
     out.site_visit_requested = true;
   }
   if (/\b(call me|callback|phone karo|call back)\b/.test(text)) out.callback_requested = true;
@@ -92,6 +133,9 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
     out.budget_shared = true;
   }
   if (/\b(\d\s*bhk|\d\s*bedroom|1rk|2bhk|3bhk|4bhk|configuration)\b/.test(text.replace(/\s/g, ""))) {
+    out.configuration_shared = true;
+  }
+  if (/\b(residential|commercial)\b/.test(text) && text.length < 40) {
     out.configuration_shared = true;
   }
   if (
@@ -165,7 +209,9 @@ function scoreFromSignals(
 
   if (signals.site_visit_requested) score += 35;
   if (signals.callback_requested) score += 20;
-  if (signals.positive_visit_reply) score += 20;
+  if (signals.positive_visit_reply) score += 15;
+  if (signals.visit_firm_schedule) score = Math.max(score, 75);
+  if (signals.visit_soft_schedule) score = Math.max(score, 72);
   if (signals.price_asked) score += 15;
   if (signals.budget_shared) score += 12;
   if (signals.configuration_shared) score += 10;
@@ -177,6 +223,7 @@ function scoreFromSignals(
   if (signals.positive_engagement) score += 5;
 
   if (stage === "site_visit_booked" || stage === "visit_scheduled") score = Math.max(score, 70);
+  if (stage === "visit_push" || stage === "site_visit_requested") score = Math.max(score, 68);
   if (stage === "site_visit_completed" || stage === "visited") score = Math.max(score, 80);
 
   if (signals.delay_signal) score -= 8;
@@ -200,7 +247,10 @@ function stageFromConversation(
 
   if (signals.remove_requested || signals.spam_or_abuse) return "dnd";
   if (signals.not_interested) return "lost";
-  if (signals.site_visit_requested) return "site_visit_booked";
+  if (signals.visit_firm_schedule) return normalizeDbStage("site_visit_booked");
+  if (signals.site_visit_requested || signals.visit_soft_schedule || signals.positive_visit_reply) {
+    return normalizeDbStage("visit_push");
+  }
 
   if (stage === "new" && (hasOutboundWelcome || inboundCount > 0)) stage = "contacted";
   if (signals.budget_shared && ["new", "contacted"].includes(stage)) stage = "interested";

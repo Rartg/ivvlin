@@ -13,20 +13,21 @@ export async function getUserWithProfile(): Promise<AuthUserWithProfile | null> 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return null;
 
-  const { data: userData, error: userErr } = await supabase.auth.getUser();
-  if (userErr || !userData.user) return null;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const sessionUser = sessionData.session?.user;
+  if (!sessionUser) return null;
 
   const { data: profile } = await supabase
     .from("profiles")
     .select("role, client_id, full_name")
-    .eq("id", userData.user.id)
+    .eq("id", sessionUser.id)
     .maybeSingle();
 
   const typed = (profile as { role?: UserRole | null; client_id?: string | null; full_name?: string | null } | null) ?? null;
 
   return {
-    userId: userData.user.id,
-    email: userData.user.email ?? null,
+    userId: sessionUser.id,
+    email: sessionUser.email ?? null,
     role: typed?.role ?? null,
     clientId: typed?.client_id ?? null,
     fullName: typed?.full_name ?? null,

@@ -5,13 +5,15 @@ import type { LeadItem, LeadSourceItem, VisitItem } from "@/lib/mock-data";
 import { sparklineToward } from "@/lib/dashboard/sparkline";
 import { acquisitionPlatformLabel } from "@/lib/analytics/chart-enrichment";
 import { formatWhatsAppMessageTime } from "@/lib/format/whatsapp-message-time";
+import { leadInitials } from "@/lib/format/lead-initials";
 import { leadNeedsReply } from "@/lib/inbox/lead-filters";
 import { conversationBody, conversationTimeIso, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { pipelineFromLeads as buildPipelineFromLeads } from "@/lib/dashboard/pipeline-buckets";
-import { fetchLeadAggregateCounts, fetchLeadMessageContextMap, fetchScoredLeadMetricsRows } from "@/lib/leads/lead-metrics";
-import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
+import { computeLeadAggregateCounts, fetchAllLeadMetricsRows } from "@/lib/leads/lead-metrics";
+import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
+import { buildInferredSiteVisits } from "@/lib/site-visits/infer-pending-visits";
 import { temperatureFromScore } from "@/lib/leads/temperature";
 
 export type PipelineStage = {
@@ -29,7 +31,7 @@ export type AIActivitySummary = {
 
 /** Columns verified against live `public.leads` — invalid names break the whole dashboard query. */
 const DASHBOARD_LEADS_SELECT =
-  "id, lead_id, name, phone, email, score, status, stage, primary_source, sources, message, last_reply_at, last_customer_message_at, last_agent_response_at, created_at, inbox_status, property_interest, next_follow_up, bhk_preference, location_preference, budget, follow_up_step" as const;
+  "id, lead_id, name, phone, email, score, status, stage, primary_source, sources, message, last_reply_at, last_customer_message_at, last_agent_response_at, created_at, inbox_status, property_interest, primary_project_name, next_follow_up, bhk_preference, location_preference, budget, follow_up_step" as const;
 
 export type BriefingItem = {
   icon: "Moon" | "Calendar" | "RefreshCw" | "PhoneCall" | "Bot";
@@ -197,13 +199,7 @@ function buildBriefingItems(input: {
 }
 
 function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  return leadInitials(name);
 }
 
 /** Display label for Live Inbox — cold ≤25, warm 26–69, hot ≥70. */
@@ -336,8 +332,7 @@ export async function fetchLiveDashboardOverview(
     { count: visitsUpcoming },
     { data: leadRows },
     { data: siteVisitLeadRows },
-    aggregateCounts,
-    pipelineScoredRows,
+    metricsRows,
     { data: visitRowsUpcoming },
     { data: visitRowsToday },
     { data: convRows },
@@ -371,8 +366,7 @@ export async function fetchLiveDashboardOverview(
       .order("created_at", { ascending: false })
       .limit(250),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
-    fetchLeadAggregateCounts(db, clientId, new Set<string>()),
-    fetchScoredLeadMetricsRows(db, clientId),
+    fetchAllLeadMetricsRows(db, clientId),
     db
       .from("site_visits")
       .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
@@ -455,37 +449,22 @@ export async function fetchLiveDashboardOverview(
   };
 
   const rowsRaw = (leadRows ?? []) as LeadRow[];
-  const messageMap = await fetchLeadMessageContextMap(
-    db,
-    rowsRaw.map((r) => r.id).filter(Boolean),
-  );
-
-  const rows = rowsRaw.map((row) => {
-    const messages = messageMap.get(row.id);
-    const enriched = enrichLeadWithMessageScore({
-      ...row,
-      inboundMessages: messages?.inbound,
-      outboundMessages: messages?.outbound,
-    });
-    return {
-      ...row,
-      score: enriched.score,
-      status: enriched.status,
-      stage: enriched.stage,
-      bhk_preference: enriched.bhk_preference ?? row.bhk_preference,
-      location_preference: enriched.location_preference ?? row.location_preference,
-      budget: enriched.budget ?? row.budget,
-      last_reply_at: enriched.last_reply_at ?? row.last_reply_at,
-    };
-  }) as LeadRow[];
-
-  const hotLeads = aggregateCounts.hot;
+  const rows = rowsRaw;
 
   const siteVisitLeadIds = new Set<string>();
   for (const v of siteVisitLeadRows ?? []) {
     const id = (v as { lead_id?: string | null }).lead_id;
     if (id) siteVisitLeadIds.add(id);
   }
+  for (const l of rows) {
+    if (leadIsSiteVisitBucket(l.lead_id, l.stage, l.status, siteVisitLeadIds)) {
+      siteVisitLeadIds.add(l.lead_id);
+    }
+  }
+
+  const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds);
+  const hotLeads = aggregateCounts.hot;
+  const pipelineScoredRows = metricsRows;
 
   const uuidToLeadId = new Map<string, string>();
   for (const l of rows) {
@@ -678,7 +657,24 @@ export async function fetchLiveDashboardOverview(
     };
   });
 
-  const siteVisits: VisitItem[] = (visitRowsUpcoming ?? []).map((v) => {
+  const dbVisitLeadIds = new Set(
+    (visitRowsUpcoming ?? []).map((v) => (v as { lead_id?: string }).lead_id).filter(Boolean) as string[],
+  );
+  const inferInputs = rows.map((l) => ({
+    lead_id: l.lead_id,
+    lead_uuid: l.id,
+    name: l.name,
+    phone: l.phone,
+    stage: l.stage,
+    status: l.status,
+    project_name: l.property_interest?.trim() || (l as LeadRow & { primary_project_name?: string | null }).primary_project_name?.trim() || null,
+    chat: [] as { message_body: string; created_at?: string; direction: "inbound" | "outbound"; sender_type: string }[],
+    reference_iso: l.created_at,
+  }));
+  const inferredVisits = buildInferredSiteVisits(inferInputs, dbVisitLeadIds);
+
+  const siteVisits: VisitItem[] = [
+    ...(visitRowsUpcoming ?? []).map((v) => {
     const row = v as {
       scheduled_at: string;
       status: string | null;
@@ -692,7 +688,17 @@ export async function fetchLiveDashboardOverview(
       salesperson: "Vaani",
       status: visitStatusLabel(row.status, row.scheduled_at),
     };
-  });
+  }),
+    ...inferredVisits
+      .filter((iv) => new Date(iv.scheduled_at).getTime() >= now.getTime())
+      .map((iv) => ({
+        leadName: iv.lead_name ?? "Lead",
+        project: iv.project_name?.trim() || "TBD",
+        time: format(new Date(iv.scheduled_at), "EEE d MMM · h:mm a"),
+        salesperson: "Vaani",
+        status: visitStatusLabel(iv.status, iv.scheduled_at),
+      })),
+  ];
 
   const convToday = (convRows ?? []).filter((c) => {
     const ts = (c as { timestamp?: string | null }).timestamp;

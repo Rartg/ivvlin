@@ -5,10 +5,12 @@ import SiteVisitsClient, { type SiteVisitRow } from "@/components/dashboard/visi
 import { parseRescheduleHistory } from "@/lib/site-visits/reschedule-history";
 import {
   looksLikeBookingTimestamp,
+  parseAnyVisitScheduleFromChat,
   parseProjectFromChat,
-  parseVisitScheduleFromChat,
   type ChatLine,
 } from "@/lib/site-visits/parse-visit-from-chat";
+import { buildInferredSiteVisits } from "@/lib/site-visits/infer-pending-visits";
+import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
 
 export default async function VisitsPage() {
   const supabase = await createSupabaseServerClient();
@@ -62,7 +64,7 @@ export default async function VisitsPage() {
 
   const { data: leadMini } = await db
     .from("leads")
-    .select("lead_id, id, name, phone, ad_project, primary_project_name, property_interest")
+    .select("lead_id, id, name, phone, ad_project, primary_project_name, property_interest, stage, status, score, created_at")
     .eq("client_id", clientId)
     .limit(8000);
 
@@ -170,7 +172,7 @@ export default async function VisitsPage() {
     const hasManualSchedule =
       (v.reschedule_count ?? 0) > 0 || Boolean(v.rescheduled_at?.trim());
     if (!hasManualSchedule && looksLikeBookingTimestamp(v.scheduled_at, v.created_at)) {
-      const parsed = parseVisitScheduleFromChat(chat, v.created_at);
+      const parsed = parseAnyVisitScheduleFromChat(chat, v.created_at);
       if (parsed) scheduled_at = parsed.toISOString();
     }
 
@@ -192,6 +194,40 @@ export default async function VisitsPage() {
     };
   });
 
+  const existingVisitLeadIds = new Set(visits.map((v) => v.lead_id));
+  const inferInputs = (leadMini ?? []).map((raw) => {
+    const row = raw as LeadMini & {
+      stage: string | null;
+      status: string | null;
+      score: number | null;
+      created_at: string;
+    };
+    const chat = messagesByUuid.get(row.id) ?? [];
+    const enriched = enrichLeadWithMessageScore({
+      stage: row.stage,
+      status: row.status,
+      score: row.score,
+      inboundMessages: chat.filter((m) => m.direction === "inbound"),
+      outboundMessages: chat.filter((m) => m.direction === "outbound"),
+    });
+    return {
+      lead_id: row.lead_id,
+      lead_uuid: row.id,
+      name: row.name,
+      phone: row.phone,
+      stage: enriched.stage,
+      status: enriched.status,
+      project_name: projectByLead.get(row.lead_id) ?? null,
+      chat,
+      reference_iso: row.created_at,
+    };
+  });
+
+  const inferred = buildInferredSiteVisits(inferInputs, existingVisitLeadIds, mapLinkForProject);
+  const allVisits = [...visits, ...inferred].sort(
+    (a, b) => new Date(b.scheduled_at).getTime() - new Date(a.scheduled_at).getTime(),
+  );
+
   return (
     <>
       <DashboardRealtime clientId={clientId} />
@@ -203,7 +239,7 @@ export default async function VisitsPage() {
             Live visits scheduled through automation — same data your team sees in Supabase.
           </p>
         </div>
-        <SiteVisitsClient visits={visits} />
+        <SiteVisitsClient visits={allVisits} />
       </div>
     </>
   );

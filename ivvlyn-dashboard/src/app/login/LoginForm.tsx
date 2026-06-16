@@ -2,7 +2,6 @@
 
 import type { FormEvent } from "react";
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import type { UserRole } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
@@ -11,9 +10,14 @@ type Props = {
   skipProfileCheck?: boolean;
 };
 
-export default function LoginForm({ redirectPath, skipProfileCheck = false }: Props) {
-  const router = useRouter();
+type LoginResponse = {
+  ok?: boolean;
+  error?: string;
+  role?: UserRole | null;
+  redirectTo?: string;
+};
 
+export default function LoginForm({ redirectPath, skipProfileCheck = false }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +41,7 @@ export default function LoginForm({ redirectPath, skipProfileCheck = false }: Pr
           password,
         }),
       });
-      const loginJson = (await loginRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const loginJson = (await loginRes.json().catch(() => ({}))) as LoginResponse;
       if (!loginRes.ok || !loginJson?.ok) {
         const msg = (loginJson?.error ?? "").toLowerCase();
         if (msg.includes("email not confirmed")) {
@@ -48,60 +52,18 @@ export default function LoginForm({ redirectPath, skipProfileCheck = false }: Pr
         return;
       }
 
-      let target = "/dashboard";
-      if (!skipProfileCheck) {
-        const supabaseMod = await import("@/lib/supabase/client");
-        const supabase = supabaseMod.createSupabaseBrowserClient();
-        if (!supabase) {
-          setError("Supabase is not configured (check NEXT_PUBLIC_SUPABASE_URL / ANON KEY).");
-          return;
-        }
-        const {
-          data: { user },
-          error: userErr,
-        } = await supabase.auth.getUser();
+      const apiTarget = loginJson.redirectTo ?? "/dashboard";
+      const destination =
+        redirectPath && redirectPath.startsWith("/") ? redirectPath : apiTarget;
 
-        if (userErr) {
-          setError(userErr.message);
-          return;
-        }
-
-        if (!user) {
-          setError("No authenticated user found. Please try again.");
-          return;
-        }
-
-        const { data: profile, error: profileErr } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("id", user.id)
-          .maybeSingle();
-
-        if (profileErr) {
-          setError(`Profile load failed: ${profileErr.message}. Check RLS policies on profiles.`);
-          return;
-        }
-
-        const role = profile?.role as UserRole | undefined;
-        if (role !== "admin" && role !== "client") {
-          setError(
-            "Your account has no client/admin profile in this database. Run: npm run seed:18avenue (or add a profiles row for your user).",
-          );
-          return;
-        }
-        target = role === "admin" ? "/admin" : "/dashboard";
+      if (!skipProfileCheck && loginJson.role !== "admin" && loginJson.role !== "client") {
+        setError(
+          "Your account has no client/admin profile in this database. Run: npm run seed:18avenue (or add a profiles row for your user).",
+        );
+        return;
       }
-      const destination = redirectPath && redirectPath.startsWith("/") ? redirectPath : target;
 
-      // Use client navigation first, then hard-redirect as a fallback to avoid
-      // cases where local dev/session middleware doesn't reflect auth immediately.
-      router.replace(destination);
-      router.refresh();
-      setTimeout(() => {
-        if (typeof window !== "undefined" && window.location.pathname !== destination) {
-          window.location.assign(destination);
-        }
-      }, 120);
+      window.location.assign(destination);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Invalid credentials";
       setError(message || "Invalid credentials");
@@ -150,4 +112,3 @@ export default function LoginForm({ redirectPath, skipProfileCheck = false }: Pr
     </div>
   );
 }
-

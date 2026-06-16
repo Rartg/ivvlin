@@ -33,6 +33,7 @@ import ChannelBadge from "@/components/dashboard/ChannelBadge";
 import RelativeTime from "@/components/ui/relative-time";
 import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
 import { cn } from "@/lib/utils";
+import { leadInitials } from "@/lib/format/lead-initials";
 
 type FilterKey = LeadsFilterParam;
 
@@ -107,13 +108,6 @@ function interestPills(lead: Lead) {
   ].filter((v): v is string => typeof v === "string");
 }
 
-function leadInitials(name: string | null | undefined): string {
-  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
 function formatLeadPhone(phone: string | null | undefined): string | null {
   const raw = String(phone ?? "").replace(/\D/g, "");
   if (!raw) return null;
@@ -129,7 +123,13 @@ function formatLeadPhone(phone: string | null | undefined): string | null {
 export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, counts }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const siteVisitSet = useMemo(() => new Set(siteVisitLeadIds), [siteVisitLeadIds]);
+  const siteVisitSet = useMemo(() => {
+    const s = new Set(siteVisitLeadIds);
+    for (const l of leads) {
+      if (classifyLeadBucket(l, s) === "site_visit") s.add(l.lead_id);
+    }
+    return s;
+  }, [siteVisitLeadIds, leads]);
 
   function openInbox(leadId: string) {
     router.push(buildConversationsPath(leadId, "all"));

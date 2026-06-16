@@ -122,6 +122,8 @@ export type LeadBucketInput = EngagementScoreInput & {
 };
 
 function leadScoreValue(lead: LeadBucketInput): number {
+  if (typeof lead.score === "number" && !Number.isNaN(lead.score)) return lead.score;
+  if (lead.score != null && !Number.isNaN(Number(lead.score))) return Number(lead.score);
   return resolveLeadScore(lead);
 }
 

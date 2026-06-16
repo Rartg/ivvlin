@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import RelativeTime from "@/components/ui/relative-time";
 import { motion } from "framer-motion";
 import type { LeadItem } from "@/lib/mock-data";
+import { leadInitials } from "@/lib/format/lead-initials";
 import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
 import { adminConversationsHref } from "@/lib/dashboard/admin-tenant-links";
 
@@ -59,8 +60,11 @@ export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
               className="flex w-full min-w-0 cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
             >
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[12px] text-white">
-                  {lead.initials}
+                <div
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[12px] text-white"
+                  suppressHydrationWarning
+                >
+                  {leadInitials(lead.name)}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-[13px] text-white">{lead.name}</p>

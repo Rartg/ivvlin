@@ -11,7 +11,9 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { scoreLeadFromMessages } from "../src/lib/leads/score-from-messages";
+import { hasFirmVisitSchedule, scoreLeadFromMessages } from "../src/lib/leads/score-from-messages";
+import { parseVisitScheduleFromChat } from "../src/lib/site-visits/parse-visit-from-chat";
+import { temperatureFromScore } from "../src/lib/leads/temperature";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,6 +42,8 @@ const defaultClient =
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const clientArg = args.find((a) => a.startsWith("--client="));
+const phoneArg = args.find((a) => a.startsWith("--phone="));
+const phoneFilter = phoneArg?.split("=")[1]?.replace(/\D/g, "") ?? "";
 const clientId = clientArg?.split("=")[1]?.trim() || defaultClient;
 
 if (!url || !key) {
@@ -52,7 +56,7 @@ const db = createClient(url, key, { auth: { persistSession: false } });
 async function main() {
   const { data: leads, error } = await db
     .from("leads")
-    .select("id, lead_id, name, phone, score, status, stage")
+    .select("id, lead_id, name, phone, score, status, stage, primary_project_name, created_at")
     .eq("client_id", clientId)
     .order("created_at", { ascending: false });
 
@@ -65,7 +69,12 @@ async function main() {
   console.log(`Backfilling ${leads.length} lead(s) for client ${clientId}${dryRun ? " [dry-run]" : ""}`);
 
   let updated = 0;
+  let visitsCreated = 0;
   for (const lead of leads) {
+    if (phoneFilter) {
+      const digits = String(lead.phone ?? "").replace(/\D/g, "");
+      if (!digits.includes(phoneFilter) && !phoneFilter.includes(digits)) continue;
+    }
     const { data: msgs } = await db
       .from("messages")
       .select("direction, message_body, created_at")
@@ -85,7 +94,7 @@ async function main() {
 
     const patch = {
       score: scored.score,
-      status: scored.status,
+      status: temperatureFromScore(scored.score),
       stage: scored.stage,
       bhk_preference: scored.bhk_preference,
       location_preference: scored.location_preference,
@@ -96,29 +105,68 @@ async function main() {
 
     const changed =
       lead.score !== scored.score ||
-      String(lead.status) !== scored.status ||
+      String(lead.status) !== temperatureFromScore(scored.score) ||
       String(lead.stage) !== scored.stage;
 
     console.log(
-      `${lead.lead_id} ${lead.phone ?? ""} ${lead.name ?? ""}: ${lead.score}→${scored.score} ${lead.status}→${scored.status} stage→${scored.stage} inbound=${scored.inbound_count}`,
+      `${lead.lead_id} ${lead.phone ?? ""} ${lead.name ?? ""}: ${lead.score}→${scored.score} ${lead.status}→${temperatureFromScore(scored.score)} stage ${lead.stage}→${scored.stage} inbound=${scored.inbound_count}`,
     );
 
-    if (!changed && !scored.bhk_preference && !scored.location_preference) continue;
-
-    if (dryRun) {
-      updated += 1;
-      continue;
+    if (changed || scored.bhk_preference || scored.location_preference || scored.budget) {
+      if (dryRun) {
+        updated += 1;
+      } else {
+        const { error: upErr } = await db.from("leads").update(patch).eq("id", lead.id);
+        if (upErr) {
+          console.error("  PATCH failed:", upErr.message);
+        } else {
+          updated += 1;
+        }
+      }
     }
 
-    const { error: upErr } = await db.from("leads").update(patch).eq("id", lead.id);
-    if (upErr) {
-      console.error("  PATCH failed:", upErr.message);
-      continue;
+    const visitStage = String(scored.stage ?? "").toLowerCase();
+    const firmInChat = inbound.some((m) => hasFirmVisitSchedule(String(m.message_body ?? "")));
+    const needsVisit =
+      visitStage === "site_visit_booked" && firmInChat;
+
+    if (needsVisit) {
+      const { data: existingVisits } = await db
+        .from("site_visits")
+        .select("id")
+        .eq("lead_id", lead.lead_id)
+        .limit(1);
+
+      if (!existingVisits?.length) {
+        const chat = (msgs ?? []).map((m) => ({
+          message_body: String(m.message_body ?? ""),
+          created_at: m.created_at ?? undefined,
+          direction: String(m.direction ?? ""),
+          sender_type: String(m.direction ?? "").toLowerCase() === "inbound" ? "lead" : "vaani_ai",
+        }));
+        const scheduled = parseVisitScheduleFromChat(chat, String(lead.created_at ?? ""));
+        if (scheduled) {
+          const projectName = String((lead as { primary_project_name?: string }).primary_project_name ?? "Singapore Miracle");
+          console.log(`  + site_visit ${scheduled.toISOString()} · ${projectName}`);
+          if (!dryRun) {
+            const { error: vErr } = await db.from("site_visits").insert({
+              client_id: clientId,
+              lead_id: lead.lead_id,
+              project_name: projectName,
+              scheduled_at: scheduled.toISOString(),
+              status: "booked",
+            });
+            if (vErr) console.error("  site_visit insert failed:", vErr.message);
+            else visitsCreated += 1;
+          } else {
+            visitsCreated += 1;
+          }
+        }
+      }
     }
-    updated += 1;
   }
 
-  console.log(`Done. ${updated} lead(s) ${dryRun ? "would be " : ""}updated.`);
+  console.log(`Done. ${updated} lead(s) ${dryRun ? "would be " : ""}updated. ${visitsCreated} site visit(s) ${dryRun ? "would be " : ""}created.`);
 }
 
 main().catch((e) => {

@@ -18,6 +18,7 @@ import {
   WhatsAppMessageText,
 } from "@/lib/messaging/whatsapp-message-text";
 import { isWhatsAppSessionActive } from "@/lib/messaging/whatsapp-session-window";
+import { leadInitials } from "@/lib/format/lead-initials";
 
 export type ThreadMessage = {
   id: string;
@@ -120,13 +121,6 @@ function bubbleAlign(direction: "inbound" | "outbound") {
 
 function bubbleRowPadding(direction: "inbound" | "outbound") {
   return direction === "inbound" ? "pl-1 pr-6" : "pl-6 pr-1";
-}
-
-function leadInitials(name: string | null | undefined): string {
-  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 function formatLeadPhone(phone: string | null | undefined): string | null {
