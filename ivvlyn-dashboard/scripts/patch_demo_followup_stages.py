@@ -42,9 +42,15 @@ async function http(opts) {
   return await this.helpers.httpRequest({ ...opts, json: true });
 }
 
+const variants = new Set([phone, '+' + phone]);
+if (phone.length === 10) variants.add('91' + phone);
+if (phone.startsWith('91') && phone.length > 10) variants.add(phone.slice(2));
+const enc = (v) => encodeURIComponent(String(v));
+const orExpr = [...variants].filter(Boolean).map((v) => `phone.eq.${enc(v)}`).join(',');
+
 const leadRows = await http.call(this, {
   method: 'GET',
-  url: `${supabaseUrl}/rest/v1/leads?phone=eq.${phone}&select=*&limit=1`,
+  url: `${supabaseUrl}/rest/v1/leads?or=(${orExpr})&select=*&limit=1`,
   headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
 });
 const lead = Array.isArray(leadRows) ? (leadRows[0] || {}) : (leadRows || {});
