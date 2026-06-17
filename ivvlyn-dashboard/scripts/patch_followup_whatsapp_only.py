@@ -319,6 +319,32 @@ def _nodes_named(w: dict, name: str) -> list[dict]:
     return [n for n in w.get("nodes", []) if n.get("name") == name]
 
 
+def _dedupe_smart_action_skip_guard(c: str) -> str:
+    """Remove duplicate paused/coldLocked skip blocks from Smart Action Calculator."""
+    import re
+
+    patterns = [
+        re.compile(
+            r"\n  // \[ivvlyn\] followup timing fix\n"
+            r"(?:  // \[ivvlyn\] followup templates ready gate\n)?"
+            r"  const followupTemplatesReady[\s\S]*?"
+            r"    continue;\n"
+            r"  \}\n",
+            re.MULTILINE,
+        ),
+        re.compile(
+            r"\n  // \[ivvlyn\] followup timing fix\n"
+            r"  const paused = item\.json\.follow_up_paused[\s\S]*?"
+            r"    continue;\n"
+            r"  \}\n\n",
+            re.MULTILINE,
+        ),
+    ]
+    for pat in patterns:
+        c = pat.sub("", c)
+    return c
+
+
 def _patch_smart_action_calculator(w: dict) -> None:
     for n in w.get("nodes", []):
         if n.get("name") != "Smart Action Calculator":
@@ -326,7 +352,9 @@ def _patch_smart_action_calculator(w: dict) -> None:
         c = n.setdefault("parameters", {}).get("jsCode")
         if not isinstance(c, str):
             raise SystemExit("Smart Action Calculator: missing jsCode")
-        if TIMING_MARKER in c and TEMPLATES_READY_MARKER in c and "whatsapp_urgent" in c:
+        c = _dedupe_smart_action_skip_guard(c)
+        if TEMPLATES_READY_MARKER in c and "whatsapp_urgent" in c and c.count("const paused =") <= 1:
+            n["parameters"]["jsCode"] = c
             return
         if "sms_urgent" in c:
             c = c.replace(

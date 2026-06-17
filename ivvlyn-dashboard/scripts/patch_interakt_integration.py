@@ -23,13 +23,18 @@ from __future__ import annotations
 import json
 import uuid
 from copy import deepcopy
+from pathlib import Path
 
 MARKER = "[ivvlyn] interakt integration"
-ZOHO_MARKER = "[ivvlyn] interakt zoho forward v3"
+ZOHO_MARKER = "[ivvlyn] interakt zoho forward v4 project-enrich"
 ZOHO_DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
 
+_RESOLVE_JS = (Path(__file__).resolve().parent / "ctwa_project_resolve.js").read_text(encoding="utf-8")
+
 PREP_ZOHO_FORWARD_JS = rf"""// {ZOHO_MARKER}
+{_RESOLVE_JS}
 const raw = $('Webhook - Interakt Inbound').first().json || {{}};
+const parsed = $('Parse Interakt Inbound').first().json || {{}};
 const headers = raw.headers || {{}};
 const sig = String(
   headers['interakt-signature'] || headers['Interakt-Signature'] || headers['INTERAKT-SIGNATURE'] || ''
@@ -43,7 +48,32 @@ if (typeof body === 'string' && body.trim()) {{
   body = raw;
 }}
 
-return [{{ json: {{ zoho_url: url, zoho_body: body, interakt_signature: sig }} }}];
+const project = resolveCtwaProjectDisplay({{
+  text: parsed.text || '',
+  message: parsed.text || '',
+  ad_project: parsed.ad_project || '',
+  primary_project_name: parsed.ad_project || '',
+}});
+if (project && body && typeof body === 'object') {{
+  body.project = project;
+  body.property_interest = project;
+  body.primary_project_name = project;
+  body.ivvlyn_project = project;
+  if (body.data && typeof body.data === 'object') {{
+    const cust = body.data.customer || {{}};
+    body.data.customer = {{
+      ...cust,
+      traits: {{
+        ...(cust.traits || {{}}),
+        project,
+        property_interest: project,
+        primary_project_name: project,
+      }},
+    }};
+  }}
+}}
+
+return [{{ json: {{ zoho_url: url, zoho_body: body, interakt_signature: sig, ivvlyn_project: project || '' }} }}];
 """
 
 ZOHO_FORWARD_HTTP_JS = rf"""// {ZOHO_MARKER} http
@@ -509,13 +539,18 @@ def _ensure_zoho_forward_node(w: dict) -> None:
     wh_out[:] = [
         e
         for e in wh_out
-        if isinstance(e, dict) and e.get("node") not in ("Forward to Zoho",)
+        if isinstance(e, dict) and e.get("node") not in ("Forward to Zoho", "Prep Zoho Forward")
     ]
     targets = {e.get("node") for e in wh_out if isinstance(e, dict)}
-    if "Prep Zoho Forward" not in targets:
-        wh_out.insert(0, {"node": "Prep Zoho Forward", "type": "main", "index": 0})
     if "Parse Interakt Inbound" not in targets:
         wh_out.append({"node": "Parse Interakt Inbound", "type": "main", "index": 0})
+
+    parse_out = con.setdefault("Parse Interakt Inbound", {}).setdefault("main", [[]])[0]
+    parse_targets = {e.get("node") for e in parse_out if isinstance(e, dict)}
+    if "Prep Zoho Forward" not in parse_targets:
+        parse_out.insert(0, {"node": "Prep Zoho Forward", "type": "main", "index": 0})
+    if "Skip Interakt Unknown" not in parse_targets:
+        parse_out.append({"node": "Skip Interakt Unknown", "type": "main", "index": 0})
 
     con["Prep Zoho Forward"] = {
         "main": [[{"node": "Forward to Zoho", "type": "main", "index": 0}]]
@@ -653,20 +688,19 @@ def _ensure_interakt_nodes(w: dict) -> None:
 
     con = w.setdefault("connections", {})
     con["Webhook - Interakt Inbound"] = {
-        "main": [
-            [
-                {"node": "Forward to Zoho", "type": "main", "index": 0},
-                {"node": "Parse Interakt Inbound", "type": "main", "index": 0},
-            ]
-        ]
+        "main": [[{"node": "Parse Interakt Inbound", "type": "main", "index": 0}]]
     }
     con["Parse Interakt Inbound"] = {
         "main": [
             [
+                {"node": "Prep Zoho Forward", "type": "main", "index": 0},
                 {"node": "Respond Interakt OK", "type": "main", "index": 0},
                 {"node": "Skip Interakt Unknown", "type": "main", "index": 0},
             ]
         ]
+    }
+    con["Prep Zoho Forward"] = {
+        "main": [[{"node": "Forward to Zoho", "type": "main", "index": 0}]]
     }
     con["Skip Interakt Unknown"] = {
         "main": [

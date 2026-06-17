@@ -41,6 +41,30 @@ export function istMonthKey(isoOrDate: Date | string): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
+export function istWeekday(isoOrDate: Date | string): number {
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  const label = new Intl.DateTimeFormat("en-US", {
+    timeZone: SITE_VISIT_TZ,
+    weekday: "short",
+  }).format(d);
+  const map: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+  };
+  return map[label.slice(0, 3)] ?? 0;
+}
+
+/** Add calendar days on the IST wall clock (for “tomorrow”, “kal”, etc.). */
+export function istAddDays(parts: IstDateParts, days: number): IstDateParts {
+  const utcMs = Date.UTC(parts.year, parts.month - 1, parts.day + days, 12, 0, 0);
+  return istDateParts(new Date(utcMs).toISOString());
+}
+
 export function istTimeParts(isoOrDate: Date | string): IstTimeParts {
   const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
   const parts = new Intl.DateTimeFormat("en-IN", {

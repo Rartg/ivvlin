@@ -70,7 +70,7 @@ def post_interakt(env: dict[str, str], *, phone: str, text: str, msg_id: str) ->
 def main() -> None:
     env = load_env()
     lead_uuid = os.environ.get("TEST_LEAD_UUID", "a19a16b9-13e0-4f7d-8e30-ea308404994e")
-    phone = os.environ.get("TEST_LEAD_PHONE", "917470758083")
+    phone = os.environ.get("TEST_LEAD_PHONE", "9199909990001")
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     before = supabase_count_outbound(env, lead_uuid, since)

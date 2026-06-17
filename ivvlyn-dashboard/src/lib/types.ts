@@ -92,6 +92,7 @@ export interface Lead {
   visit_date: string | null;
   visit_time: string | null;
   property_interest: string | null;
+  primary_project_name: string | null;
   all_sources: string | null;
   owner_summary: string | null;
   urgency: string | null;

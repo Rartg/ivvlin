@@ -145,6 +145,16 @@ def _patch_site_visit_record(w: dict) -> dict:
     return mod.patch_site_visit_record(w)
 
 
+def _patch_site_visit_upsert(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_site_visit_upsert.py"
+    spec = importlib.util.spec_from_file_location("patch_site_visit_upsert", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_site_visit_upsert.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_site_visit_upsert(w)
+
+
 def _patch_visit_map_send(w: dict) -> dict:
     path = ROOT / "scripts" / "patch_visit_map_send.py"
     spec = importlib.util.spec_from_file_location("patch_visit_map_send", path)
@@ -153,6 +163,16 @@ def _patch_visit_map_send(w: dict) -> dict:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.patch_visit_map_send(w)
+
+
+def _patch_visit_manager(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_visit_manager.py"
+    spec = importlib.util.spec_from_file_location("patch_visit_manager", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_visit_manager.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_visit_manager(w)
 
 
 def _patch_visit_followup(w: dict) -> dict:
@@ -812,17 +832,18 @@ if (projectList.length > 0) {
   }
 }
 
-const primaryName = primaryProject?.name || '';
+const primaryName = primaryProject?.display_name || primaryProject?.name || '';
 const primaryLocation = String(primaryProject?.location_text || '').trim();
 const primarySpName = String(primaryProject?.salesperson_name || '').trim();
 const primarySpPhone = String(primaryProject?.salesperson_phone || '').replace(/\\D/g, '');
 let primaryBrochure = brochureUrl(primaryProject);
-if (!primaryBrochure && primaryName && BROCHURE_FALLBACK[primaryName]) {
-  primaryBrochure = BROCHURE_FALLBACK[primaryName];
+const primarySlug = String(primaryProject?.name || '').trim().toLowerCase();
+if (!primaryBrochure && primarySlug && BROCHURE_FALLBACK[primarySlug]) {
+  primaryBrochure = BROCHURE_FALLBACK[primarySlug];
 }
 let primaryVideo = videoUrl(primaryProject);
-if (!primaryVideo && primaryName && VIDEO_FALLBACK[primaryName]) {
-  primaryVideo = VIDEO_FALLBACK[primaryName];
+if (!primaryVideo && primarySlug && VIDEO_FALLBACK[primarySlug]) {
+  primaryVideo = VIDEO_FALLBACK[primarySlug];
 }
 
 return [{json:{
@@ -1292,6 +1313,18 @@ def patch_normalize_lead_data_context(w: dict) -> None:
         if not isinstance(c, str):
             raise SystemExit("Normalize Lead Data: missing jsCode")
         if marker in c:
+            overwrite_marker = "[ivvlyn] meta project overwrite fix"
+            if overwrite_marker in c:
+                return
+            c = c.replace(
+                "      primary_project_name: clean(item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                "      property_interest: clean(item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                f"      // {overwrite_marker}\n"
+                "      primary_project_name: clean(project || item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                1,
+            )
+            n["parameters"]["jsCode"] = c
             return
         if "const name = clean(" in c:
             c = c.replace(
@@ -1343,6 +1376,16 @@ def patch_normalize_lead_data_context(w: dict) -> None:
             "      property_interest: project || null,\n",
             1,
         )
+        overwrite_marker = "[ivvlyn] meta project overwrite fix"
+        if overwrite_marker not in c:
+            c = c.replace(
+                "      primary_project_name: clean(item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                "      property_interest: clean(item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                f"      // {overwrite_marker}\n"
+                "      primary_project_name: clean(project || item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                1,
+            )
         n["parameters"]["jsCode"] = c
         return
     raise SystemExit("Normalize Lead Data node not found for context patch")
@@ -1532,8 +1575,10 @@ def main() -> None:
     w = _patch_whatsapp_templates(w)
     w = _patch_welcome_first_touch(w)
     w = _patch_site_visit_record(w)
+    w = _patch_site_visit_upsert(w)
     w = _patch_visit_map_send(w)
     w = _patch_visit_followup(w)
+    w = _patch_visit_manager(w)
     w = _patch_sync_lead_score(w)
     import importlib.util
     sp_path = ROOT / "scripts" / "patch_salesperson_from_supabase.py"

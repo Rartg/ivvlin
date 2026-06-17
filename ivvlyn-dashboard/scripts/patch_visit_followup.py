@@ -27,8 +27,36 @@ MARKER = "[ivvlyn] visit followup v1"
 WEBHOOK_NAME = "Webhook - Visit Action"
 PROCESS_NAME = "Process Visit Action"
 
-# Shared schedule parser (same rules as Create Site Visit Record)
+# Shared schedule parser — IST wall clock → UTC ISO (same rules as site visit upsert)
 PARSE_SCHEDULE_JS = """
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const IST_TZ = 'Asia/Kolkata';
+function istDateParts(d) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: IST_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
+  return {
+    y: Number(p.find((x) => x.type === 'year').value),
+    mo: Number(p.find((x) => x.type === 'month').value),
+    day: Number(p.find((x) => x.type === 'day').value),
+  };
+}
+function istWeekday(d) {
+  const w = new Intl.DateTimeFormat('en-US', { timeZone: IST_TZ, weekday: 'short' }).format(d);
+  return ({ Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 })[w.slice(0, 3)] ?? 0;
+}
+function istAddDays(y, mo, day, add) {
+  const ms = Date.UTC(y, mo - 1, day + add, 12, 0, 0);
+  return istDateParts(new Date(ms));
+}
+function istWallToUtcIso(y, mo, day, h24, mi) {
+  return new Date(Date.UTC(y, mo - 1, day, h24, mi, 0, 0) - IST_OFFSET_MS).toISOString();
+}
+function istNowTime(d) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: IST_TZ, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);
+  return {
+    h: Number(p.find((x) => x.type === 'hour').value),
+    m: Number(p.find((x) => x.type === 'minute').value),
+  };
+}
 function parseVisitSchedule(st) {
   const days = { sunday:0, monday:1, tuesday:2, wednesday:3, thursday:4, friday:5, saturday:6,
     somwar:1, mangalwar:2, budhwar:3, guruwar:4, brihaspativar:4, shukrwar:5, shanivar:6, ravivar:0 };
@@ -59,23 +87,32 @@ function parseVisitSchedule(st) {
     return null;
   }
   const blob = String(st.message_body || st.message || st.message_text || '').trim();
+  const blobLow = blob.toLowerCase();
   const dow = parseDow(blob);
   const hm = parseHour(blob);
-  if (dow == null && !hm) return null;
-  const d = new Date();
-  if (dow != null) {
-    let delta = (dow - d.getDay() + 7) % 7;
+  const hasRelative = /\\b(tomorrow|today|kal|parso)\\b/.test(blobLow);
+  if (dow == null && !hm && !hasRelative) return null;
+  const anchor = new Date();
+  let { y, mo, day } = istDateParts(anchor);
+  if (/\\btomorrow\\b|\\bkal\\b/.test(blobLow)) {
+    ({ y, mo, day } = istAddDays(y, mo, day, 1));
+  } else if (/\\bparso\\b/.test(blobLow)) {
+    ({ y, mo, day } = istAddDays(y, mo, day, 2));
+  } else if (dow != null) {
+    const cur = istWeekday(anchor);
+    let delta = (dow - cur + 7) % 7;
     if (delta === 0 && hm) {
-      const nowM = d.getHours() * 60 + d.getMinutes();
+      const now = istNowTime(anchor);
+      const nowM = now.h * 60 + now.m;
       const slotM = hm.h * 60 + hm.m;
       if (slotM <= nowM) delta = 7;
     }
     if (delta === 0 && !hm) delta = 7;
-    d.setDate(d.getDate() + delta);
+    ({ y, mo, day } = istAddDays(y, mo, day, delta));
   }
-  if (hm) d.setHours(hm.h, hm.m, 0, 0);
-  else d.setHours(11, 0, 0, 0);
-  return d.toISOString();
+  const h24 = hm ? hm.h : 11;
+  const mi = hm ? hm.m : 0;
+  return istWallToUtcIso(y, mo, day, h24, mi);
 }
 """
 

@@ -139,8 +139,12 @@ def _rewire(con: dict, source: str, old_target: str, new_middle: str) -> None:
     con[new_middle] = {"main": [[{"node": old_target, "type": "main", "index": 0}]]}
 
 
-def _fix_intro_video_log_wiring(con: dict) -> None:
-    """Main: Intro Video → Send WhatsApp to Lead. Log Intro Video runs in parallel."""
+def _fix_intro_video_log_wiring(con: dict, w: dict | None = None) -> None:
+    """Intro → welcome send once. If welcome cooldown guard exists, route through it only."""
+    guard = "Outbound Cooldown Guard - Welcome"
+    node_names = {n.get("name") for n in (w or {}).get("nodes", []) if n.get("name")}
+    use_guard = guard in node_names
+
     log_out = con.get("Log Intro Video Message", {}).get("main") or [[]]
     if log_out and log_out[0] and any(e.get("node") == "Send WhatsApp to Lead" for e in log_out[0]):
         con.pop("Log Intro Video Message", None)
@@ -148,13 +152,12 @@ def _fix_intro_video_log_wiring(con: dict) -> None:
     intro_out = con.setdefault("Send Intro Video Link", {}).setdefault("main", [[]])
     if not intro_out:
         intro_out.append([])
-    branch = intro_out[0]
-    for edge in branch:
-        if edge.get("node") == "Log Intro Video Message":
-            edge["node"] = "Send WhatsApp to Lead"
-    if not any(e.get("node") == "Send WhatsApp to Lead" for e in branch):
-        branch.insert(0, {"node": "Send WhatsApp to Lead", "type": "main", "index": 0})
-    _append_parallel(con, "Send Intro Video Link", "Log Intro Video Message")
+    branch: list[dict] = []
+    if use_guard:
+        branch.append({"node": guard, "type": "main", "index": 0})
+    else:
+        branch.append({"node": "Send WhatsApp to Lead", "type": "main", "index": 0})
+    branch.append({"node": "Log Intro Video Message", "type": "main", "index": 0})
 
     seen: set[tuple] = set()
     deduped = []
@@ -213,7 +216,7 @@ def patch_message_logging(w: dict) -> dict:
 
     # Intro video → welcome text on main path; log intro in parallel (serial HTTP log drops send payload).
     if _node_by_name(w, "Send Intro Video Link") and _node_by_name(w, "Send WhatsApp to Lead"):
-        _fix_intro_video_log_wiring(con)
+        _fix_intro_video_log_wiring(con, w)
 
     # Reply path: log inbound in parallel with AI (Check AI Mode output 0).
     _append_parallel(con, "Check AI Mode", "Log Inbound Message")

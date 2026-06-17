@@ -9,6 +9,7 @@ import {
   parseProjectFromChat,
   type ChatLine,
 } from "@/lib/site-visits/parse-visit-from-chat";
+import { dedupeActiveSiteVisits } from "@/lib/site-visits/dedupe-active-site-visits";
 import { buildInferredSiteVisits } from "@/lib/site-visits/infer-pending-visits";
 import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
 
@@ -59,6 +60,7 @@ export default async function VisitsPage() {
       "id, lead_id, project_name, scheduled_at, status, maps_link, created_at, completed_at, lead_rating, feedback, reschedule_count, rescheduled_at, reschedule_history, no_show_message_sent"
     )
     .eq("client_id", clientId)
+    .not("status", "eq", "cancelled")
     .order("scheduled_at", { ascending: false })
     .limit(800);
 
@@ -142,7 +144,18 @@ export default async function VisitsPage() {
     }
   }
 
-  const visits: SiteVisitRow[] = (visitsRows ?? []).map((raw) => {
+  const dedupedVisitRows = dedupeActiveSiteVisits(
+    (visitsRows ?? []) as {
+      id: string;
+      lead_id: string;
+      scheduled_at: string;
+      status: string | null;
+      rescheduled_at?: string | null;
+      created_at: string;
+    }[],
+  );
+
+  const visits: SiteVisitRow[] = dedupedVisitRows.map((raw) => {
     const v = raw as {
       id: string;
       lead_id: string;
@@ -168,10 +181,12 @@ export default async function VisitsPage() {
       parseProjectFromChat(chat) ||
       null;
 
+    // Use Supabase scheduled_at (IST stored as UTC). Only backfill from chat when the row
+    // was stamped at insert time — not a real agreed slot. Never override reschedules.
     let scheduled_at = v.scheduled_at;
-    const hasManualSchedule =
+    const hasAuthoritativeSchedule =
       (v.reschedule_count ?? 0) > 0 || Boolean(v.rescheduled_at?.trim());
-    if (!hasManualSchedule && looksLikeBookingTimestamp(v.scheduled_at, v.created_at)) {
+    if (!hasAuthoritativeSchedule && looksLikeBookingTimestamp(v.scheduled_at, v.created_at)) {
       const parsed = parseAnyVisitScheduleFromChat(chat, v.created_at);
       if (parsed) scheduled_at = parsed.toISOString();
     }

@@ -4,7 +4,8 @@ Create every template in **Meta Business Manager → WhatsApp Manager → Messag
 
 - **Language:** English (`en`) — must match `INTERAKT_TEMPLATE_LANG` / `SSP_WA_TEMPLATE_LANG` exactly
 - **Names:** lowercase, underscores — must match **exactly**
-- **Meta instant lead form:** **must** use templates `ssp_lead_intro` + `ssp_lead_welcome` (lead has never messaged — session text will fail).
+- **Meta instant lead form:** **must** use templates `ssp_lead_intro_1` + `ssp_lead_intro_2` (lead has never messaged — session text will fail).
+- **Go-live test:** `INTERAKT_LIVE_TEMPLATE_TEST=1 INTERAKT_TEST_PHONE=919999000001 python3 scripts/test-all-interakt-templates.py` (uses test phone only, never real leads).
 - **CTWA / inbound WhatsApp:** welcome uses **session text**; templates not required while 24h window is open.
 - **Salesperson alerts:** always **template** (salespeople rarely have an open 24h window).
 - **Follow-ups:** always **approved templates** (Claude fills `{{n}}` variables only). Free-form after lead replies.
@@ -15,8 +16,8 @@ Create every template in **Meta Business Manager → WhatsApp Manager → Messag
 
 | # | Template name | When Vaani sends it |
 |---|---------------|---------------------|
-| 1 | `ssp_lead_intro` | Welcome — message 1 (brand + video) — Meta lead form only |
-| 2 | `ssp_lead_welcome` | Welcome — message 2 (property + brochure) |
+| 1 | `ssp_lead_intro_1` | Welcome — message 1 (brand + video) — Meta lead form only |
+| 2 | `ssp_lead_intro_2` | Welcome — message 2 (property + brochure) |
 | 3 | `ssp_followup_properties` | Follow-up step 1 (~4 hours) |
 | 4 | `ssp_followup_urgent` | Follow-up step 2 (~24 hours) |
 | 5 | `ssp_followup_social` | Follow-up step 3 (~3 days) |
@@ -32,8 +33,8 @@ Create every template in **Meta Business Manager → WhatsApp Manager → Messag
 **n8n env vars (defaults):**
 
 ```
-SSP_WA_TPL_LEAD_INTRO=ssp_lead_intro
-SSP_WA_TPL_LEAD_WELCOME=ssp_lead_welcome
+SSP_WA_TPL_LEAD_INTRO=ssp_lead_intro_1
+SSP_WA_TPL_LEAD_WELCOME=ssp_lead_intro_2
 SSP_WA_TPL_FOLLOWUP_1=ssp_followup_properties
 SSP_WA_TPL_FOLLOWUP_2=ssp_followup_urgent
 SSP_WA_TPL_FOLLOWUP_3=ssp_followup_social
@@ -70,8 +71,8 @@ You **must** create and approve **both** templates before running lead-form ads:
 
 | Order | Template | What Vaani sends |
 |-------|----------|------------------|
-| 1st bubble | `ssp_lead_intro` | Namaste + brand line + `{{1}}` = project YouTube URL |
-| 2nd bubble | `ssp_lead_welcome` | Hi name + `{{2}}` project pitch + `{{3}}` brochure + question |
+| 1st bubble | `ssp_lead_intro_1` | Namaste + brand line + `{{1}}` YouTube URL + 🎥 |
+| 2nd bubble | `ssp_lead_intro_2` | Hi name + `{{2}}` project pitch + `{{3}}` brochure + static site-visit question |
 
 **Code:** `patch_intro_video_interakt.py` (intro template) + `patch_whatsapp_templates.py` (welcome template).  
 `{{2}}` / `{{3}}` are filled from Supabase project + brochure URL (Budget Matcher).
@@ -80,7 +81,7 @@ You **must** create and approve **both** templates before running lead-form ads:
 
 ---
 
-## 1. `ssp_lead_intro`
+## 1. `ssp_lead_intro_1`
 
 | Field | Value |
 |-------|-------|
@@ -109,7 +110,7 @@ Namaste! 🙏
 
 Welcome to Sarthak Singapore Group — where trust meets excellence.
 
-🎥 {{1}}
+{{1}}🎥
 ```
 
 ### COPY → Meta sample values
@@ -128,17 +129,17 @@ Namaste! 🙏
 
 Welcome to Sarthak Singapore Group — where trust meets excellence.
 
-🎥 https://youtu.be/-6t81PuwAYw
+https://youtu.be/-6t81PuwAYw🎥
 ```
 
 ---
 
-## 2. `ssp_lead_welcome`
+## 2. `ssp_lead_intro_2`
 
 | Field | Value |
 |-------|-------|
 | **Category** | Marketing |
-| **Variables** | `{{1}}` = first name · `{{2}}` = project pitch · `{{3}}` = brochure + question |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project pitch · `{{3}}` = brochure block only |
 | **Source in code** | `scripts/patch_welcome_first_touch.py`, `scripts/patch_whatsapp_templates.py` |
 | **Required for** | **Meta lead form** (2nd WhatsApp bubble). CTWA uses session text with same copy. |
 
@@ -154,6 +155,8 @@ Hi {{1}}! Main Vaani hoon, Sarthak Singapore Group se.
 {{2}}
 
 {{3}}
+
+Kya aap site visit schedule karna chahenge?
 ```
 
 ### COPY → Meta sample values
@@ -189,8 +192,6 @@ Singapore Marina ke baare mein details share karti hoon — yeh premium 3 & 4 BH
 ```
 Yeh lo brochure — saari details isme hain:
 https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing
-
-Kya aap site visit schedule karna chahenge?
 ```
 
 ---
@@ -206,8 +207,6 @@ Singapore One Street ke baare mein details share karti hoon — yeh prime commer
 ```
 Yeh lo brochure — saari details isme hain:
 https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing
-
-Commercial ya retail mein interest hai? Batayein, main details share karti hoon.
 ```
 
 ---
@@ -223,8 +222,6 @@ Singapore Miracle ke baare mein details share karti hoon — thoughtfully planne
 ```
 Yeh lo brochure — saari details isme hain:
 https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing
-
-Kya main aapke liye site visit arrange kar doon?
 ```
 
 ---
@@ -240,8 +237,6 @@ The Grand Virasat ke baare mein details share karti hoon — premium residential
 ```
 Yeh lo brochure — saari details isme hain:
 https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing
-
-Kaunsa BHK aapke liye suitable rahega — 2, 3 ya 4?
 ```
 
 ---
@@ -257,8 +252,6 @@ Singapore Oracle City ke baare mein details share karti hoon — thoughtfully pl
 ```
 Yeh lo brochure — saari details isme hain:
 https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing
-
-Kya aap site visit schedule karna chahenge?
 ```
 
 ---
@@ -273,16 +266,12 @@ Luxuria ke baare mein details share karti hoon — upscale amenities, elegant de
 **COPY → {{3}}** *(until brochure is uploaded to Supabase)*
 ```
 Main aapko pricing aur floor plans jaldi share karti hoon.
-
-Budget range kya hai aapka? Site visit schedule karna chahenge?
 ```
 
 **COPY → {{3}}** *(after you add brochure URL in Supabase `projects` table)*
 ```
 Yeh lo brochure — saari details isme hain:
 PASTE_LUXURIA_BROCHURE_URL_HERE
-
-Kya aap site visit schedule karna chahenge?
 ```
 
 ---
@@ -687,8 +676,8 @@ These go to the **project salesperson's personal WhatsApp** (not the lead). Inte
 | `{{2}}` | Lead name |
 | `{{3}}` | Lead phone |
 | `{{4}}` | Lead ID |
-| `{{5}}` | Source (e.g. `ctwa`, `whatsapp`) |
-| `{{6}}` | First message (max 220 chars) |
+| `{{5}}` | Source (e.g. `ctwa_whatsapp`, `meta_lead_form`) |
+| `{{6}}` | Lead's first message (max 220 chars) — CTWA prefill or form text |
 
 ### COPY → Meta template body
 
@@ -723,29 +712,29 @@ Rahul Sharma
 
 **{{4}}**
 ```
-a1b2c3d4-e5f6-7890-abcd-ef1234567890
+L-403917
 ```
 
 **{{5}}**
 ```
-ctwa
+ctwa_whatsapp
 ```
 
 **{{6}}**
 ```
-Hi, I want details about 3 BHK in Miracle
+Interested in Miracle, send me details #miracle
 ```
 
-### Filled example (exactly what Vaani sends)
+### Filled example (exactly what Vaani sends — CTWA)
 
 ```
 🆕 NEW LEAD — Singapore Miracle
 
 Name: Rahul Sharma
 Phone: 919876543210
-Lead ID: a1b2c3d4-e5f6-7890-abcd-ef1234567890
-Source: ctwa
-Message: Hi, I want details about 3 BHK in Miracle
+Lead ID: L-403917
+Source: ctwa_whatsapp
+Message: Interested in Miracle, send me details #miracle
 
 Vaani is sending welcome + brochure now. Please call within 15 minutes!
 ```
@@ -856,8 +845,8 @@ SSP uses **Interakt** as the messaging provider (`MESSAGING_PROVIDER=interakt`).
 
 **If you run Meta Lead Ads, create these first** (leads cannot receive WhatsApp without them):
 
-1. `ssp_lead_intro` — intro video bubble
-2. `ssp_lead_welcome` — property + brochure bubble
+1. `ssp_lead_intro_1` — intro video bubble
+2. `ssp_lead_intro_2` — property + brochure bubble
 3. `ssp_sales_new_lead` + `ssp_sales_location_request` — salesperson alerts
 
 Then create follow-up and visit templates from the checklist.
@@ -865,7 +854,7 @@ Then create follow-up and visit templates from the checklist.
 1. Open [Meta Business Suite](https://business.facebook.com) → **WhatsApp Manager** → **Message templates**.
 2. Click **Create template**.
 3. For each template:
-   - **Name:** exact lowercase name (e.g. `ssp_lead_intro`)
+   - **Name:** exact lowercase name (e.g. `ssp_lead_intro_1`)
    - **Category:** Marketing or Utility (as listed per template above)
    - **Language:** English
    - **Body:** copy from the **COPY → Meta template body** block in this doc — variable count and order must match
@@ -933,8 +922,8 @@ This applies template-based salesperson notify patches to the live workflow.
 
 | Template | Vars | Code file | Matches doc? |
 |----------|------|-----------|--------------|
-| `ssp_lead_intro` | 1 (video URL) | `patch_intro_video_interakt.py` | ✅ lead form = template; CTWA = session text |
-| `ssp_lead_welcome` | 3 | `patch_whatsapp_templates.py` | ✅ lead form = template; CTWA = session text |
+| `ssp_lead_intro_1` | 1 (video URL) | `patch_intro_video_interakt.py` | ✅ lead form = template; CTWA = session text |
+| `ssp_lead_intro_2` | 3 | `patch_whatsapp_templates.py` | ✅ lead form = template; CTWA = session text |
 | `ssp_followup_properties` | 2 | `patch_whatsapp_templates.py` | ✅ step 1 — always template |
 | `ssp_followup_urgent` | 3 | `patch_whatsapp_templates.py` | ✅ step 2 — always template |
 | `ssp_followup_social` | 2 | `patch_whatsapp_templates.py` | ✅ step 3 — always template |
@@ -952,7 +941,7 @@ This applies template-based salesperson notify patches to the live workflow.
 
 ## Quick notes
 
-- **Meta lead form:** requires `ssp_lead_intro` + `ssp_lead_welcome` — create before launching lead ads.
+- **Meta lead form:** requires `ssp_lead_intro_1` + `ssp_lead_intro_2` — create before launching lead ads.
 - **CTWA / inbound WhatsApp:** welcome bubbles are session text; templates optional while 24h window is open.
 - **Follow-up engine:** always sends approved templates; Claude fills variables only. Free-form starts when lead replies.
 - **Salesperson alerts:** must use templates on Interakt — prioritize `ssp_sales_new_lead` and `ssp_sales_location_request`.

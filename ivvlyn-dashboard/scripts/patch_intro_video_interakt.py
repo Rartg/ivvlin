@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-MARKER = "[ivvlyn] intro video interakt v3 lead-form-template"
+MARKER = "[ivvlyn] intro video interakt v6 tpl-intro-1"
 DEFAULT_INTRO_LINK = "https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT"
 
 USE_INTERAKT_JS = (
@@ -62,7 +62,8 @@ INTRO_BODY_EXPR = (
     f"if (!link) link = '{DEFAULT_INTRO_LINK}'; "
     "var body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n🎥 ' + link; "
     "var forceTpl = isLeadForm && !isInbound; "
-    "var tplName = String($env.SSP_WA_TPL_LEAD_INTRO || 'ssp_lead_intro').trim(); "
+    "var tplName = String($env.SSP_WA_TPL_LEAD_INTRO || 'ssp_lead_intro_1').trim(); "
+    "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "
     "var tplLang = String($env.INTERAKT_TEMPLATE_LANG || $env.SSP_WA_TEMPLATE_LANG || 'en').trim(); "
     "if (forceTpl && tplName) { "
     "  if (useInterakt) { "
@@ -72,7 +73,7 @@ INTRO_BODY_EXPR = (
     "    var ccDigits = cc.replace(/\\D/g, ''); "
     "    if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
     "    return { countryCode: cc, phoneNumber: local, type: 'Template', "
-    "      template: { name: tplName, languageCode: tplLang, bodyValues: [link] } }; "
+    "      template: { name: tplName, languageCode: tplLang, bodyValues: [tplSanitize(link)] } }; "
     "  } "
     "  var langObj = {}; langObj.code = tplLang; "
     "  var tpl = {}; tpl.name = tplName; tpl.language = langObj; "

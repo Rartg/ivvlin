@@ -149,11 +149,28 @@ def zoho_forward_body(webhook_json: dict) -> dict:
     if body is not None and body != "":
         if isinstance(body, str):
             try:
-                return json.loads(body)
+                body = json.loads(body)
             except json.JSONDecodeError:
-                return {"payload": body}
-        return body
-    return webhook_json
+                body = {"payload": body}
+    else:
+        body = webhook_json
+
+    parsed = simulate_parse(webhook_json)
+    text = parsed.get("text") or ""
+    ad = parsed.get("ad_project") or ""
+    project = ""
+    if "#miracle" in text.lower() or "miracle" in ad.lower():
+        project = "Singapore Miracle"
+    elif "#marina" in text.lower() or "marina" in ad.lower():
+        project = "Singapore Marina"
+    elif "#onestreet" in text.lower() or "one street" in ad.lower():
+        project = "Singapore One Street"
+    if project and isinstance(body, dict):
+        body = dict(body)
+        body["project"] = project
+        body["property_interest"] = project
+        body["primary_project_name"] = project
+    return body
 
 
 def main() -> None:
@@ -174,18 +191,24 @@ def main() -> None:
 
     con = patched.get("connections", {}).get("Webhook - Interakt Inbound", {}).get("main", [[]])[0]
     targets = [e.get("node") for e in con if isinstance(e, dict)]
-    assert "Prep Zoho Forward" in targets, f"Prep Zoho not wired from webhook: {targets}"
-    assert "Forward to Zoho" not in targets, f"Forward to Zoho must not be direct from webhook: {targets}"
     assert "Parse Interakt Inbound" in targets, f"Parse not wired from webhook: {targets}"
+    assert "Prep Zoho Forward" not in targets, "Prep Zoho must run after Parse, not from webhook"
+    assert "Forward to Zoho" not in targets, "Forward to Zoho must not be direct from webhook"
+    parse_targets = [
+        e.get("node")
+        for e in patched.get("connections", {}).get("Parse Interakt Inbound", {}).get("main", [[]])[0]
+        if isinstance(e, dict)
+    ]
+    assert "Prep Zoho Forward" in parse_targets, f"Prep Zoho not wired from Parse: {parse_targets}"
     assert (
         patched.get("connections", {}).get("Prep Zoho Forward", {}).get("main", [[]])[0][0].get("node")
         == "Forward to Zoho"
     )
 
-    # Demo: Zoho gets exact Interakt body
+    # Demo: Zoho gets Interakt body + ivvlyn project enrichment for CTWA
     wh_input = {"body": DEMO_CTWA_PAYLOAD}
     forwarded = zoho_forward_body(wh_input)
-    assert forwarded == DEMO_CTWA_PAYLOAD, "Zoho forward body must match raw Interakt payload"
+    assert forwarded.get("primary_project_name") == "Singapore Marina" or forwarded.get("project") == "Singapore Marina"
 
     # Demo: CTWA message → Vaani lead_capture
     parsed_ctwa = simulate_parse(wh_input)

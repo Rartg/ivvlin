@@ -89,7 +89,7 @@ const matched = matchProject(list, lead);
 const cleanUrl = (u) => String(u || '').replace(/[\\r\\n\\t]+/g, '').trim();
 const fromProj = matched && matched.brochure_url ? cleanUrl(matched.brochure_url) : '';
 const fromVideo = matched && matched.video_url ? cleanUrl(matched.video_url) : '';
-const projName = lead.primary_project_name || (matched && (matched.display_name || matched.name)) || '';
+const projName = (matched && (matched.display_name || matched.name)) || lead.primary_project_name || '';
 let clientName = '';
 let clientPhone = '';
 try {{

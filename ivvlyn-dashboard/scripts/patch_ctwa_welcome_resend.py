@@ -13,8 +13,10 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] ctwa welcome resend v2"
+MARKER = "[ivvlyn] ctwa welcome resend v3 project-persist"
 PREP_PERSIST_NODE = "Prep Persist Lead Request"
+
+_RESOLVE_JS = (Path(__file__).resolve().parent / "ctwa_project_resolve.js").read_text(encoding="utf-8")
 
 DEDUP_LOGIC_JS = f"""// {MARKER}
 const original =
@@ -62,15 +64,30 @@ return [{{ json: merged }}];
 """
 
 PREP_PERSIST_JS = f"""// {MARKER}
+{_RESOLVE_JS}
+let router = {{}};
+try {{ router = $('Vaani Engagement Router').first().json || {{}}; }} catch (e) {{}}
 const j = $input.first().json || {{}};
 const supabase = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
+const resolvedProject = resolveCtwaProjectDisplay({{
+  message: j.message || router.text || '',
+  message_body: j.message_body || router.text || '',
+  primary_project_name: j.primary_project_name || router.primary_project_name || '',
+  property_interest: j.property_interest || router.ad_project || '',
+  ad_project: j.ad_project || router.ad_project || '',
+}});
+
+let phone = String((j.phone || '') + '').replace(/\\D/g, '').trim();
+if (phone.length === 10) phone = '91' + phone;
 
 const body = {{
   name: String((j.name || 'Unknown') + '').trim(),
-  phone: String((j.phone || '') + '').replace(/\\D/g, '').trim(),
+  phone: phone,
   email: String((j.email || '') + '').trim(),
-  primary_source: String((j.primary_source || j.source || 'whatsapp_inbound') + '').trim(),
-  message: String((j.message || '') + '').trim(),
+  primary_source: String((j.primary_source || j.source || router.source || 'whatsapp_inbound') + '').trim(),
+  message: String((j.message || router.text || '') + '').trim(),
+  primary_project_name: resolvedProject || null,
+  property_interest: resolvedProject || null,
   budget: j.budget,
   bhk_preference: j.bhk_preference,
   location_preference: j.location_preference,
@@ -82,7 +99,8 @@ const body = {{
   mode: j.mode,
   dnd: false,
   follow_up_paused: false,
-  assigned_to: j.assigned_to,
+  assigned_to: j.assigned_to || j.primary_salesperson_name || null,
+  assigned_phone: j.assigned_phone || j.primary_salesperson_phone || null,
   instagram_psid: String((j.instagram_psid || '') + '').trim(),
   facebook_psid: String((j.facebook_psid || '') + '').trim(),
   preferred_channel: String((j.preferred_channel || 'whatsapp') + '').trim(),
@@ -171,12 +189,27 @@ def _patch_is_duplicate_if(w: dict) -> None:
 def _strip_ctwa_inject(js: str) -> str:
     import re
 
-    return re.sub(
-        r"\n// \[ivvlyn\] ctwa welcome resend v\d+\nlet dedup = \{[\s\S]*?\n\}\n",
-        "\n",
+    js = re.sub(
+        r"/\*\* Shared CTWA → canonical SSP project display name[\s\S]*?"
+        r"function resolveCtwaProjectDisplay\(lead\) \{[\s\S]*?\n\}\n",
+        "",
         js,
-        count=0,
     )
+    while True:
+        m = re.search(r"\n// \[ivvlyn\] ctwa welcome resend v\d+", js)
+        if not m:
+            break
+        start = m.start()
+        tail = js[m.start() :]
+        end_m = re.search(
+            r"if \(dedup\.ctwa_welcome_resend\) \{[\s\S]*?item\.ctwa_matched = true;\n\}\n",
+            tail,
+        )
+        if not end_m:
+            break
+        end = m.start() + end_m.end()
+        js = js[:start] + "\n" + js[end:]
+    return js
 
 
 def _patch_normalize_lead_data(w: dict) -> None:
@@ -187,8 +220,23 @@ def _patch_normalize_lead_data(w: dict) -> None:
     js = _strip_ctwa_inject(js)
     inject = f"""
 // {MARKER}
+{_RESOLVE_JS}
 let dedup = {{}};
 try {{ dedup = $('Dedup Logic').first().json || {{}}; }} catch (e) {{}}
+let router = {{}};
+try {{ router = $('Vaani Engagement Router').first().json || {{}}; }} catch (e) {{}}
+const ctwaProject = resolveCtwaProjectDisplay({{
+  message: item.message || item.message_body || router.text || '',
+  primary_project_name: item.primary_project_name || router.primary_project_name || '',
+  property_interest: item.property_interest || router.ad_project || '',
+  ad_project: item.ad_project || router.ad_project || '',
+}});
+if (ctwaProject) {{
+  item.primary_project_name = ctwaProject;
+  item.property_interest = ctwaProject;
+  item.ad_project = ctwaProject;
+}}
+if (router.ctwa_matched) item.ctwa_matched = true;
 if (dedup.ctwa_welcome_resend) {{
   const ex = dedup.existing_lead || {{}};
   if (ex.lead_id) item.lead_id = ex.lead_id;

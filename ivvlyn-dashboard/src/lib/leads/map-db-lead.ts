@@ -107,6 +107,7 @@ export function mapDbLeadRowToLead(
     visit_date: nextFu ? nextFu.slice(0, 10) : null,
     visit_time: nextFu && nextFu.length > 10 ? nextFu.slice(11, 16) : null,
     property_interest: (r.property_interest as string) ?? null,
+    primary_project_name: (r.primary_project_name as string) ?? null,
     all_sources: (r.sources as string) ?? null,
     owner_summary: null,
     urgency: null,

@@ -101,7 +101,12 @@ function filterMatches(lead: Lead, filter: FilterKey, siteVisitLeadIds: Set<stri
 }
 
 function interestPills(lead: Lead) {
+  const project =
+    lead.primary_project_name?.trim() ||
+    lead.property_interest?.trim() ||
+    null;
   return [
+    project ? `Project: ${project}` : null,
     lead.budget ? `Budget: ${lead.budget}` : null,
     lead.bhk_preference ? `BHK: ${lead.bhk_preference}` : null,
     lead.location_preference ? `Loc: ${lead.location_preference}` : null,

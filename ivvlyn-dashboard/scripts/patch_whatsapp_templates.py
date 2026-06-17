@@ -25,7 +25,7 @@ assert _vspec.loader is not None
 _vspec.loader.exec_module(_vmod)
 VAANI_VOICE_HELPERS_JS = _vmod.VAANI_VOICE_HELPERS_JS
 
-MARKER = "[ivvlyn] wa meta templates v2 followup-force-tpl"
+MARKER = "[ivvlyn] wa meta templates v6 brochure-guard"
 
 
 def _escape_n8n_regex_backrefs(js: str) -> str:
@@ -65,6 +65,8 @@ WA_HELPERS_JS = (
     "var ts=lead.last_reply_at||lead.last_customer_message_at||'';if(!ts)return false;"
     "var h=(Date.now()-new Date(ts).getTime())/3600000;return h>=0&&h<24;} "
     "function ivvTplEnv(k,f){var v=String($env[k]||'').trim();return v||f;} "
+    "function ivvTplLang(){return String($env.INTERAKT_TEMPLATE_LANG||$env.SSP_WA_TEMPLATE_LANG||'en').trim();} "
+    "function ivvTplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "
     "function ivvMetaText(to,body){var inner={};inner.body=String(body||'').substring(0,4096);"
     "var o={};o.messaging_product='whatsapp';o.to=to;o.type='text';o.text=inner;return o;} "
     "function ivvMetaTemplate(to,name,lang,params){var arr=(params||[]).map(function(p){"
@@ -94,8 +96,8 @@ WA_HELPERS_JS = (
     "var o={};o.countryCode=a.cc;o.phoneNumber=a.local;o.type='Text';"
     "o.data={message:String(body||'').substring(0,4096)};return o;} "
     "function ivvInteraktTemplate(to,name,lang,params){var a=ivvInteraktAddr(to);"
-    "var langCode=String(lang||$env.INTERAKT_TEMPLATE_LANG||$env.SSP_WA_TEMPLATE_LANG||'en').trim();"
-    "var vals=(params||[]).map(function(p){return String(p==null?'':p).substring(0,1024);});"
+    "var langCode=String(lang||ivvTplLang()).trim();"
+    "var vals=(params||[]).map(function(p){return ivvTplSanitize(p);});"
     "if(!name)throw new Error('wa_interakt_template_name_missing');"
     "if(!vals.length)throw new Error('wa_interakt_template_params_missing');"
     "var tpl={};tpl.name=name;tpl.languageCode=langCode;tpl.bodyValues=vals;"
@@ -108,6 +110,24 @@ WA_HELPERS_JS = (
     "return src.indexOf('lead_form')>=0||src.indexOf('meta_lead')>=0;} "
     "function ivvIsInboundWa(src){src=String(src||'').toLowerCase();"
     "return src.indexOf('inbound')>=0||src.indexOf('ctwa')>=0;} "
+    "function ivvIsRealBrochureUrl(u){u=String(u||'').trim().toLowerCase();"
+    "if(!u||u.length<12||!/^https?:\\/\\//.test(u))return false;"
+    "if(/example\\.com|example\\.org|placeholder|your[-_ ]?brochure|sample[-_ ]?url|lorem\\.ipsum/.test(u))return false;"
+    "return true;} "
+    "function ivvBrochureFallback(slug){slug=String(slug||'').toLowerCase();"
+    "var m={};"
+    "m['singapore-miracle']='https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing';"
+    "m['singapore-marina']='https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing';"
+    "m['singapore-one-street']='https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing';"
+    "m['oracle-city']='https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing';"
+    "m['the-grand-virasat']='https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing';"
+    "m['18th-avenue']='https://lljcjhustpnrnozrlazd.supabase.co/storage/v1/object/public/brochures/18thAvenue%20Bro.pdf';"
+    "return m[slug]||'';} "
+    "function ivvResolveBrochure(bm){bm=bm||{};var proj=bm.primary_project||{};"
+    "var slug=String(proj.name||'').trim().toLowerCase();"
+    "var candidates=[bm.primary_brochure_url,bm.alternate_brochure_url,proj.brochure_url,ivvBrochureFallback(slug)];"
+    "for(var i=0;i<candidates.length;i++){var u=String(candidates[i]==null?'':candidates[i]).trim();"
+    "if(ivvIsRealBrochureUrl(u))return u.substring(0,1024);}return '';} "
     "function ivvWelcomePitch(bm){bm=bm||{};var proj=bm.primary_project||{};"
     "var projectName=String(proj.display_name||bm.primary_project_name||proj.name||'our project').trim();"
     "var loc=String(bm.primary_location_text||proj.location_text||'').trim();"
@@ -115,11 +135,17 @@ WA_HELPERS_JS = (
     "if(!pitch||pitch.length<40){"
     "pitch=projectName+(loc?(' ke paas, '+loc):'')+' — premium project hai Sarthak Singapore Group ka.';"
     "}return String(pitch).substring(0,1024);} "
-    "function ivvWelcomeBrochureBlock(bm){bm=bm||{};"
-    "var brochure=String(bm.primary_brochure_url||bm.alternate_brochure_url||'').trim();"
+    "function ivvWelcomeBrochureTemplate(bm){bm=bm||{};"
+    "var brochure=ivvResolveBrochure(bm);"
     "if(brochure){"
-    "return ('Yeh lo brochure — saari details isme hain:\\n'+brochure+'\\n\\nKya aap site visit schedule karna chahenge?').substring(0,1024);"
-    "}return 'Main aapko pricing aur floor plans jaldi share karti hoon.\\n\\nBudget range kya hai aapka? Site visit schedule karna chahenge?';} "
+    "return ('Yeh lo brochure — saari details isme hain: '+brochure).substring(0,1024);"
+    "}return 'Main aapko pricing aur floor plans jaldi share karti hoon.';} "
+    "function ivvWelcomeBrochureBlock(bm){bm=bm||{};"
+    "var brochure=ivvResolveBrochure(bm);"
+    "var tpl=ivvWelcomeBrochureTemplate(bm);"
+    "if(brochure){"
+    "return (tpl+'\\n\\nKya aap site visit schedule karna chahenge?').substring(0,1024);"
+    "}return (tpl+'\\n\\nBudget range kya hai aapka? Site visit schedule karna chahenge?').substring(0,1024);} "
 )
 
 USE_INTERAKT_JS = (
@@ -200,7 +226,7 @@ def _send_expr(
         + f"var defaults = {defaults_js}; "
         + f"var params = {fill_fn}(parsed, defaults); "
         + f"var tplName = ivvTplEnv('{tpl_env}', '{tpl_default}'); "
-        + "var tplLang = ivvTplEnv('SSP_WA_TEMPLATE_LANG', 'en'); "
+        + "var tplLang = ivvTplLang(); "
         + f"var forceTpl = {force_template_js}; "
         + "var useSession = !forceTpl && ivvSessionOpen(lead); "
         + "if (useSession) { "
@@ -295,13 +321,17 @@ def _patch_welcome_send(w: dict) -> None:
         + "var claudeRaw = String(prep.wa_message_text || '').trim(); "
         + "var parsed = ivvParseClaude(claudeRaw); "
         + "var project = String(nl.primary_project_name || nl.property_interest || prep.ad_project || bm.primary_project_name || 'Singapore Marina').trim(); "
-        + "var leadFormDefaults = [ivvFirstName(leadName), ivvWelcomePitch(bm), ivvWelcomeBrochureBlock(bm)]; "
+        + "var leadFormDefaults = [ivvFirstName(leadName), ivvWelcomePitch(bm), ivvWelcomeBrochureTemplate(bm)]; "
         + "var ctwaDefaults = [ivvFirstName(leadName), project, "
         + "String(parsed.session_text || claudeRaw || 'I would love to share details and arrange a site visit.').substring(0,240)]; "
         + "var defaults = isLeadForm ? leadFormDefaults : ctwaDefaults; "
         + "var params = isLeadForm ? ivvFillTemplateParams(parsed, defaults) : ivvFillParams(parsed, defaults); "
-        + "var tplName = ivvTplEnv('SSP_WA_TPL_LEAD_WELCOME', 'ssp_lead_welcome'); "
-        + "var tplLang = ivvTplEnv('SSP_WA_TEMPLATE_LANG', 'en'); "
+        + "if (isLeadForm && params.length > 2) { "
+        + "  var brochureBlock = ivvWelcomeBrochureTemplate(bm); "
+        + "  params[2] = ivvTplSanitize(brochureBlock); "
+        + "} "
+        + "var tplName = ivvTplEnv('SSP_WA_TPL_LEAD_WELCOME', 'ssp_lead_intro_2'); "
+        + "var tplLang = ivvTplLang(); "
         + "var useSession = !isLeadForm && (isInbound || ivvSessionOpen(nl) || !!claudeRaw); "
         + f"if ({USE_INTERAKT_JS}) {{ "
         + "  if (useSession) { "
@@ -589,28 +619,28 @@ def patch_whatsapp_templates(w: dict) -> dict:
             "SSP_WA_TPL_VISIT_24H",
             "ssp_visit_reminder_24h",
             "[ivvFirstName(lead.name), "
-            "String(lead.property_interest || lead.primary_project_name || 'the property'), "
-            "String(lead.next_follow_up || 'tomorrow')]",
+            "String(lead.visit_project_name || lead.property_interest || lead.primary_project_name || 'the property'), "
+            "ivvFormatIst(lead.visit_scheduled_at || lead.next_follow_up || '')]",
         ),
         "Send WhatsApp - 2hr Reminder": (
             "SSP_WA_TPL_VISIT_2H",
             "ssp_visit_reminder_2h",
             "[ivvFirstName(lead.name), "
-            "String(lead.property_interest || lead.primary_project_name || 'the property'), "
-            "String(lead.next_follow_up || 'today'), "
-            "String(lead.maps_url || lead.property_address || lead.location_preference || 'See map link')]",
+            "String(lead.visit_project_name || lead.property_interest || lead.primary_project_name || 'the property'), "
+            "ivvFormatIst(lead.visit_scheduled_at || lead.next_follow_up || 'today'), "
+            "String(lead.visit_maps_link || lead.maps_url || lead.property_address || lead.location_preference || 'See map link')]",
         ),
         "Send WhatsApp - No Show": (
             "SSP_WA_TPL_VISIT_NO_SHOW",
             "ssp_visit_no_show",
             "[ivvFirstName(lead.name), "
-            "String(lead.property_interest || lead.primary_project_name || 'the property')]",
+            "String(lead.visit_project_name || lead.property_interest || lead.primary_project_name || 'the property')]",
         ),
         "Send WhatsApp - Post Visit": (
             "SSP_WA_TPL_VISIT_POST",
             "ssp_visit_post",
             "[ivvFirstName(lead.name), "
-            "String(lead.property_interest || lead.primary_project_name || 'the property'), "
+            "String(lead.visit_project_name || lead.property_interest || lead.primary_project_name || 'the property'), "
             "'How did you find the visit? Any questions we can help with?']",
         ),
     }
@@ -623,6 +653,8 @@ def patch_whatsapp_templates(w: dict) -> dict:
                 tpl_env=env_k,
                 tpl_default=env_d,
                 defaults_js=defaults,
+                force_template=True,
+                interakt_text_only=False,
             ),
             client_node="Route By Visit Action",
         )

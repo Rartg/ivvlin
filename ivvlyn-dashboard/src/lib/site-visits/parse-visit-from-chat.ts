@@ -1,5 +1,7 @@
 /** Parse booked visit day/time and project from WhatsApp-style chat text (EN + Hinglish). */
 
+import { istAddDays, istDateParts, istTimeParts, istWallClockToUtcIso, istWeekday } from "./ist-time";
+
 const DAY_TO_DOW: Record<string, number> = {
   sunday: 0,
   sun: 0,
@@ -95,6 +97,41 @@ function parseDayOfWeek(text: string): number | null {
   return null;
 }
 
+function parseScheduleFromMessageBody(body: string, anchorIso: string): Date | null {
+  const bodyLow = body.toLowerCase();
+  const dow = parseDayOfWeek(body);
+  const hm = parseHourMinute(body);
+  const hasRelative = /\b(tomorrow|today|kal|parso)\b/i.test(bodyLow);
+  if (dow == null && !hm && !hasRelative) return null;
+
+  let { year, month, day } = istDateParts(anchorIso);
+
+  if (/\btomorrow\b/i.test(bodyLow) || /\bkal\b/i.test(bodyLow)) {
+    ({ year, month, day } = istAddDays({ year, month, day }, 1));
+  } else if (/\bparso\b/i.test(bodyLow)) {
+    ({ year, month, day } = istAddDays({ year, month, day }, 2));
+  } else if (/\btoday\b/i.test(bodyLow)) {
+    // same IST calendar day
+  } else if (dow != null) {
+    const curDow = istWeekday(anchorIso);
+    let delta = (dow - curDow + 7) % 7;
+    if (delta === 0 && hm) {
+      const { hour12, minute, period } = istTimeParts(anchorIso);
+      let anchorHour = hour12 % 12;
+      if (period === "PM") anchorHour += 12;
+      const anchorMin = anchorHour * 60 + minute;
+      const slotMin = hm.hour * 60 + hm.minute;
+      if (slotMin <= anchorMin) delta = 7;
+    }
+    if (delta === 0 && !hm) delta = 7;
+    ({ year, month, day } = istAddDays({ year, month, day }, delta));
+  }
+
+  const hour24 = hm?.hour ?? 11;
+  const minute = hm?.minute ?? 0;
+  return new Date(istWallClockToUtcIso(year, month, day, hour24, minute));
+}
+
 /** Prefer lead-confirmed slot, then inbound request, then any mention. */
 export function parseVisitScheduleFromChat(
   messages: ChatLine[],
@@ -117,45 +154,45 @@ export function parseVisitScheduleFromChat(
   });
 
   const prefer = [
-    ...candidates.filter((m) => m.sender_type === "vaani_ai" && /confirm|fixed|booked|bilkul/i.test(m.message_body ?? "")),
-    ...candidates.filter((m) => m.direction === "inbound" || m.sender_type === "lead"),
-    ...candidates,
+    ...[...candidates]
+      .reverse()
+      .filter((m) => m.sender_type === "vaani_ai" && /confirm|fixed|booked|bilkul/i.test(m.message_body ?? "")),
+    ...[...candidates].reverse().filter((m) => m.direction === "inbound" || m.sender_type === "lead"),
+    ...[...candidates].reverse(),
   ];
 
   for (const m of prefer) {
-    const body = String(m.message_body ?? "");
-    const bodyLow = body.toLowerCase();
-    const dow = parseDayOfWeek(body);
-    const hm = parseHourMinute(body);
-    const hasRelative = /\b(tomorrow|today|kal|parso)\b/i.test(bodyLow);
-    if (dow == null && !hm && !hasRelative) continue;
-
-    const anchor = m.created_at ? new Date(m.created_at) : ref;
-    const d = new Date(anchor);
-    if (/\btomorrow\b/i.test(bodyLow) || /\bkal\b/i.test(bodyLow)) {
-      d.setDate(d.getDate() + 1);
-    } else if (/\bparso\b/i.test(bodyLow)) {
-      d.setDate(d.getDate() + 2);
-    } else if (/\btoday\b/i.test(bodyLow)) {
-      // same day
-    } else if (dow != null) {
-      const cur = d.getDay();
-      let delta = (dow - cur + 7) % 7;
-      if (delta === 0 && hm) {
-        const nowM = d.getHours() * 60 + d.getMinutes();
-        const slotM = hm.hour * 60 + hm.minute;
-        if (slotM <= nowM) delta = 7;
-      }
-      if (delta === 0 && !hm) delta = 7;
-      d.setDate(d.getDate() + delta);
-    }
-    if (hm) {
-      d.setHours(hm.hour, hm.minute, 0, 0);
-    } else {
-      d.setHours(11, 0, 0, 0);
-    }
-    return d;
+    const anchor = m.created_at ?? referenceIso ?? ref.toISOString();
+    const slot = parseScheduleFromMessageBody(String(m.message_body ?? ""), anchor);
+    if (slot) return slot;
   }
+  return null;
+}
+
+/** Latest agreed slot (newest message first) — use when reschedules supersede earlier bookings. */
+export function parseLatestVisitScheduleFromChat(
+  messages: ChatLine[],
+  referenceIso?: string,
+): Date | null {
+  const rescheduleAt = [...messages]
+    .filter((m) => (m.direction === "inbound" || m.sender_type === "lead") && /reschedul/i.test(m.message_body ?? ""))
+    .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())[0]
+    ?.created_at;
+
+  const ordered = [...messages].sort(
+    (a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+  );
+
+  for (const m of ordered) {
+    const body = String(m.message_body ?? "");
+    if (!body.trim()) continue;
+    const anchor = m.created_at ?? referenceIso;
+    if (!anchor) continue;
+    if (rescheduleAt && new Date(anchor).getTime() < new Date(rescheduleAt).getTime()) continue;
+    const slot = parseScheduleFromMessageBody(body, anchor);
+    if (slot) return slot;
+  }
+
   return null;
 }
 
