@@ -80,6 +80,17 @@ def _patch_demo_followup_stages(w: dict) -> dict:
     return mod.patch_demo_followup_stages(w)
 
 
+def _patch_ctwa_welcome_resend(w: dict) -> dict:
+    """Existing non-vaani CTWA phones still get welcome resend; bypass duplicate gate."""
+    path = ROOT / "scripts" / "patch_ctwa_welcome_resend.py"
+    spec = importlib.util.spec_from_file_location("patch_ctwa_welcome_resend", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_ctwa_welcome_resend.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_ctwa_welcome_resend(w)
+
+
 def _patch_vaani_engagement_gate(w: dict) -> dict:
     """CTWA allowlist + vaani_managed cohort; legacy inbound stays silent."""
     path = ROOT / "scripts" / "patch_vaani_engagement_gate.py"
@@ -1516,6 +1527,7 @@ def main() -> None:
     w = _patch_interakt_integration(w)
     w = _patch_intro_video_interakt(w)
     w = _patch_vaani_engagement_gate(w)
+    w = _patch_ctwa_welcome_resend(w)
     w = _patch_followup_whatsapp_only(w)
     w = _patch_whatsapp_templates(w)
     w = _patch_welcome_first_touch(w)

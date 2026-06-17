@@ -1,7 +1,16 @@
 import Link from "next/link";
 import { endOfMonth, format, parse } from "date-fns";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createAdminDataClient } from "@/lib/admin/clients-query";
 import CreditsMonthSelect from "@/components/admin/CreditsMonthSelect";
+import AdminClientCostTable from "@/components/admin/AdminClientCostTable";
+import {
+  CLAUDE_COST_PER_TOKEN_INR,
+  SMS_COST_PER_MESSAGE_INR,
+  WA_COST_PER_MESSAGE_INR,
+  formatInr,
+  planPriceINR,
+  type ClientCostRow,
+} from "@/lib/admin/platform-overview";
 
 type Search = {
   month?: string;
@@ -13,6 +22,7 @@ type CreditLog = {
   log_type: string | null;
   channel: string | null;
   tokens_used: number | null;
+  cost_inr: number | null;
   created_at: string;
 };
 
@@ -22,15 +32,6 @@ function monthKey(d: Date) {
 
 function monthLabel(d: Date) {
   return format(d, "MMMM yyyy");
-}
-
-function planPriceINR(plan: string | null) {
-  if (!plan) return 0;
-  const p = plan.toLowerCase();
-  if (p.includes("starter")) return 19999;
-  if (p.includes("growth")) return 39999;
-  if (p.includes("enterprise")) return 79999;
-  return 29999;
 }
 
 export default async function AdminCreditsPage({ searchParams }: { searchParams: Promise<Search> }) {
@@ -46,190 +47,219 @@ export default async function AdminCreditsPage({ searchParams }: { searchParams:
     return monthKey(d);
   });
 
-  const supabase = await createSupabaseServerClient();
+  const supabase = await createAdminDataClient();
   if (!supabase) {
-    return <div className="p-8 pt-0 text-[#555]">Configure Supabase env vars to load credit usage.</div>;
+    return (
+      <div className="p-8 text-[#737373]">
+        Configure Supabase env vars to load credit usage.
+      </div>
+    );
   }
 
-  const { data: clientsRows } = await supabase
-    .from("clients")
-    .select("id, business_name, status, plan")
-    .order("business_name", { ascending: true });
+  const [{ data: clientsRows }, { data: logsData, error: logsError }, { data: leadsMtdRows }] = await Promise.all([
+    supabase
+      .from("clients")
+      .select("id, business_name, status, plan, lead_credit_limit, whatsapp_phone_id, instagram_page_id")
+      .order("business_name", { ascending: true }),
+    supabase
+      .from("credit_logs")
+      .select("id, client_id, log_type, channel, tokens_used, cost_inr, created_at")
+      .gte("created_at", monthStart.toISOString())
+      .lte("created_at", monthEnd.toISOString()),
+    supabase
+      .from("leads")
+      .select("client_id")
+      .gte("created_at", monthStart.toISOString())
+      .lte("created_at", monthEnd.toISOString()),
+  ]);
 
   const clients = (clientsRows ?? []) as Array<{
     id: string;
     business_name: string;
     status: string | null;
     plan: string | null;
+    lead_credit_limit: number | null;
+    whatsapp_phone_id: string | null;
+    instagram_page_id: string | null;
   }>;
 
-  const untyped = supabase as unknown as {
-    from: (table: string) => {
-      select: (fields: string) => {
-        gte: (field: string, value: string) => {
-          lte: (field: string, value: string) => Promise<{ data: CreditLog[] | null; error: { message: string } | null }>;
-        };
-      };
-    };
-  };
-
-  const { data: logsData, error: logsError } = await untyped
-    .from("credit_logs")
-    .select("id, client_id, log_type, channel, tokens_used, created_at")
-    .gte("created_at", monthStart.toISOString())
-    .lte("created_at", monthEnd.toISOString());
-
   const logs = (logsData ?? []) as CreditLog[];
-
-  const grouped = new Map<
-    string,
-    {
-      claudeCalls: number;
-      tokens: number;
-      wa: number;
-      sms: number;
-      email: number;
-      totalMessages: number;
-      entries: CreditLog[];
-    }
-  >();
-
-  for (const c of clients) {
-    grouped.set(c.id, { claudeCalls: 0, tokens: 0, wa: 0, sms: 0, email: 0, totalMessages: 0, entries: [] });
+  const leadsMtdByClient = new Map<string, number>();
+  for (const row of (leadsMtdRows ?? []) as Array<{ client_id: string | null }>) {
+    if (!row.client_id) continue;
+    leadsMtdByClient.set(row.client_id, (leadsMtdByClient.get(row.client_id) ?? 0) + 1);
   }
 
-  for (const log of logs) {
-    if (!log.client_id || !grouped.has(log.client_id)) continue;
-    const g = grouped.get(log.client_id)!;
-    g.entries.push(log);
-    if ((log.log_type ?? "").toLowerCase().includes("claude")) {
-      g.claudeCalls += 1;
-      g.tokens += Number(log.tokens_used ?? 0);
-    }
-    if (log.channel === "whatsapp") g.wa += 1;
-    if (log.channel === "sms") g.sms += 1;
-    if (log.channel === "email") g.email += 1;
-    if (log.channel === "whatsapp" || log.channel === "sms" || log.channel === "email") g.totalMessages += 1;
-  }
+  const clientStats: ClientCostRow[] = clients.map((client) => {
+    const clientLogs = logs.filter((l) => l.client_id === client.id);
+    let claudeCalls = 0;
+    let tokens = 0;
+    let claudeCostInr = 0;
+    let waMessages = 0;
+    let smsMessages = 0;
 
-  const clientStats = clients.map((client) => {
-    const g = grouped.get(client.id)!;
-    const claudeCost = g.tokens * 0.0008;
-    const waCost = g.wa * 0.5;
-    const smsCost = g.sms * 0.2;
-    const totalCost = claudeCost + waCost + smsCost;
-    const planPrice = planPriceINR(client.plan);
-    const margin = planPrice - totalCost;
-    const messageUtil = Math.min(100, g.totalMessages === 0 ? 0 : Math.round((g.totalMessages / 1000) * 100));
-    const claudeUtil = Math.min(100, g.claudeCalls === 0 ? 0 : Math.round((g.claudeCalls / 1000) * 100));
-    return { client, g, claudeCost, waCost, smsCost, totalCost, planPrice, margin, messageUtil, claudeUtil };
+    for (const log of clientLogs) {
+      if ((log.log_type ?? "").toLowerCase().includes("claude")) {
+        claudeCalls += 1;
+        const t = Number(log.tokens_used ?? 0);
+        tokens += t;
+        const stored = Number(log.cost_inr ?? 0);
+        claudeCostInr += stored > 0 ? stored : t * CLAUDE_COST_PER_TOKEN_INR;
+      }
+      if (log.channel === "whatsapp") waMessages += 1;
+      if (log.channel === "sms") smsMessages += 1;
+    }
+
+    const waCostInr = waMessages * WA_COST_PER_MESSAGE_INR;
+    const smsCostInr = smsMessages * SMS_COST_PER_MESSAGE_INR;
+    const totalCostInr = claudeCostInr + waCostInr + smsCostInr;
+    const planPriceInr = planPriceINR(client.plan);
+    const leadsMtd = leadsMtdByClient.get(client.id) ?? 0;
+    const leadCreditLimit = client.lead_credit_limit ?? 200;
+
+    return {
+      clientId: client.id,
+      businessName: client.business_name,
+      status: client.status ?? "active",
+      plan: client.plan,
+      leadsToday: 0,
+      leadsMtd,
+      leadsTotal: 0,
+      hotLeads: 0,
+      messagesToday: 0,
+      claudeCalls,
+      tokens,
+      claudeCostInr,
+      waMessages,
+      waCostInr,
+      smsMessages,
+      smsCostInr,
+      totalCostInr,
+      planPriceInr,
+      marginInr: planPriceInr - totalCostInr,
+      costPerLeadInr: leadsMtd > 0 ? totalCostInr / leadsMtd : 0,
+      leadCreditUsed: leadsMtd,
+      leadCreditLimit,
+      leadCreditPct: leadCreditLimit > 0 ? Math.min(100, Math.round((leadsMtd / leadCreditLimit) * 100)) : 0,
+      hasWhatsApp: !!client.whatsapp_phone_id,
+      hasInstagram: !!client.instagram_page_id,
+    };
   });
+
+  clientStats.sort((a, b) => b.totalCostInr - a.totalCostInr);
 
   const totals = clientStats.reduce(
     (acc, item) => {
-      acc.revenue += item.planPrice;
-      acc.costs += item.totalCost;
-      acc.margin += item.margin;
+      acc.revenue += item.planPriceInr;
+      acc.costs += item.totalCostInr;
+      acc.claude += item.claudeCostInr;
+      acc.tokens += item.tokens;
+      acc.calls += item.claudeCalls;
+      acc.leads += item.leadsMtd;
       return acc;
     },
-    { revenue: 0, costs: 0, margin: 0 }
+    { revenue: 0, costs: 0, claude: 0, tokens: 0, calls: 0, leads: 0 },
   );
+  const margin = totals.revenue - totals.costs;
+  const marginPct = totals.revenue > 0 ? (margin / totals.revenue) * 100 : 0;
+  const costPerLead = totals.leads > 0 ? totals.costs / totals.leads : 0;
 
   return (
-    <div className="p-8 pt-0 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 sticky top-0 z-20 bg-[#FAFAF8] py-2">
-        <h1 className="text-[#0A0A0A] text-[22px] font-medium">Credit Usage — {monthLabel(monthStart)}</h1>
-        <CreditsMonthSelect value={selected} options={monthOptions} />
+    <div className="space-y-6 sm:space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/90">Billing</p>
+          <h1 className="mt-2 text-[26px] font-semibold tracking-tight text-white">Costs & Credits</h1>
+          <p className="mt-1 text-[13px] text-[#737373]">{monthLabel(monthStart)} · Claude API, WhatsApp & SMS</p>
+        </div>
+        <CreditsMonthSelect value={selected} options={monthOptions} dark />
       </div>
 
       {logsError ? (
-        <div className="rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-4 text-[13px] text-[#9a3412]">
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-[13px] text-amber-200">
           `credit_logs` is not available yet: {logsError.message}
         </div>
       ) : null}
 
-      <div className="space-y-4">
-        {clientStats.map(({ client, g, claudeCost, waCost, smsCost, totalCost, planPrice, margin, messageUtil, claudeUtil }) => {
-          return (
-            <section key={client.id} className="border border-[#E8E8E8] rounded-xl bg-white p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-[16px] text-[#111] font-medium">{client.business_name}</div>
-                  <div className="text-[12px] text-[#666] mt-1">Status: {client.status ?? "active"}</div>
-                </div>
-                <div className={`text-[13px] font-medium ${margin >= 0 ? "text-[#15803d]" : "text-[#b91c1c]"}`}>
-                  Estimated margin: ₹{margin.toFixed(2)}
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-[13px]">
-                <div className="space-y-1">
-                  <div>Claude API calls: {g.claudeCalls} / unlimited</div>
-                  <div>WhatsApp messages: {g.wa} sent</div>
-                  <div>SMS sent: {g.sms}</div>
-                  <div>Emails sent: {g.email}</div>
-                </div>
-                <div className="space-y-1">
-                  <div>Claude cost: ₹{claudeCost.toFixed(2)}</div>
-                  <div>WA cost: ₹{waCost.toFixed(2)}</div>
-                  <div>SMS cost: ₹{smsCost.toFixed(2)}</div>
-                  <div className="font-medium text-[#111]">Total cost: ₹{totalCost.toFixed(2)}</div>
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#777] mb-2">Claude calls bar</div>
-                  <div className="h-2 rounded-full bg-[#efefef] overflow-hidden">
-                    <div className="h-full bg-[#6366f1]" style={{ width: `${claudeUtil}%` }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#777] mb-2">Messages bar</div>
-                  <div className="h-2 rounded-full bg-[#efefef] overflow-hidden">
-                    <div className="h-full bg-[#16a34a]" style={{ width: `${messageUtil}%` }} />
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 text-[13px]">
-                Plan price: ₹{planPrice.toFixed(2)}/month
-              </div>
-
-              <div className="mt-4">
-                <Link
-                  href={`/admin/credits/logs?month=${selected}&clientId=${encodeURIComponent(client.id)}`}
-                  className="text-[13px] text-[#0A0A0A] hover:underline"
-                >
-                  View Detailed Logs
-                </Link>
-              </div>
-            </section>
-          );
-        })}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          { label: "Total revenue", value: formatInr(totals.revenue, 0), sub: "Plan MRR rollup" },
+          { label: "Total costs", value: formatInr(totals.costs, 0), sub: `Claude ${formatInr(totals.claude, 0)}` },
+          { label: "Estimated margin", value: formatInr(margin, 0), sub: `${marginPct.toFixed(1)}% margin`, accent: margin >= 0 },
+          { label: "Cost per lead", value: totals.leads > 0 ? formatInr(costPerLead) : "—", sub: `${totals.leads} leads MTD` },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className="rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]"
+          >
+            <div className="text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]">{card.label}</div>
+            <div
+              className="mt-2 text-[28px] font-light text-white"
+              style={{ color: card.accent === false ? "#f87171" : card.accent === true ? "#34d399" : undefined }}
+            >
+              {card.value}
+            </div>
+            <div className="mt-2 text-[11px] text-[#9a9a9a]">{card.sub}</div>
+          </div>
+        ))}
       </div>
 
-      <section className="border border-[#E8E8E8] rounded-xl bg-white p-5 grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Total revenue</div>
-          <div className="text-[18px] text-[#111] mt-1">₹{totals.revenue.toFixed(2)}</div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Total estimated costs</div>
-          <div className="text-[18px] text-[#111] mt-1">₹{totals.costs.toFixed(2)}</div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Total estimated margin</div>
-          <div className={`text-[18px] mt-1 ${totals.margin >= 0 ? "text-[#15803d]" : "text-[#b91c1c]"}`}>₹{totals.margin.toFixed(2)}</div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.14em] text-[#777]">Margin %</div>
-          <div className="text-[18px] text-[#111] mt-1">
-            {totals.revenue > 0 ? ((totals.margin / totals.revenue) * 100).toFixed(2) : "0.00"}%
-          </div>
-        </div>
-      </section>
+      <AdminClientCostTable clients={clientStats} monthLabel={monthLabel(monthStart)} />
+
+      <div className="space-y-4">
+        {clientStats.map((row) => (
+          <section
+            key={row.clientId}
+            className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-5 transition-colors hover:border-[#333]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <Link
+                  href={`/admin/tenant/${encodeURIComponent(row.clientId)}`}
+                  className="text-[16px] font-medium text-white hover:text-violet-200"
+                >
+                  {row.businessName}
+                </Link>
+                <div className="mt-1 text-[12px] capitalize text-[#737373]">{row.status}</div>
+              </div>
+              <div className={`text-[13px] font-medium ${row.marginInr >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                Margin {formatInr(row.marginInr)}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-4 text-[13px] md:grid-cols-4">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-[#555]">Claude</div>
+                <div className="mt-1 text-white">{row.claudeCalls} calls</div>
+                <div className="text-[#737373]">{row.tokens.toLocaleString("en-IN")} tokens · {formatInr(row.claudeCostInr)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-[#555]">Messaging</div>
+                <div className="mt-1 text-white">WA {row.waMessages} · SMS {row.smsMessages}</div>
+                <div className="text-[#737373]">{formatInr(row.waCostInr + row.smsCostInr)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-[#555]">Leads MTD</div>
+                <div className="mt-1 text-white">{row.leadsMtd}</div>
+                <div className="text-sky-300">{row.leadsMtd > 0 ? `${formatInr(row.costPerLeadInr)} / lead` : "—"}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-[#555]">Plan</div>
+                <div className="mt-1 text-white">{formatInr(row.planPriceInr, 0)}/mo</div>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <Link
+                href={`/admin/credits/logs?month=${selected}&clientId=${encodeURIComponent(row.clientId)}`}
+                className="text-[13px] font-medium text-violet-300 hover:text-violet-200"
+              >
+                View detailed logs →
+              </Link>
+            </div>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
-

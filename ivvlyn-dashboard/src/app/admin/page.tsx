@@ -1,10 +1,12 @@
-import { format } from "date-fns";
 import Link from "next/link";
+import { format } from "date-fns";
 import { redirect } from "next/navigation";
-import GlobalStats from "@/components/admin/GlobalStats";
+import AdminFinancialStats from "@/components/admin/AdminFinancialStats";
+import AdminClientCostTable from "@/components/admin/AdminClientCostTable";
 import { createAdminDataClient, fetchAdminClients } from "@/lib/admin/clients-query";
 import ClientCard from "@/components/admin/ClientCard";
 import RecentActivityFeed from "@/components/admin/RecentActivityFeed";
+import { fetchPlatformOverview, formatInr } from "@/lib/admin/platform-overview";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,156 +37,89 @@ export default async function AdminHomePage({
   const now = new Date();
   const hour = now.getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const dateSubtitle = format(now, "MMMM d, yyyy");
 
-  const { count: totalClientsCount } = await supabase
-    .from("clients")
-    .select("id", { count: "exact", head: true });
-
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTomorrow = new Date(now);
-  startOfTomorrow.setHours(24, 0, 0, 0);
-
-  const startOfYesterday = new Date(startOfToday);
-  startOfYesterday.setDate(startOfToday.getDate() - 1);
-
-  const { count: leadsTodayCount } = await supabase
-    .from("leads")
-    .select("id", { count: "exact", head: true })
-    .gte("created_at", startOfToday.toISOString())
-    .lt("created_at", startOfTomorrow.toISOString());
-
-  const { count: leadsYesterdayCount } = await supabase
-    .from("leads")
-    .select("id", { count: "exact", head: true })
-    .gte("created_at", startOfYesterday.toISOString())
-    .lt("created_at", startOfToday.toISOString());
-
-  const leadsDelta = (() => {
-    const t = typeof leadsTodayCount === "number" ? leadsTodayCount : 0;
-    const y = typeof leadsYesterdayCount === "number" ? leadsYesterdayCount : 0;
-    if (y <= 0) return { text: "New today", kind: "up" as const };
-    const pct = ((t - y) / y) * 100;
-    const abs = Math.round(Math.abs(pct));
-    if (pct >= 0) return { text: `↑ ${abs}% from yesterday`, kind: "up" as const };
-    return { text: `↓ ${abs}% from yesterday`, kind: "down" as const };
-  })();
-
-  const { count: messagesTodayCount } = await supabase
-    .from("activities")
-    .select("id", { count: "exact", head: true })
-    .gte("created_at", startOfToday.toISOString())
-    .lt("created_at", startOfTomorrow.toISOString());
-
-  const todayISODate = format(now, "yyyy-MM-dd");
-  const { count: visitsTodayCount } = await supabase
-    .from("visits")
-    .select("id", { count: "exact", head: true })
-    .eq("visit_date", todayISODate);
-
-  const clients = await fetchAdminClients(supabase);
-  const clientIds = clients.map((c) => c.id);
-
-  const leadsTodayMini = new Map<string, number>();
-  const hotLeadsMini = new Map<string, number>();
-  const messagesMini = new Map<string, number>();
-
-  if (clientIds.length) {
-    const { data: leadsTodayRows } = await supabase
-      .from("leads")
-      .select("client_id, score")
-      .in("client_id", clientIds)
-      .gte("created_at", startOfToday.toISOString())
-      .lt("created_at", startOfTomorrow.toISOString());
-
-    for (const row of (leadsTodayRows ?? []) as Array<{ client_id: string | null; score: number | null }>) {
-      if (!row.client_id) continue;
-      leadsTodayMini.set(row.client_id, (leadsTodayMini.get(row.client_id) ?? 0) + 1);
-    }
-
-    const { data: hotLeadsRows } = await supabase
-      .from("leads")
-      .select("client_id")
-      .in("client_id", clientIds)
-      .gte("score", 70);
-
-    for (const row of (hotLeadsRows ?? []) as Array<{ client_id: string | null }>) {
-      if (!row.client_id) continue;
-      hotLeadsMini.set(row.client_id, (hotLeadsMini.get(row.client_id) ?? 0) + 1);
-    }
-
-    const { data: messagesRows } = await supabase
-      .from("activities")
-      .select("client_id")
-      .in("client_id", clientIds)
-      .gte("created_at", startOfToday.toISOString())
-      .lt("created_at", startOfTomorrow.toISOString());
-
-    for (const row of (messagesRows ?? []) as Array<{ client_id: string | null }>) {
-      if (!row.client_id) continue;
-      messagesMini.set(row.client_id, (messagesMini.get(row.client_id) ?? 0) + 1);
-    }
-  }
-
-  const activities = await supabase
-    .from("activities")
-    .select("id, created_at, type, channel, direction, clients(business_name), leads(name)")
-    .order("created_at", { ascending: false })
-    .limit(20);
-
-  const activityTyped = (activities.data ?? []) as unknown as Array<{
-    id: string;
-    created_at: string;
-    type: string | null;
-    channel: string | null;
-    direction: string | null;
-    clients?: { business_name: string | null } | null;
-    leads?: { name: string | null } | null;
-  }>;
-
-  const activityRows = activityTyped.map((a) => ({
-    id: a.id,
-    created_at: a.created_at,
-    type: a.type,
-    channel: a.channel,
-    direction: a.direction,
-    clientBusinessName: a.clients?.business_name ?? null,
-    leadName: a.leads?.name ?? null,
-  }));
+  const [overview, clients] = await Promise.all([fetchPlatformOverview(supabase), fetchAdminClients(supabase)]);
+  const costByClientId = new Map(overview.clients.map((c) => [c.clientId, c]));
 
   return (
-    <div className="space-y-5 sm:space-y-8">
-      <div>
-        <h1 className="text-[22px] font-medium text-white">{greeting} — Admin</h1>
-        <p className="mt-1 text-[13px] text-[#737373]">{dateSubtitle}</p>
+    <div className="space-y-6 sm:space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-violet-400/90">IVVLIN Admin</p>
+          <h1 className="mt-2 text-[26px] font-semibold tracking-tight text-white sm:text-[28px]">{greeting}</h1>
+          <p className="mt-1 text-[13px] text-[#737373]">
+            {format(now, "EEEE, MMMM d, yyyy")} · {overview.monthLabel} usage
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/admin/credits"
+            className="rounded-lg border border-[#252525] bg-[#111] px-4 py-2 text-[12px] font-medium text-white transition-colors hover:border-violet-500/40"
+          >
+            Credits & margin
+          </Link>
+          <Link
+            href="/admin/clients/new"
+            className="rounded-lg bg-white px-4 py-2 text-[12px] font-medium text-black transition-colors hover:bg-[#f3f4f6]"
+          >
+            + Add client
+          </Link>
+        </div>
       </div>
 
-      <GlobalStats
-        totalClients={typeof totalClientsCount === "number" ? totalClientsCount : 0}
-        leadsToday={typeof leadsTodayCount === "number" ? leadsTodayCount : 0}
-        leadsDeltaText={leadsDelta.text}
-        messagesToday={typeof messagesTodayCount === "number" ? messagesTodayCount : 0}
-        visitsToday={typeof visitsTodayCount === "number" ? visitsTodayCount : 0}
-      />
+      <section className="rounded-xl border border-[#1A1A1A] bg-gradient-to-br from-[#111] to-[#0a0a0a] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#555]">Platform snapshot</div>
+            <p className="mt-1 text-[13px] text-[#9ca3af]">
+              {overview.totals.claudeCalls.toLocaleString("en-IN")} Claude calls ·{" "}
+              {overview.totals.tokens.toLocaleString("en-IN")} tokens · {clients.length} active tenants
+            </p>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-[#555]">Avg cost / lead</div>
+            <div className="text-[22px] font-light text-sky-300">
+              {overview.totals.leadsMtd > 0 ? formatInr(overview.totals.costPerLeadInr) : "—"}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <AdminFinancialStats stats={overview.stats} />
+
+      <AdminClientCostTable clients={overview.clients} monthLabel={overview.monthLabel} />
 
       <div>
-        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#555]">Your clients</div>
-        <p className="mt-1 text-[12px] text-[#737373]">Select a client to open their live Vaani dashboard.</p>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {clients.map((c) => (
-            <ClientCard
-              key={c.id}
-              client={c}
-              leadsToday={leadsTodayMini.get(c.id) ?? 0}
-              hotLeads={hotLeadsMini.get(c.id) ?? 0}
-              messagesToday={messagesMini.get(c.id) ?? 0}
-            />
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#555]">Your clients</div>
+            <p className="mt-1 text-[12px] text-[#737373]">Open any tenant dashboard to monitor Vaani live.</p>
+          </div>
+          <Link href="/admin/clients" className="text-[12px] font-medium text-violet-300 hover:text-violet-200">
+            Manage all →
+          </Link>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {clients.map((c) => {
+            const cost = costByClientId.get(c.id);
+            return (
+              <ClientCard
+                key={c.id}
+                client={c}
+                leadsToday={cost?.leadsToday ?? 0}
+                hotLeads={cost?.hotLeads ?? 0}
+                messagesToday={cost?.messagesToday ?? 0}
+                totalCostInr={cost?.totalCostInr}
+                costPerLeadInr={cost?.costPerLeadInr}
+                marginInr={cost?.marginInr}
+                leadCreditPct={cost?.leadCreditPct}
+              />
+            );
+          })}
 
           <Link
             href="/admin/clients/new"
-            className="flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#333] bg-[#0D0D0D] p-6 transition-colors hover:border-violet-500/40"
+            className="flex min-h-[280px] cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#333] bg-[#0D0D0D] p-6 transition-colors hover:border-violet-500/40"
           >
             <div className="flex flex-col items-center">
               <div className="text-3xl leading-none text-white">+</div>
@@ -194,7 +129,7 @@ export default async function AdminHomePage({
         </div>
       </div>
 
-      <RecentActivityFeed items={activityRows} clients={clients} />
+      <RecentActivityFeed items={overview.activities} clients={clients} />
     </div>
   );
 }

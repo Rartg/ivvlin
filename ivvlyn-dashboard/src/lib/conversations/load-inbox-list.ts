@@ -9,6 +9,7 @@ import {
   type ConversationRowInput,
 } from "@/lib/conversations/thread-map";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { compareInboxItems, isCtwaPrefillMessage, resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
 
 export type InboxListItem = {
   lead_id: string;
@@ -18,7 +19,9 @@ export type InboxListItem = {
   email: string | null;
   channel: Channel;
   preview: string | null;
+  /** Last meaningful thread activity (for sort + list time). */
   created_at: string;
+  lead_created_at: string;
   score: number | null;
   mode: "ai" | "human";
   assigned_to_user_id: string | null;
@@ -53,8 +56,17 @@ type LeadRow = {
   created_at?: string;
 };
 
+function resolveLeadListActivity(l: LeadRow, preview: string | null, overrideAt?: string): string {
+  const leadCreated = l.created_at ?? new Date().toISOString();
+  if (overrideAt) return overrideAt;
+  const candidate = l.last_customer_message_at ?? l.last_agent_response_at ?? leadCreated;
+  return resolveInboxActivityTimestamp(leadCreated, preview ?? "", candidate);
+}
+
 function mapLeadToItem(l: LeadRow, overrides?: Partial<InboxListItem>): InboxListItem {
   const resolved = l.inbox_status === "resolved";
+  const leadCreatedAt = l.created_at ?? new Date().toISOString();
+  const preview = overrides?.preview ?? null;
   return {
     lead_id: l.lead_id,
     lead_uuid: l.id,
@@ -62,8 +74,9 @@ function mapLeadToItem(l: LeadRow, overrides?: Partial<InboxListItem>): InboxLis
     phone: l.phone,
     email: l.email,
     channel: l.channel,
-    preview: overrides?.preview ?? null,
-    created_at: overrides?.created_at ?? l.last_customer_message_at ?? l.created_at ?? new Date().toISOString(),
+    preview,
+    created_at: overrides?.created_at ?? resolveLeadListActivity(l, preview),
+    lead_created_at: leadCreatedAt,
     score: l.score,
     mode: l.mode,
     assigned_to_user_id: l.assigned_to_user_id ?? null,
@@ -90,7 +103,11 @@ async function backfillN8nPreviews(
   const db = createServiceRoleClient() ?? supabase;
   const latestByLead = await fetchLatestN8nPreviewsByLeadUuid(
     db,
-    withUuid.map((i) => ({ uuid: i.lead_uuid!, textLeadId: i.lead_id })),
+    withUuid.map((i) => ({
+      uuid: i.lead_uuid!,
+      textLeadId: i.lead_id,
+      leadCreatedAt: i.lead_created_at,
+    })),
   );
 
   if (!latestByLead.size) return items;
@@ -99,12 +116,13 @@ async function backfillN8nPreviews(
     .map((row) => {
       const hit = latestByLead.get(row.lead_id);
       if (!hit) return row;
-      const hitTime = new Date(hit.created_at).getTime();
-      const rowTime = new Date(row.created_at).getTime();
-      if (row.preview?.trim() && hitTime < rowTime) return row;
-      return { ...row, preview: hit.preview, created_at: hit.created_at || row.created_at };
+      return {
+        ...row,
+        preview: hit.preview,
+        created_at: hit.created_at || row.created_at,
+      };
     })
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    .sort(compareInboxItems);
 }
 
 export async function fetchInboxList(
@@ -199,6 +217,7 @@ export async function fetchInboxList(
           channel: latest.channel,
           preview: latest.preview,
           created_at: latest.created_at,
+          lead_created_at: latest.created_at,
           score: null,
           mode: "ai" as const,
           assigned_to_user_id: null,
@@ -249,7 +268,7 @@ export async function fetchInboxList(
     }
   }
 
-  items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  items.sort(compareInboxItems);
 
   const deepLinkPromise =
     activeLeadId && !items.some((i) => i.lead_id === activeLeadId)

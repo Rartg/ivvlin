@@ -32,6 +32,7 @@ VOICE_MARKER = "[ivvlyn] vaani voice rules"
 MARKER = "[ivvlyn] followup whatsapp only v2 template-params"
 WA_COMPARISON_MARKER = "[ivvlyn] whatsapp comparison instead of email"
 TIMING_MARKER = "[ivvlyn] followup timing fix"
+TEMPLATES_READY_MARKER = "[ivvlyn] followup templates ready gate"
 SKIP_NO_UPDATE_MARKER = "[ivvlyn] skip noop no update"
 MERGE_CLIENT_MARKER = "[ivvlyn] merge client config fix"
 SUPABASE_KEY_EXPR = "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
@@ -325,7 +326,7 @@ def _patch_smart_action_calculator(w: dict) -> None:
         c = n.setdefault("parameters", {}).get("jsCode")
         if not isinstance(c, str):
             raise SystemExit("Smart Action Calculator: missing jsCode")
-        if TIMING_MARKER in c and "whatsapp_urgent" in c:
+        if TIMING_MARKER in c and TEMPLATES_READY_MARKER in c and "whatsapp_urgent" in c:
             return
         if "sms_urgent" in c:
             c = c.replace(
@@ -343,6 +344,9 @@ def _patch_smart_action_calculator(w: dict) -> None:
         )
         skip_guard = (
             f"  // {TIMING_MARKER}\n"
+            f"  // {TEMPLATES_READY_MARKER}\n"
+            "  const followupTemplatesReady =\n"
+            "    String($env.SSP_FOLLOWUP_TEMPLATES_READY || 'false').toLowerCase() === 'true';\n"
             "  const paused = item.json.follow_up_paused === true || "
             "String(item.json.follow_up_paused).toLowerCase() === 'true';\n"
             "  const coldLocked = item.json.cold_locked === true || "
@@ -350,7 +354,7 @@ def _patch_smart_action_calculator(w: dict) -> None:
             "  const dnd = item.json.dnd === true || "
             "String(item.json.dnd).toLowerCase() === 'true';\n"
             "  const humanMode = String(item.json.mode || '').toLowerCase() === 'human';\n"
-            "  if (paused || coldLocked || dnd || humanMode || step === 0 || step >= 7) {\n"
+            "  if (!followupTemplatesReady || paused || coldLocked || dnd || humanMode || step === 0 || step >= 7) {\n"
             "    item.json.action_needed = 'none';\n"
             "    item.json.new_score = score;\n"
             "    item.json.new_status = oldStatus || item.json.status;\n"

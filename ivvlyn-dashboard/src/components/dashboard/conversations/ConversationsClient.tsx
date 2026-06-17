@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { compareInboxItems } from "@/lib/inbox/inbox-surface-message";
 import { fetchLatestN8nPreviewsByLeadUuid, n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
@@ -35,6 +36,7 @@ type LeadThreadListItem = {
   channel: Channel;
   preview: string | null;
   created_at: string;
+  lead_created_at?: string;
   score: number | null;
   mode: "ai" | "human";
   assigned_to_user_id: string | null;
@@ -125,7 +127,11 @@ export default function ConversationsClient({
     let cancelled = false;
     void fetchLatestN8nPreviewsByLeadUuid(
       supabase,
-      withUuid.map((i) => ({ uuid: i.lead_uuid!, textLeadId: i.lead_id })),
+      withUuid.map((i) => ({
+        uuid: i.lead_uuid!,
+        textLeadId: i.lead_id,
+        leadCreatedAt: i.lead_created_at ?? i.created_at,
+      })),
     ).then((map) => {
       if (cancelled || !map.size) return;
       setListItems((prev) =>
@@ -133,12 +139,13 @@ export default function ConversationsClient({
           .map((row) => {
             const hit = map.get(row.lead_id);
             if (!hit) return row;
-            const hitTime = new Date(hit.created_at).getTime();
-            const rowTime = new Date(row.created_at).getTime();
-            if (row.preview?.trim() && hitTime < rowTime) return row;
-            return { ...row, preview: hit.preview, created_at: hit.created_at || row.created_at };
+            return {
+              ...row,
+              preview: hit.preview,
+              created_at: hit.created_at || row.created_at,
+            };
           })
-          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+          .sort(compareInboxItems),
       );
     });
 
@@ -292,7 +299,7 @@ export default function ConversationsClient({
               channel: row.channel ?? copy[idx].channel,
               latest_conversation_status: row.conversation_status ?? copy[idx].latest_conversation_status,
             };
-            copy.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            copy.sort(compareInboxItems);
             return copy;
           });
         },
@@ -352,7 +359,7 @@ export default function ConversationsClient({
             if (prev[idx].preview?.trim() && hitTime < rowTime) return prev;
             const copy = [...prev];
             copy[idx] = { ...copy[idx], preview, created_at };
-            copy.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            copy.sort(compareInboxItems);
             return copy;
           });
 

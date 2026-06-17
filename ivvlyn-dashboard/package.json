@@ -19,6 +19,8 @@
     "seed:admin": "node scripts/seed-admin-login.mjs",
     "backfill:scores": "tsx scripts/backfill-lead-scores.ts",
     "test:lead-audit": "tsx scripts/test-lead-classification-audit.ts",
+    "test:admin": "tsx scripts/test-admin-platform.ts",
+    "test:inbox": "tsx scripts/test-inbox-surface-message.ts",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {

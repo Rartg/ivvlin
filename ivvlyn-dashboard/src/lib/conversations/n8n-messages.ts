@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { Channel } from "@/lib/types";
+import { pickInboxSurfaceFromMessages } from "@/lib/inbox/inbox-surface-message";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -87,7 +88,7 @@ export type LatestN8nPreview = { preview: string; created_at: string };
 /** Latest n8n message snippet per text lead_id (one query per uuid — avoids global limit starvation). */
 export async function fetchLatestN8nPreviewsByLeadUuid(
   db: SupabaseClient,
-  pairs: Array<{ uuid: string; textLeadId: string }>,
+  pairs: Array<{ uuid: string; textLeadId: string; leadCreatedAt?: string }>,
 ): Promise<Map<string, LatestN8nPreview>> {
   const uuids = messageTableLeadUuidKeys(pairs.map((p) => p.uuid));
   if (!uuids.length) return new Map();
@@ -99,19 +100,24 @@ export async function fetchLatestN8nPreviewsByLeadUuid(
 
   await Promise.all(
     uuids.map(async (uuid) => {
+      const textLeadId = uuidToText.get(uuid);
+      if (!textLeadId) return;
+
+      const pair = pairs.find((p) => p.uuid.trim() === uuid);
+      const leadCreatedAt = pair?.leadCreatedAt;
+
       const { data, error } = await db
         .from("messages")
-        .select("lead_id, message_body, created_at")
+        .select("lead_id, message_body, created_at, direction")
         .eq("lead_id", uuid)
         .order("created_at", { ascending: false })
-        .limit(1);
-      if (error || !data?.[0]) return;
-      const row = data[0] as { lead_id?: string; message_body?: string | null; created_at?: string | null };
-      const textLeadId = uuidToText.get(String(row.lead_id || uuid));
-      if (!textLeadId) return;
-      const preview = inboxPreviewText(String(row.message_body || ""));
-      if (!preview) return;
-      out.set(textLeadId, { preview, created_at: row.created_at || "" });
+        .limit(12);
+      if (error || !data?.length) return;
+
+      const rows = data as N8nMessageRow[];
+      const surface = pickInboxSurfaceFromMessages(rows, leadCreatedAt || rows[rows.length - 1]?.created_at || "");
+      if (!surface?.preview) return;
+      out.set(textLeadId, { preview: surface.preview, created_at: surface.last_activity_at });
     }),
   );
 

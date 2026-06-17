@@ -113,8 +113,13 @@ let vaani_route = 'silent';
 let vaani_gate_reason = 'not_vaani_cohort';
 
 if (ctwaMatch) {{
-  vaani_route = 'lead_capture';
-  vaani_gate_reason = hasLead ? 'ctwa_welcome_resend' : 'ctwa_allowlist';
+  if (hasLead && vaaniManaged) {{
+    vaani_route = 'incoming_reply';
+    vaani_gate_reason = 'ctwa_reengagement_reply';
+  }} else {{
+    vaani_route = 'lead_capture';
+    vaani_gate_reason = hasLead ? 'ctwa_welcome_resend' : 'ctwa_allowlist';
+  }}
 }} else if (hasLead && vaaniManaged) {{
   vaani_route = 'incoming_reply';
   vaani_gate_reason = 'existing_vaani_lead';

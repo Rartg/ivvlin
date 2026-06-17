@@ -236,8 +236,12 @@ PREP_EXISTING_JS = (
     + r"""
 const norm = $('Normalize Lead Lookup').first().json;
 const lead = (norm && norm.leadRow) || {};
+const routed = (() => {
+  try { return $('Vaani Engagement Router').first().json || {}; } catch (e) { return {}; }
+})();
 const wamid = (ev.extra && ev.extra.wamid) ? String(ev.extra.wamid) : '';
-const src = ev.source || 'whatsapp_inbound';
+const src = ev.source || routed.source || 'whatsapp_inbound';
+const project = routed.primary_project_name || routed.ad_project || ev.ad_project || '';
 return [{ json: {
   channel: ev.channel,
   senderId: ev.sid,
@@ -255,6 +259,11 @@ return [{ json: {
   message_id: wamid,
   phone: ev.channel === 'whatsapp' ? ev.sid : (lead.phone || ''),
   messaging_provider: ev.messaging_provider || '',
+  ctwa_matched: !!routed.ctwa_matched,
+  ad_project: project,
+  primary_project_name: project,
+  property_interest: project || lead.property_interest || lead.primary_project_name || '',
+  vaani_gate_reason: routed.vaani_gate_reason || '',
 } }];
 """
 )
@@ -377,7 +386,7 @@ INTERAKT_REPLY_BODY = (
     "var raw = String($json.phone || ext.phone || ext.clean_phone || '').trim(); "
     "var digits = raw.replace(/\\D/g, ''); "
     "if (digits.length === 10) digits = '91' + digits; "
-    "var msg = String($json.reply_text || '').trim(); "
+    "var msg = String(($('Parse Enhanced Reply').first().json || {}).reply_text || $json.reply_text || '').trim(); "
     "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
     "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "
     "if (msg.length > 4096) msg = msg.substring(0, 4096); "

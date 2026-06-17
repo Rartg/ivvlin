@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""
+Inbound reply outbound path: one send per inbound wamid, never block on DND when customer re-engages.
+
+- Outbound Cooldown Guard: skip DND check when a fresh inbound event id exists
+- Wire Update Lead → Outbound Cooldown Guard → Send (anti-spam idempotency)
+- Rule-Based Scoring Engine: clear auto-DND on customer inbound (not spam/remove)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from pathlib import Path
+
+MARKER = "[ivvlyn] outbound cooldown v5"
+
+OUTBOUND_COOLDOWN_JS = f"""// {MARKER}
+function unwrapRow(raw) {{
+  if (Array.isArray(raw)) return raw[0] || {{}};
+  return raw && typeof raw === 'object' ? raw : {{}};
+}}
+
+function resolveLeadUuid() {{
+  const sources = [
+    () => $input.first().json,
+    () => $('Rule-Based Scoring Engine').first().json,
+    () => $('Read Leads - Reply Detection').first().json,
+    () => $('Persist Lead - Supabase').first().json,
+    () => $('Normalize Lead Data').first().json,
+  ];
+  for (const fn of sources) {{
+    try {{
+      const row = unwrapRow(fn());
+      const id = String(row.id || '').trim();
+      if (id) return id;
+    }} catch (e) {{}}
+  }}
+  return '';
+}}
+
+function resolveInboundEventId() {{
+  try {{
+    const prep = $('Prep Existing Payload').first().json || {{}};
+    if (prep.dedup_event_id) return String(prep.dedup_event_id).trim();
+  }} catch (e) {{}}
+  try {{
+    const ded = $('Dedup Inbound Message').first().json || {{}};
+    if (ded.dedup_event_id) return String(ded.dedup_event_id).trim();
+  }} catch (e1) {{}}
+  try {{
+    const wh = $('Incoming Reply').first().json || {{}};
+    const body = wh.body || wh;
+    if (body.dedup_event_id) return String(body.dedup_event_id).trim();
+  }} catch (e2) {{}}
+  try {{
+    const ex = $('Extract Phone Number').first().json || {{}};
+    const mid = String(ex.message_id || ex.whatsapp_message_id || '').trim();
+    if (mid) return `inbound:wa:${{mid}}`;
+  }} catch (e3) {{}}
+  return '';
+}}
+
+function resolveReplyText() {{
+  try {{
+    const p = $('Parse Enhanced Reply').first().json || {{}};
+    const t = String(p.reply_text || '').trim();
+    if (t) return t;
+  }} catch (e) {{}}
+  const j = $input.first().json || {{}};
+  return String(j.reply_text || '').trim();
+}}
+
+async function tryClaimOutbound(leadUuid, inboundEventId) {{
+  const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
+  const key = $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !key || !leadUuid) return {{ claimed: false, reason: 'missing_config' }};
+
+  const suffix = inboundEventId
+    ? inboundEventId.replace(/^inbound:/, '')
+    : `bucket:${{Math.floor(Date.now() / 60000)}}`;
+  const eventId = `outbound:${{leadUuid}}:${{suffix}}`;
+
+  try {{
+    await this.helpers.httpRequest({{
+      method: 'POST',
+      url: `${{supabaseUrl}}/rest/v1/webhook_idempotency`,
+      headers: {{
+        apikey: key,
+        Authorization: `Bearer ${{key}}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      }},
+      body: {{
+        provider: 'vaani',
+        event_id: eventId,
+        payload: {{ path: 'outbound_send', lead_id: leadUuid, inbound: inboundEventId || null }},
+        processed_at: new Date().toISOString(),
+      }},
+    }});
+    return {{ claimed: true, reason: 'claimed', event_id: eventId }};
+  }} catch (e) {{
+    const sc = Number(e.statusCode || e.httpCode || e.status || 0);
+    const msg = String((e && e.message) || e);
+    if (sc === 409 || /409|23505|duplicate key|already exists/i.test(msg)) {{
+      return {{ claimed: false, reason: 'duplicate_outbound', event_id: eventId }};
+    }}
+    return {{ claimed: false, reason: 'claim_error', detail: msg.slice(0, 200), event_id: eventId }};
+  }}
+}}
+
+let lead = unwrapRow($input.first().json || {{}});
+const leadUuid = resolveLeadUuid();
+const inboundEventId = resolveInboundEventId();
+const replyText = resolveReplyText();
+
+// DND blocks automated follow-ups only — never block a reply to a fresh customer inbound.
+const leadDnd = lead.dnd === true || String(lead.dnd).toLowerCase() === 'true';
+if (leadDnd && !inboundEventId) {{
+  return [{{ json: {{ ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'dnd' }} }}];
+}}
+
+if (!leadUuid) {{
+  return [{{ json: {{ ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'no_lead_uuid_fail_closed' }} }}];
+}}
+
+const claim = await tryClaimOutbound.call(this, leadUuid, inboundEventId);
+if (!claim.claimed) {{
+  return [{{
+    json: {{
+      ...lead,
+      id: leadUuid,
+      reply_text: replyText,
+      outbound_cooldown_skip: true,
+      cooldown_reason: claim.reason,
+      cooldown_event_id: claim.event_id || '',
+    }},
+  }}];
+}}
+
+return [{{ json: {{ ...lead, id: leadUuid, reply_text: replyText, outbound_cooldown_skip: false, dnd: false }} }}];
+"""
+
+RBSE_DND_MARKER = "[ivvlyn] clear dnd on inbound re-engagement"
+RBSE_DND_OLD = "  let dnd = lead.dnd || false;\n"
+RBSE_DND_NEW = (
+    "  let dnd = lead.dnd || false;\n"
+    "  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n"
+    "  if (__inboundMsg && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
+    "    dnd = false;\n"
+    "  }\n"
+)
+
+
+def _node_names(w: dict) -> set[str]:
+    return {n.get("name") for n in w.get("nodes", []) if n.get("name")}
+
+
+def patch_outbound_cooldown_guard_js(w: dict) -> None:
+    for n in w.get("nodes", []):
+        if n.get("name") != "Outbound Cooldown Guard":
+            continue
+        n.setdefault("parameters", {})["jsCode"] = OUTBOUND_COOLDOWN_JS
+        return
+    raise SystemExit("Outbound Cooldown Guard node not found")
+
+
+def patch_rbse_clear_dnd_on_inbound(w: dict) -> None:
+    for n in w.get("nodes", []):
+        if n.get("name") != "Rule-Based Scoring Engine":
+            continue
+        code = n.get("parameters", {}).get("jsCode", "")
+        if RBSE_DND_MARKER in code:
+            return
+        if RBSE_DND_OLD in code:
+            code = code.replace(RBSE_DND_OLD, RBSE_DND_NEW, 1)
+        else:
+            code = re.sub(
+                r"let dnd = lead\.dnd \|\| false;",
+                RBSE_DND_NEW.strip(),
+                code,
+                count=1,
+            )
+        n["parameters"]["jsCode"] = f"// {RBSE_DND_MARKER}\n" + code.lstrip()
+        return
+    raise SystemExit("Rule-Based Scoring Engine node not found")
+
+
+def patch_reply_send_connections(w: dict) -> None:
+    """Update Lead → Outbound Cooldown Guard → Send (not direct — keeps idempotency guard in path)."""
+    names = _node_names(w)
+    required = [
+        "Update Lead - Enhanced",
+        "Outbound Cooldown Guard",
+        "Outbound Cooldown Skip?",
+        "Send Enhanced WA Reply",
+        "Log Outbound Message",
+    ]
+    missing = [n for n in required if n not in names]
+    if missing:
+        raise SystemExit(f"patch_outbound_cooldown_guard: missing nodes: {missing}")
+
+    con = w.setdefault("connections", {})
+    update = "Update Lead - Enhanced"
+    guard = "Outbound Cooldown Guard"
+    skip = "Outbound Cooldown Skip?"
+    send_wa = "Send Enhanced WA Reply"
+    log_out = "Log Outbound Message"
+    zoho = "Prep Zoho Payload"
+
+    update_row = [{"node": guard, "type": "main", "index": 0}]
+    if zoho in names:
+        update_row.append({"node": zoho, "type": "main", "index": 0})
+    con[update] = {"main": [update_row]}
+
+    con[guard] = {"main": [[{"node": skip, "type": "main", "index": 0}]]}
+    con[skip] = {
+        "main": [
+            [{"node": "NoOp - Outbound Cooldown", "type": "main", "index": 0}],
+            [{"node": send_wa, "type": "main", "index": 0}],
+        ]
+    }
+    con[send_wa] = {"main": [[{"node": log_out, "type": "main", "index": 0}]]}
+
+
+def patch_outbound_cooldown_guard(w: dict) -> dict:
+    patch_outbound_cooldown_guard_js(w)
+    patch_rbse_clear_dnd_on_inbound(w)
+    patch_reply_send_connections(w)
+    return w
+
+
+def main() -> None:
+    import sys
+
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/wf-live.json")
+    wf = json.loads(path.read_text(encoding="utf-8"))
+    patch_outbound_cooldown_guard(wf)
+    sys.stdout.write(json.dumps(wf))
+
+
+if __name__ == "__main__":
+    main()

@@ -15,6 +15,7 @@ import { computeLeadAggregateCounts, fetchAllLeadMetricsRows } from "@/lib/leads
 import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
 import { buildInferredSiteVisits } from "@/lib/site-visits/infer-pending-visits";
 import { temperatureFromScore } from "@/lib/leads/temperature";
+import { resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
 
 export type PipelineStage = {
   stage: string;
@@ -540,16 +541,16 @@ export async function fetchLiveDashboardOverview(
   const rowsWithActivity = rows
     .map((l) => {
       const conv = latestConvByLead.get(l.lead_id);
-      const lastActiveAt =
-        conv?.at ||
-        l.last_customer_message_at ||
-        l.last_reply_at ||
-        l.last_agent_response_at ||
-        l.created_at;
+      const preview = conv?.preview || inboxPreviewText(l.message || "New inquiry");
+      const lastActiveAt = resolveInboxActivityTimestamp(
+        l.created_at,
+        preview,
+        conv?.at || l.last_customer_message_at || l.last_reply_at || l.last_agent_response_at,
+      );
       return {
         ...l,
         lastActiveAt,
-        preview: conv?.preview || inboxPreviewText(l.message || "New inquiry"),
+        preview,
       };
     })
     .sort((a, b) => new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime());

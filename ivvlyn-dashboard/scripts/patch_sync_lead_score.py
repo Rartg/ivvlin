@@ -50,7 +50,7 @@ SYNC_LEAD_BODY = (
     "    score: st.new_score != null ? st.new_score : rb.new_score,"
     "    status: st.new_status || rb.new_status,"
     "    stage: __ivvDbStage(st.next_stage),"
-    "    dnd: st.dnd || rb.dnd || false,"
+    "    dnd: rb.blocked ? true : false,"
     "    follow_up_paused: st.follow_up_paused || rb.follow_up_paused || false,"
     "    last_reply_at: $now.toISO(),"
     "    last_contact_at: $now.toISO(),"
@@ -141,7 +141,7 @@ RBSE_SYNC_BODY = (
     "    last_reply_at: $now.toISO(),"
     "    last_contact_at: $now.toISO(),"
     "    last_customer_message_at: $now.toISO(),"
-    "    dnd: rb.dnd || false,"
+    "    dnd: rb.blocked ? true : false,"
     "    follow_up_paused: rb.follow_up_paused || false,"
     "  };"
     "  if (rb.bhk_preference) patch.bhk_preference = rb.bhk_preference;"
@@ -228,6 +228,15 @@ def patch_sync_lead_score(w: dict) -> dict:
     patch_update_lead_sync_fields(w)
     patch_reply_path_connections(w)
     patch_rbse_parallel_sync(w)
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent / "patch_outbound_cooldown_guard.py"
+    spec = importlib.util.spec_from_file_location("patch_outbound_cooldown_guard", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.patch_outbound_cooldown_guard(w)
     return w
 
 

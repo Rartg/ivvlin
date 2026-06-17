@@ -131,10 +131,12 @@ def simulate_parse(webhook_json: dict) -> dict:
 
 def simulate_ctwa_gate(parsed: dict, *, has_lead: bool, vaani_managed: bool) -> str:
     """Mirror engagement gate routing for new vs existing leads."""
+    if parsed.get("ctwa_detected"):
+        if has_lead and vaani_managed:
+            return "incoming_reply"
+        return "lead_capture"
     if has_lead and vaani_managed:
         return "incoming_reply"
-    if not has_lead and parsed.get("ctwa_detected"):
-        return "lead_capture"
     if not has_lead:
         return "silent"
     if has_lead and not vaani_managed:
@@ -191,6 +193,7 @@ def main() -> None:
     assert parsed_ctwa["source"] == "ctwa_whatsapp"
     assert parsed_ctwa["ad_project"].lower().startswith("marina")
     assert simulate_ctwa_gate(parsed_ctwa, has_lead=False, vaani_managed=False) == "lead_capture"
+    assert simulate_ctwa_gate(parsed_ctwa, has_lead=True, vaani_managed=True) == "incoming_reply"
 
     # Demo: organic new lead → silent for Vaani, still forwarded to Zoho
     wh_organic = {"body": DEMO_ORGANIC_PAYLOAD}

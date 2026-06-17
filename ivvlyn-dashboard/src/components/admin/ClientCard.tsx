@@ -1,6 +1,7 @@
 "use client";
 
 import type { Client } from "@/lib/types";
+import { formatInr } from "@/lib/admin/platform-overview";
 import { Building2, BookOpen, Hospital, Sparkles, Utensils } from "lucide-react";
 import StatusPill from "@/components/shared/StatusPill";
 import AgentBadge from "@/components/shared/AgentBadge";
@@ -13,6 +14,10 @@ type Props = {
   leadsToday: number;
   hotLeads: number;
   messagesToday: number;
+  totalCostInr?: number;
+  costPerLeadInr?: number;
+  marginInr?: number;
+  leadCreditPct?: number;
 };
 
 function agentIcon(agentType: Client["agent_type"]) {
@@ -46,7 +51,16 @@ function agentDotColor(agentType: Client["agent_type"]) {
   }
 }
 
-export default function ClientCard({ client, leadsToday, hotLeads, messagesToday }: Props) {
+export default function ClientCard({
+  client,
+  leadsToday,
+  hotLeads,
+  messagesToday,
+  totalCostInr,
+  costPerLeadInr,
+  marginInr,
+  leadCreditPct,
+}: Props) {
   const router = useRouter();
   const { setActiveClientId } = useAdminContext();
 
@@ -88,6 +102,27 @@ export default function ClientCard({ client, leadsToday, hotLeads, messagesToday
         </div>
       </div>
 
+      {typeof totalCostInr === "number" ? (
+        <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-[#1A1A1A] bg-black/40 p-3">
+          <div>
+            <div className="text-[14px] font-medium text-pink-300">{formatInr(totalCostInr, 0)}</div>
+            <div className="mt-0.5 text-[9px] uppercase tracking-wider text-[#555]">Cost MTD</div>
+          </div>
+          <div>
+            <div className="text-[14px] font-medium text-sky-300">
+              {costPerLeadInr && costPerLeadInr > 0 ? formatInr(costPerLeadInr) : "—"}
+            </div>
+            <div className="mt-0.5 text-[9px] uppercase tracking-wider text-[#555]">Per lead</div>
+          </div>
+          <div>
+            <div className={cn("text-[14px] font-medium", (marginInr ?? 0) >= 0 ? "text-emerald-400" : "text-red-400")}>
+              {typeof marginInr === "number" ? formatInr(marginInr, 0) : "—"}
+            </div>
+            <div className="mt-0.5 text-[9px] uppercase tracking-wider text-[#555]">Margin</div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="mt-4 flex items-center gap-3 text-white">
         <div className="flex-1">
           <div className="text-[16px] font-light leading-none">{leadsToday}</div>
@@ -104,6 +139,24 @@ export default function ClientCard({ client, leadsToday, hotLeads, messagesToday
           <div className="mt-1 text-[10px] uppercase tracking-[0.1em] text-[#555]">Messages</div>
         </div>
       </div>
+
+      {typeof leadCreditPct === "number" ? (
+        <div className="mt-4">
+          <div className="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-[#555]">
+            <span>Lead credits</span>
+            <span>{leadCreditPct}%</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-[#1A1A1A]">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                leadCreditPct >= 100 ? "bg-red-500" : leadCreditPct >= 80 ? "bg-amber-500" : "bg-violet-500",
+              )}
+              style={{ width: `${Math.min(100, leadCreditPct)}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-4 flex items-center gap-2">
         {hasWA ? (
