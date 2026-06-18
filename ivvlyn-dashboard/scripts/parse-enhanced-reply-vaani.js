@@ -24,10 +24,11 @@ function stripLeadingPlannerMonologue(s) {
 /** When CRM says we are past first touch but the model still opens with the full Vaani pitch, drop it (incl. single-paragraph WhatsApp replies). */
 function looksLikeVaaniIntroOpen(t) {
   if (!/^(hi|hey|hello|hii|namaste)\b/i.test(t)) return false;
-  const head = t.slice(0, 580);
-  if (!/\b(i\s*am\s*vaani|i['\u2019]m\s*vaani)\b/i.test(head)) return false;
-  if (!/\b18th\s+avenue\b|\bpadmanabh\b|\bbawadiya\b|\bgated\s+community\b/i.test(head)) return false;
-  return true;
+  const head = t.slice(0, 720);
+  if (/\b(main\s+vaani|i\s*am\s*vaani|i['\u2019]m\s*vaani)\b/i.test(head)) return true;
+  if (/\bsarthak\s+singapore\b/i.test(head)) return true;
+  if (/\b18th\s+avenue\b|\bpadmanabh\b|\bbawadiya\b|\bgated\s+community\b/i.test(head)) return true;
+  return false;
 }
 
 /** Same signals as Claude user message — CRM can lag; thread is authoritative in the same execution. */

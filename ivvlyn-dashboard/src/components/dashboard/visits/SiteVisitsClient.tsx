@@ -21,23 +21,9 @@ import type { RescheduleHistoryEntry } from "@/lib/site-visits/reschedule-histor
 import VisitReschedulePicker from "@/components/dashboard/visits/VisitReschedulePicker";
 import VisitRescheduleHistorySheet from "@/components/dashboard/visits/VisitRescheduleHistorySheet";
 import { formatSiteVisitIst } from "@/lib/site-visits/ist-time";
+import type { SiteVisitRow } from "@/lib/site-visits/load-client-site-visits";
 
-export type SiteVisitRow = {
-  id: string;
-  lead_id: string;
-  lead_name: string | null;
-  lead_phone: string | null;
-  project_name: string | null;
-  scheduled_at: string;
-  status: string | null;
-  maps_link: string | null;
-  created_at: string;
-  completed_at: string | null;
-  lead_rating: number | null;
-  reschedule_count: number | null;
-  reschedule_history?: RescheduleHistoryEntry[];
-  no_show_message_sent?: boolean | null;
-};
+export type { SiteVisitRow };
 
 type Props = {
   visits: SiteVisitRow[];

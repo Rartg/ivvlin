@@ -13,7 +13,11 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { pipelineFromLeads as buildPipelineFromLeads } from "@/lib/dashboard/pipeline-buckets";
 import { computeLeadAggregateCounts, fetchAllLeadMetricsRows } from "@/lib/leads/lead-metrics";
 import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
-import { buildInferredSiteVisits } from "@/lib/site-visits/infer-pending-visits";
+import {
+  isSiteVisitToday,
+  isUpcomingSiteVisit,
+  loadClientSiteVisits,
+} from "@/lib/site-visits/load-client-site-visits";
 import { temperatureFromScore } from "@/lib/leads/temperature";
 import { resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
 
@@ -69,39 +73,6 @@ export type LiveDashboardOverview = {
 
 function leadSourceLabel(row: { primary_source?: string | null; sources?: string | null }) {
   return acquisitionPlatformLabel(row.primary_source || row.sources || null, row.sources || null);
-}
-
-/** Supabase embed may return `leads` as object or array depending on relationship shape. */
-type VisitLeadEmbed = {
-  name?: string | null;
-  property_interest?: string | null;
-  primary_project_name?: string | null;
-  ad_project?: string | null;
-};
-
-function visitLeadEmbed(leads: unknown): VisitLeadEmbed | null {
-  if (!leads) return null;
-  if (Array.isArray(leads)) {
-    const first = leads[0];
-    return typeof first === "object" && first !== null ? (first as VisitLeadEmbed) : null;
-  }
-  if (typeof leads === "object" && leads !== null) return leads as VisitLeadEmbed;
-  return null;
-}
-
-function visitLeadName(leads: unknown): string {
-  const row = visitLeadEmbed(leads);
-  return row?.name?.trim() || "Lead";
-}
-
-function visitLeadProject(leads: unknown): string | null {
-  const row = visitLeadEmbed(leads);
-  return (
-    row?.primary_project_name?.trim() ||
-    row?.property_interest?.trim() ||
-    row?.ad_project?.trim() ||
-    null
-  );
 }
 
 function buildBriefingItems(input: {
@@ -330,12 +301,10 @@ export async function fetchLiveDashboardOverview(
     { count: totalLeads },
     { count: leadsToday },
     { count: leadsYesterday },
-    { count: visitsUpcoming },
     { data: leadRows },
     { data: siteVisitLeadRows },
     metricsRows,
-    { data: visitRowsUpcoming },
-    { data: visitRowsToday },
+    clientSiteVisits,
     { data: convRows },
     { data: convRowsYesterday },
     { data: activityRows },
@@ -353,13 +322,6 @@ export async function fetchLiveDashboardOverview(
       .eq("client_id", clientId)
       .gte("created_at", startOfYesterday.toISOString())
       .lt("created_at", startOfToday.toISOString()),
-    supabase
-      .from("site_visits")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .gte("scheduled_at", now.toISOString())
-      .not("status", "eq", "completed")
-      .not("status", "eq", "cancelled"),
     db
       .from("leads")
       .select(DASHBOARD_LEADS_SELECT)
@@ -368,24 +330,7 @@ export async function fetchLiveDashboardOverview(
       .limit(250),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
     fetchAllLeadMetricsRows(db, clientId),
-    db
-      .from("site_visits")
-      .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
-      .eq("client_id", clientId)
-      .gte("scheduled_at", now.toISOString())
-      .not("status", "eq", "completed")
-      .not("status", "eq", "cancelled")
-      .order("scheduled_at", { ascending: true })
-      .limit(20),
-    db
-      .from("site_visits")
-      .select("id, scheduled_at, status, project_name, lead_id, leads(name, property_interest, primary_project_name, ad_project)")
-      .eq("client_id", clientId)
-      .gte("scheduled_at", startOfToday.toISOString())
-      .lt("scheduled_at", startOfTomorrow.toISOString())
-      .not("status", "eq", "cancelled")
-      .order("scheduled_at", { ascending: true })
-      .limit(20),
+    loadClientSiteVisits(db, clientId),
     db
       .from("conversations")
       .select(CONVERSATIONS_LIST_SELECT)
@@ -584,6 +529,21 @@ export async function fetchLiveDashboardOverview(
         : "No new leads yet today"
       : `${leadTrendUp ? "+" : "-"}${leadDeltaPct}% vs yesterday`;
 
+  const upcomingSiteVisits = clientSiteVisits
+    .filter((v) => isUpcomingSiteVisit(v, now))
+    .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
+    .slice(0, 20);
+
+  const visitsUpcoming = upcomingSiteVisits.length;
+
+  const siteVisits: VisitItem[] = upcomingSiteVisits.map((v) => ({
+    leadName: v.lead_name?.trim() || "Lead",
+    project: v.project_name?.trim() || "TBD",
+    time: format(new Date(v.scheduled_at), "EEE d MMM · h:mm a"),
+    salesperson: "Vaani",
+    status: visitStatusLabel(v.status, v.scheduled_at),
+  }));
+
   const stats: DashboardStat[] = [
     {
       label: "New Leads Today",
@@ -657,49 +617,6 @@ export async function fetchLiveDashboardOverview(
       unread: leadNeedsReply(l) ? 1 : 0,
     };
   });
-
-  const dbVisitLeadIds = new Set(
-    (visitRowsUpcoming ?? []).map((v) => (v as { lead_id?: string }).lead_id).filter(Boolean) as string[],
-  );
-  const inferInputs = rows.map((l) => ({
-    lead_id: l.lead_id,
-    lead_uuid: l.id,
-    name: l.name,
-    phone: l.phone,
-    stage: l.stage,
-    status: l.status,
-    project_name: l.property_interest?.trim() || (l as LeadRow & { primary_project_name?: string | null }).primary_project_name?.trim() || null,
-    chat: [] as { message_body: string; created_at?: string; direction: "inbound" | "outbound"; sender_type: string }[],
-    reference_iso: l.created_at,
-  }));
-  const inferredVisits = buildInferredSiteVisits(inferInputs, dbVisitLeadIds);
-
-  const siteVisits: VisitItem[] = [
-    ...(visitRowsUpcoming ?? []).map((v) => {
-    const row = v as {
-      scheduled_at: string;
-      status: string | null;
-      project_name: string | null;
-      leads?: unknown;
-    };
-    return {
-      leadName: visitLeadName(row.leads),
-      project: row.project_name?.trim() || visitLeadProject(row.leads) || "TBD",
-      time: format(new Date(row.scheduled_at), "EEE d MMM · h:mm a"),
-      salesperson: "Vaani",
-      status: visitStatusLabel(row.status, row.scheduled_at),
-    };
-  }),
-    ...inferredVisits
-      .filter((iv) => new Date(iv.scheduled_at).getTime() >= now.getTime())
-      .map((iv) => ({
-        leadName: iv.lead_name ?? "Lead",
-        project: iv.project_name?.trim() || "TBD",
-        time: format(new Date(iv.scheduled_at), "EEE d MMM · h:mm a"),
-        salesperson: "Vaani",
-        status: visitStatusLabel(iv.status, iv.scheduled_at),
-      })),
-  ];
 
   const convToday = (convRows ?? []).filter((c) => {
     const ts = (c as { timestamp?: string | null }).timestamp;
@@ -847,9 +764,13 @@ export async function fetchLiveDashboardOverview(
     };
   }
 
+  const visitsTodayRows = clientSiteVisits
+    .filter((v) => isSiteVisitToday(v, startOfToday, startOfTomorrow))
+    .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime());
+
   const briefingItems = buildBriefingItems({
     leadsToday: t,
-    visitsToday: (visitRowsToday ?? []).length,
+    visitsToday: visitsTodayRows.length,
     hotLeads,
     inboxUnread,
     messagesToday: outboundToday,
@@ -857,18 +778,11 @@ export async function fetchLiveDashboardOverview(
       const ms = new Date(l.created_at).getTime();
       return ms >= startOfToday.getTime() && ms < startOfTomorrow.getTime();
     }),
-    visitsTodayRows: (visitRowsToday ?? []).map((v) => {
-      const row = v as {
-        scheduled_at: string;
-        project_name: string | null;
-        leads?: unknown;
-      };
-      return {
-        leadName: visitLeadName(row.leads),
-        project: row.project_name?.trim() || visitLeadProject(row.leads) || "TBD",
-        time: format(new Date(row.scheduled_at), "h:mm a"),
-      };
-    }),
+    visitsTodayRows: visitsTodayRows.map((v) => ({
+      leadName: v.lead_name?.trim() || "Lead",
+      project: v.project_name?.trim() || "TBD",
+      time: format(new Date(v.scheduled_at), "h:mm a"),
+    })),
     hotLeadRows: rows.filter(
       (l) => String(l.status ?? "").toLowerCase() === "hot" || (typeof l.score === "number" && l.score >= 70),
     ),

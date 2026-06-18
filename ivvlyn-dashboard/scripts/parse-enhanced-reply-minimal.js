@@ -23,11 +23,105 @@ function stripLeadingPlannerMonologue(s) {
 /** When CRM says we are past first touch but the model still opens with the full Vaani pitch, drop it (incl. single-paragraph WhatsApp replies). */
 function looksLikeVaaniIntroOpen(t) {
   if (!/^(hi|hey|hello|hii|namaste)\b/i.test(t)) return false;
-  const head = t.slice(0, 580);
-  // Straight ' curly ' (U+2019) in "I'm"
-  if (!/\b(i\s*am\s*vaani|i['\u2019]m\s*vaani)\b/i.test(head)) return false;
-  if (!/\b18th\s+avenue\b|\bpadmanabh\b|\bbawadiya\b|\bgated\s+community\b/i.test(head)) return false;
-  return true;
+  const head = t.slice(0, 720);
+  if (/\b(main\s+vaani|i\s*am\s*vaani|i['\u2019]m\s*vaani)\b/i.test(head)) return true;
+  if (/\bsarthak\s+singapore\b/i.test(head)) return true;
+  if (/\b18th\s+avenue\b|\bpadmanabh\b|\bbawadiya\b|\bgated\s+community\b/i.test(head)) return true;
+  return false;
+}
+
+/** Meta/WhatsApp prefilled handoff after Lead Form — not a typed customer question. */
+function isMetaFormEchoMessage(messageBody, lead) {
+  const s = String(messageBody || "").trim();
+  if (!s) return false;
+
+  if (/\bfilled\s+(?:in|out)\s+your\s+form\b/i.test(s)) return true;
+  if (/\bi\s+submitted (?:the |your )?form\b/i.test(s)) return true;
+  if (/^hello!?\s+i\s+filled\b/i.test(s) && /\bform\b/i.test(s)) return true;
+
+  const hasNameField = /\bfull name\s*:/i.test(s);
+  const hasFormQuestion =
+    /\bare you looking for\b/i.test(s) ||
+    /\bemail\s*:/i.test(s) ||
+    /\bphone(?:\s*number)?\s*:/i.test(s);
+  if (hasNameField && hasFormQuestion) return true;
+
+  const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
+  if (/\bwould like to know more about your business\b/i.test(s)) {
+    return src.includes("meta_lead_form") || hasNameField;
+  }
+  if (src.includes("meta_lead_form") && hasNameField && s.length > 60) return true;
+
+  return false;
+}
+
+function isRealCustomerFollowUp(messageBody) {
+  const s = String(messageBody || "").trim();
+  if (!s) return false;
+  if (isMetaFormEchoMessage(s, {})) return false;
+  return /\b(price|pricing|cost|rate|bhk|sq\s*ft|sqft|plot|shop|visit|call|brochure|budget|location)\b/i.test(s);
+}
+
+function shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount) {
+  const inbound = lead?.message_body || lead?.message || "";
+  if (!isMetaFormEchoMessage(inbound, lead)) return false;
+  if (isRealCustomerFollowUp(inbound)) return false;
+
+  const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
+  if (threadSaysOngoingConversation(threadNorm, threadMsgCount)) return true;
+  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || ""))) return true;
+  if (String(lead?.stage || "new").toLowerCase() !== "new") return true;
+  if (src.includes("meta_lead_form")) return true;
+  return false;
+}
+
+function buildMetaFormEchoShortReply(lead) {
+  const who = toDisplayName(lead?.name) || "there";
+  const proj = String(
+    lead?.primary_project_name || lead?.property_interest || lead?.ad_project || "",
+  ).trim();
+  if (proj) {
+    return `${who}, form receive ho gaya! ${proj} ke liye pricing, layout, ya site visit — kya pehle jaanna chahenge?`;
+  }
+  return `${who}, form mil gaya — shop, office, plot ya flat mein se kya dekh rahe hain?`;
+}
+
+function wantsCallBack(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s) return false;
+  return /^\s*call\s*$/i.test(s) || /\b(call me|please call|callback|call back|mujhe call)\b/i.test(s);
+}
+
+function stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount) {
+  let t = String(text || "").trim();
+  if (!t) return t;
+  if (!shouldApplyIntroStrip(lead, threadNorm, threadMsgCount)) return t;
+  const hasPriorVaani =
+    /(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || "")) ||
+    extractRecentAssistantBodies(threadNorm, 1).length > 0;
+  if (!hasPriorVaani) return t;
+  const first = toDisplayName(lead?.name);
+  if (first) {
+    const esc = first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    t = t
+      .replace(new RegExp(`^(?:hi|hey|hello|hii|namaste),?\\s+${esc}[!,.\\s]*(?:😊\\s*)?`, "i"), "")
+      .trim();
+  }
+  return t.replace(/^(?:hi|hey|hello|hii|namaste)[!,.]?\s*(?:😊\s*)?/i, "").trim();
+}
+
+function enforceCallIntentReply(text, lead) {
+  const inbound = String(lead?.message_body || lead?.message || "").trim();
+  if (!wantsCallBack(inbound)) return String(text || "").trim();
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  const phone = formatSpPhone(lead?.primary_salesperson_phone || "");
+  if (!name || !phone) return String(text || "").trim();
+  const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+  let t = String(text || "").trim();
+  const hasName = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
+  const hasPhone = tail && t.replace(/\D/g, "").includes(tail);
+  if (hasName && hasPhone) return stripRepeatedHiOpener(t, lead, "", 99);
+  return `Bilkul! Hamare specialist ${name} aapko call karenge — ${phone}. Aap chahein to abhi bhi inhe call kar sakte hain.`;
 }
 
 /** Same signals as Claude user message — CRM can lag; thread is authoritative in the same execution. */
@@ -231,17 +325,312 @@ function formatSpPhone(digits) {
   return "+" + d;
 }
 
-function enforceProjectSalesperson(text, lead) {
+function parseThreadMessages(threadNorm) {
+  const lines = String(threadNorm || "").split("\n");
+  const msgs = [];
+  let cur = null;
+  for (const line of lines) {
+    const m = line.match(/^(Customer|Vaani|Team)\s*:\s*(.*)/i);
+    if (m) {
+      if (cur) msgs.push(cur);
+      cur = { role: m[1], body: m[2].trim() };
+    } else if (cur && line.trim()) {
+      cur.body += (cur.body ? "\n" : "") + line.trim();
+    }
+  }
+  if (cur) msgs.push(cur);
+  return msgs;
+}
+
+function extractRecentAssistantBodies(threadNorm, limit = 5) {
+  const msgs = parseThreadMessages(threadNorm);
+  const bodies = [];
+  for (let i = msgs.length - 1; i >= 0 && bodies.length < limit; i--) {
+    if (/^(Vaani|Team)$/i.test(msgs[i].role)) bodies.unshift(msgs[i].body);
+  }
+  return bodies;
+}
+
+function recentAssistantText(threadNorm, limit = 5) {
+  return extractRecentAssistantBodies(threadNorm, limit).join("\n");
+}
+
+function trimToMaxWords(text, maxWords) {
+  const urls = [];
+  let t = String(text || "").trim();
+  if (!t) return t;
+  t = t.replace(/https?:\/\/\S+/gi, (m) => {
+    urls.push(m);
+    return `__URL${urls.length - 1}__`;
+  });
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) {
+    return t.replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "");
+  }
+  const sentences = t.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [t];
+  const last = sentences[sentences.length - 1]?.trim() || "";
+  const lastIsQuestion = /\?\s*$/.test(last);
+  const lastWords = last.split(/\s+/).filter(Boolean).length;
+
+  if (lastIsQuestion && lastWords < maxWords) {
+    let out = "";
+    let wc = 0;
+    const budget = maxWords - lastWords;
+    for (let i = 0; i < sentences.length - 1; i++) {
+      const s = sentences[i].trim();
+      const sw = s.split(/\s+/).filter(Boolean).length;
+      if (wc > 0 && wc + sw > budget) break;
+      if (wc === 0 && sw > budget) break;
+      out += (out ? " " : "") + s;
+      wc += sw;
+    }
+    out = (out ? out + " " : "") + last;
+    return out.replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "").trim();
+  }
+
+  let out = "";
+  let wc = 0;
+  for (const raw of sentences) {
+    const s = raw.trim();
+    const sw = s.split(/\s+/).filter(Boolean).length;
+    if (wc === 0 && sw > maxWords) {
+      return words
+        .slice(0, maxWords)
+        .join(" ")
+        .replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "");
+    }
+    if (wc > 0 && wc + sw > maxWords) break;
+    out += (out ? " " : "") + s;
+    wc += sw;
+  }
+  if (out && wc >= 6 && wc <= maxWords) {
+    return out.replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "").trim();
+  }
+  return words
+    .slice(0, maxWords)
+    .join(" ")
+    .replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "");
+}
+
+function threadHasVisitDetailsBundle(threadNorm, lead) {
+  const bodies = extractRecentAssistantBodies(threadNorm, 15);
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+  const mapLink = String(lead?.primary_map_link || "").trim();
+  const esc = name ? name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
+  for (const body of bodies) {
+    const hasMap =
+      /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(body) || (mapLink && body.includes(mapLink));
+    const hasPhone = !!(tail && body.replace(/\D/g, "").includes(tail));
+    const hasName = esc && new RegExp(esc, "i").test(body);
+    if (hasMap && hasPhone && hasName) return true;
+  }
+  return false;
+}
+
+function inboundShowsSiteVisitIntent(messageBody) {
+  const s = String(messageBody || "").trim();
+  if (!s) return false;
+  return /\b(visit|site\s*visit|dekhna|dekh\s*lenge|dekh\s*sakte|aana|aa\s*sakte|weekday|weekend|sunday|monday|tuesday|wednesday|thursday|friday|saturday|kab\s*(aau|aa|free)|free\s*ho|time\s*fix|schedule|book\s*visit|site\s*par|this\s*weekend|next\s*weekend)\b/i.test(
+    s,
+  );
+}
+
+function replyLeadsToSiteVisit(text) {
+  return /\b(weekday\s*(ya|or)\s*weekend|weekend\s*(ya|or)\s*weekday|site\s*visit|visit\s*kar|site\s*dekh|receive karenge|dikhayenge|kab\s*aap\s*free|visit\s*ke\s*liye|visit\s*confirm)\b/i.test(
+    String(text || ""),
+  );
+}
+
+function conversationQualifiedForVisit(threadNorm) {
+  return /\b(budget|lacs|lac|crore|sq\s*ft|sqft|bhk|shop|office|showroom|50\s*lacs)\b/i.test(
+    String(threadNorm || ""),
+  );
+}
+
+function isSiteVisitIntentPhase(lead, threadNorm, text) {
+  const inbound = String(lead?.message_body || lead?.message || "").trim();
+  if (inboundShowsSiteVisitIntent(inbound)) return true;
+  if (replyLeadsToSiteVisit(text)) return true;
+  return conversationQualifiedForVisit(threadNorm) && /\b(visit|weekday|weekend|site)\b/i.test(text);
+}
+
+function isVisitDetailsBundleTurn(lead, threadNorm, text) {
+  if (threadHasVisitDetailsBundle(threadNorm, lead)) return false;
+  return isSiteVisitIntentPhase(lead, threadNorm, text);
+}
+
+function enforceSiteVisitDetailsBundle(text, lead) {
+  let t = String(text || "").trim();
+  const mapLink = String(lead?.primary_map_link || "").trim();
+  const locText = String(lead?.primary_location_text || "").trim();
+  const projName = String(lead?.primary_project_name || lead?.property_interest || "").trim() || "Project";
+  const spName = String(lead?.primary_salesperson_name || "").trim();
+  const spPhone = formatSpPhone(lead?.primary_salesperson_phone || "");
+  const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+
+  const hasMap = (mapLink && t.includes(mapLink)) || /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(t);
+  const hasPhone = !!(tail && t.replace(/\D/g, "").includes(tail));
+  const hasName =
+    spName && new RegExp(spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
+
+  const extras = [];
+  if (locText && !t.includes(locText)) {
+    extras.push("📍 " + projName + " — " + locText);
+  }
+  if (mapLink && !hasMap) {
+    extras.push("🗺️ Google Maps: " + mapLink);
+  }
+  if (spName && spPhone && (!hasName || !hasPhone)) {
+    extras.push(
+      "Hamare specialist " +
+        spName +
+        " aapko site par meet karenge — " +
+        spPhone +
+        ". Aap directly inhe call kar sakte ho apna time fix karne ke liye.",
+    );
+  }
+  if (extras.length) t = (t ? t + "\n\n" : "") + extras.join("\n");
+  return t.trim();
+}
+
+function stripDuplicateBlocks(text, threadNorm, opts) {
+  const preserveVisitBundle = !!(opts && opts.preserveVisitBundle);
+  let t = String(text || "").trim();
+  if (!t) return t;
+  const recent = recentAssistantText(threadNorm, 6);
+  const original = t;
+
+  if (!preserveVisitBundle && /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(recent) && /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(t)) {
+    t = t
+      .replace(/(?:🗺️\s*)?(?:Google Maps:\s*)?https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\S+/gi, "")
+      .replace(/(?:Navlakha|Project|Site)\s+location\s+ka\s+map\s*:?\s*/gi, "")
+      .trim();
+  }
+
+  if (!preserveVisitBundle && /\+91[\d\s]{10,14}/.test(recent) && !isVisitConfirmReply(t)) {
+    t = t
+      .replace(
+        /(?:Hamare|Our)\s+(?:\w+\s+){0,3}specialist[^.!?]*(?:\+91[\d\s]{10,14})[^.!?]*[.!?]?\s*/gi,
+        "",
+      )
+      .replace(/Unka number (?:hai )?(?:\+91[\d\s]{10,14})[^.!?]*[.!?]?\s*/gi, "")
+      .replace(/Aap directly (?:inhe|unhe) call kar sakte ho\.?\s*/gi, "")
+      .replace(/\b(?:Miracle\s+)?specialist\s+\w+[^.!?]*(?:\+91[\d\s]{10,14})[^.!?]*[.!?]?\s*/gi, "")
+      .trim();
+  }
+
+  if (/navlakha|footfall|visibility|prime location|excellent connectivity/i.test(recent)) {
+    t = t
+      .replace(
+        /[^.!?]{0,100}(?:Navlakha Square|Navlakha location|footfall|visibility|prime location|excellent connectivity)[^.!?]*[.!?]?\s*/gi,
+        "",
+      )
+      .trim();
+  }
+
+  t = t.replace(/\s{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  t = t.replace(/^[,.\-:\s]+/, "").trim();
+  t = t.replace(/\bapp\.goo\.gl\/\S*/gi, "");
+  t = t.replace(/(?:—\s*)?(?:yeh raha map|location ka map)\s*:?\s*/gi, "");
+  t = t.replace(/([.!?])([A-Za-z\u0900-\u097F])/g, "$1 $2");
+  t = t.replace(/(\d{5,6})\s+([A-Z\u0900-\u097F])/g, "$1. $2");
+
+  const meaningful = t.replace(/[^\w\u0900-\u097F]/g, "").length;
+  if (meaningful < 8 && original.replace(/[^\w\u0900-\u097F]/g, "").length >= 8) {
+    t = original
+      .replace(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\S+/gi, "")
+      .replace(/(?:Hamare|Our)\s+specialist[^.!?]*[.!?]?\s*/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+  return t;
+}
+
+function isVisitConfirmReply(text) {
+  const t = String(text || "").trim();
+  if (!t || /\?\s*$/.test(t)) return false;
+  return (
+    /\b(visit confirm|confirmed for|confirm ho gaya|booked for|receive karenge|site par receive)\b/i.test(t) &&
+    /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|\d+\s*(?:am|pm))\b/i.test(t)
+  );
+}
+
+function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
+  let t = String(text || "").trim();
+  if (!t) return t;
+  const bundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, t);
+  t = stripDuplicateBlocks(t, threadNorm, { preserveVisitBundle: bundleTurn });
+  const ongoing = shouldApplyIntroStrip(lead, threadNorm, threadMsgCount);
+  const priorAssistant = extractRecentAssistantBodies(threadNorm, 20).length;
+  let maxOngoing = 45;
+  if (bundleTurn) maxOngoing = 95;
+  else if (priorAssistant <= 1) maxOngoing = 68;
+  else if (priorAssistant <= 3) maxOngoing = 55;
+  if (ongoing) {
+    t = stripRepeatedHiOpener(t, lead, threadNorm, threadMsgCount);
+    const spName = String(lead?.primary_salesperson_name || "").trim();
+    const recent = recentAssistantText(threadNorm, 4);
+    if (!bundleTurn && spName && new RegExp(spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(recent)) {
+      const esc = spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      t = t
+        .replace(new RegExp(`${esc}[^.!?]{0,80}(?:specialist|number hai|call kar)[^.!?]*[.!?]?\\s*`, "gi"), "")
+        .replace(new RegExp(`(?:^|\\s)${esc}(?=\\s+[A-Z\u0900-\u097F])`, "gi"), " ")
+        .trim();
+    }
+    if (/^(Perfect|Great|Wonderful),?\s+\w+[!,\s]*/i.test(t) && /^(?:Perfect|Great|Wonderful)/im.test(recentAssistantText(threadNorm, 4))) {
+      t = t.replace(/^(Perfect|Great|Wonderful),?\s+\w+[!,\s]*/i, "").trim();
+      t = t.replace(/^😊\s*/, "").trim();
+    }
+    if (!bundleTurn && /\?/.test(t)) {
+      t = t
+        .replace(/(?:Our|Hamare)\s+specialist[^.!?]*[.!?]?\s*/gi, "")
+        .replace(/Unka number[^.!?]*[.!?]?\s*/gi, "")
+        .replace(/\+91[\d\s]{10,14}/g, "")
+        .trim();
+    }
+    t = trimToMaxWords(t, maxOngoing);
+  } else {
+    t = trimToMaxWords(t, 72);
+  }
+  if (!t.replace(/[^\w\u0900-\u097F]/g, "").length) {
+    t = trimToMaxWords(String(text || "").trim(), ongoing ? maxOngoing : 72);
+  }
+  return t.trim();
+}
+
+function enforceProjectSalesperson(text, lead, threadNorm) {
   let t = String(text || "").trim();
   const name = String(lead?.primary_salesperson_name || "").trim();
   const phone = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "");
   if (!name || !phone) return t;
   const display = formatSpPhone(phone);
-  const visitish = /\b(site visit|visit confirm|receive you|specialist|team member|sunday|monday|tuesday|wednesday|thursday|friday|saturday|\d+\s*pm|address and contact)\b/i.test(t);
+  const tail = phone.slice(-10);
+  const hasInText =
+    tail &&
+    t.replace(/\D/g, "").includes(tail) &&
+    new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
+  if (hasInText) return t;
+
+  const recent = recentAssistantText(threadNorm, 4);
+  if (
+    tail &&
+    recent.replace(/\D/g, "").includes(tail) &&
+    new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(recent)
+  ) {
+    return t;
+  }
+
+  const endsWithQuestion = /\?\s*$/.test(t.trim());
+  const visitConfirm =
+    /\b(visit confirm|receive karenge|site par receive|confirmed for)\b/i.test(t) &&
+    !endsWithQuestion;
+  const visitish =
+    visitConfirm &&
+    /\b(\d+\s*(?:am|pm)|visit|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/i.test(t);
   if (!visitish) return t;
   t = t.replace(/\+91\s*83195\s*55230/gi, display);
   t = t.replace(/83195\s*55230/gi, display.replace(/^\+91\s*/, ""));
-  const tail = phone.slice(-10);
   if (t.replace(/\D/g, "").includes(tail)) {
     if (!new RegExp(name, "i").test(t)) {
       t = t.replace(/(specialist|team member)([^.!\n]{0,40})(\+91[\d\s]{10,14})?/i, "$1 " + name + " — " + display);
@@ -252,8 +641,8 @@ function enforceProjectSalesperson(text, lead) {
     t = t.replace(/(specialist|team member)([^.!\n]*)(\+91[\d\s]{10,14})?/i, "$1 " + name + " — " + display);
   } else if (/address and contact/i.test(t)) {
     t = t.replace(/address and contact:([^.!\n]+)/i, "address and contact:$1 Our specialist " + name + " will meet you — " + display);
-  } else {
-    t += "\n\nOur specialist " + name + " will meet you at the site — " + display + ".";
+  } else if (visitConfirm) {
+    t += "\n\nHamare specialist " + name + " aapko site par receive karenge — " + display + ".";
   }
   return t;
 }
@@ -361,11 +750,21 @@ try {
   /* node not in this execution */
 }
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
+if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
+  text = buildMetaFormEchoShortReply(lead);
+}
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
 text = enforceProjectMedia(text, lead);
 text = enforceProjectLocation(text, lead);
-text = enforceProjectSalesperson(text, lead);
+const visitBundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, text);
+text = applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount);
+if (visitBundleTurn) {
+  text = enforceSiteVisitDetailsBundle(text, lead);
+}
+text = enforceProjectSalesperson(text, lead, threadNorm);
+text = enforceCallIntentReply(text, lead);
+text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
 let merge = {};
 try {
   merge = $("Merge Client Into Lead").first().json || {};

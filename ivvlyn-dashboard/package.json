@@ -21,6 +21,8 @@
     "test:lead-audit": "tsx scripts/test-lead-classification-audit.ts",
     "test:admin": "tsx scripts/test-admin-platform.ts",
     "test:inbox": "tsx scripts/test-inbox-surface-message.ts",
+    "test:vaani-guards": "node scripts/test-vaani-inbound-guards.mjs",
+    "test:vaani-brevity": "node scripts/test-vaani-reply-brevity.mjs",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {
