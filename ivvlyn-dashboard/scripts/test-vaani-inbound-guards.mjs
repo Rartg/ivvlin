@@ -22,6 +22,7 @@ const {
   shouldOverrideWithInvestmentCrossSell,
   buildInvestmentCrossSellReply,
   shouldSuppressOutboundReply,
+  shouldSuppressMetaFormEchoAfterWelcome,
 } = guards;
 
 const metaLead = {
@@ -41,8 +42,13 @@ const mandloiThread = [
 
 const ECHO_OUT =
   "Hello! I filled out your form and would like to know more about your business.\n\nFull name: Drbhupendra Mandloi\nAre you looking for Premium Amenities like Underground Electricity, Wide Roads, Royal Architect etc?:";
-const ECHO_IN =
-  "Hello! I filled in your form and would like to know more about your business.\n\nFull name: Drbhupendra Mandloi\nEmail: dr@test.com";
+const welcomeWithBrochureThread = [
+  "Customer: Meta Lead Form submission. Name: C H O U D H A R Y.",
+  "Vaani: Namaste! Welcome to Sarthak Singapore Group — where trust meets excellence.",
+  "Vaani: Hi C! Main Vaani hoon, Sarthak Singapore Group se. Singapore Marina premium project hai. Yeh lo brochure — saari details isme hain: https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view",
+].join("\n");
+
+const ECHO_CHOUDHARY = "Hello! I filled in your form and would like to know more about your business.";
 
 const cases = [
   {
@@ -51,7 +57,7 @@ const cases = [
   },
   {
     name: "detects filled in your form variant",
-    fn: () => assert.equal(isMetaFormEchoMessage(ECHO_IN, metaLead), true),
+    fn: () => assert.equal(isMetaFormEchoMessage(ECHO_CHOUDHARY, metaLead), true),
   },
   {
     name: "detects know more about your business with meta source",
@@ -95,10 +101,26 @@ const cases = [
     fn: () => assert.equal(isRealCustomerFollowUp(ECHO_OUT), false),
   },
   {
-    name: "override when welcome already sent",
+    name: "no override when welcome already sent",
     fn: () => {
       const lead = { ...metaLead, message_body: ECHO_OUT };
-      assert.equal(shouldOverrideWithMetaFormEchoReply(lead, mandloiThread, 4), true);
+      assert.equal(shouldOverrideWithMetaFormEchoReply(lead, mandloiThread, 4), false);
+      assert.equal(shouldSuppressMetaFormEchoAfterWelcome(lead, mandloiThread, 4), true);
+    },
+  },
+  {
+    name: "suppress echo after welcome with brochure (CHOUDHARY case)",
+    fn: () => {
+      const lead = {
+        name: "C H O U D H A R Y",
+        stage: "contacted",
+        primary_source: "meta_lead_form",
+        primary_project_name: "Singapore Marina",
+        message_body: ECHO_CHOUDHARY,
+      };
+      assert.equal(shouldSuppressMetaFormEchoAfterWelcome(lead, welcomeWithBrochureThread, 3), true);
+      const out = applyInboundReplyGuards("C, form receive ho gaya!", lead, welcomeWithBrochureThread, 3);
+      assert.equal(out, "", "must not send form receive after welcome");
     },
   },
   {
@@ -126,15 +148,24 @@ const cases = [
     },
   },
   {
-    name: "apply guards replaces bad Claude echo reply",
+    name: "apply guards suppresses echo when welcome already sent",
     fn: () => {
       const lead = { ...metaLead, message_body: ECHO_OUT };
       const badClaude =
         "Hi Drbhupendra! 😊 Perfect — 1000 sq ft plot at a prime location is an excellent choice.";
       const out = applyInboundReplyGuards(badClaude, lead, mandloiThread, 4);
+      assert.equal(out, "", "suppress duplicate form echo after welcome");
+    },
+  },
+  {
+    name: "apply guards replaces bad Claude echo when no prior welcome",
+    fn: () => {
+      const lead = { ...metaLead, message_body: ECHO_OUT };
+      const badClaude =
+        "Hi Drbhupendra! 😊 Perfect — 1000 sq ft plot at a prime location is an excellent choice.";
+      const out = applyInboundReplyGuards(badClaude, lead, "", 0);
       assert.match(out, /form receive ho gaya/i);
       assert.ok(!/1000 sq ft plot/i.test(out), "drops hallucinated plot pitch");
-      assert.ok(!/^Hi\s+Drbhupendra/i.test(out));
     },
   },
   {

@@ -30,6 +30,14 @@ SEND_2H = "Send WhatsApp - 2hr Reminder"
 SEND_NO_SHOW = "Send WhatsApp - No Show"
 SEND_POST = "Send WhatsApp - Post Visit"
 
+# Downstream nodes after each visit send (must not point back to the mark node).
+VISIT_SEND_TAIL: dict[str, str] = {
+    SEND_24H: "Log to Supabase - 24hr Reminder",
+    SEND_2H: "Log to Supabase - 2hr Reminder",
+    SEND_NO_SHOW: "Update Lead - No Show",
+    SEND_POST: "Update Lead - Post Visit",
+}
+
 ENRICH_JS = f"""// {MARKER}
 const items = $input.all();
 if (!items.length) return [];
@@ -121,11 +129,22 @@ for (const item of items) {{
   const hoursSince = hoursDiff < 0 ? Math.abs(hoursDiff) : 0;
 
   if (stage === 'site_visit_booked') {{
-    if (!lead.reminder_24hr_sent && hoursUntil > 0 && hoursUntil <= 30) {{
-      action = 'reminder_24hr';
-    }} else if (!lead.reminder_2hr_sent && hoursUntil > 0 && hoursUntil <= 3.5) {{
-      action = 'reminder_2hr';
-    }} else if (!lead.no_show_message_sent && hoursSince >= 1 && hoursSince <= 8) {{
+    if (!lead.reminder_24hr_sent) {{
+      if (hoursUntil > 0 && hoursUntil <= 30) {{
+        action = 'reminder_24hr';
+      }} else if (hoursUntil > 0 && hoursUntil <= 48) {{
+        // Catch-up: visit soon but hourly cron missed the narrow window
+        action = 'reminder_24hr';
+      }}
+    }}
+    if (action === 'none' && !lead.reminder_2hr_sent) {{
+      if (hoursUntil > 0 && hoursUntil <= 3.5) {{
+        action = 'reminder_2hr';
+      }} else if (hoursUntil > 0 && hoursUntil <= 6) {{
+        action = 'reminder_2hr';
+      }}
+    }}
+    if (action === 'none' && !lead.no_show_message_sent && hoursSince >= 1 && hoursSince <= 12) {{
       action = 'no_show';
     }}
   }} else if (stage === 'site_visit_completed') {{
@@ -214,9 +233,33 @@ def _patch_read_leads(w: dict) -> None:
     p = n.setdefault("parameters", {})
     p["url"] = (
         "={{ $env.SUPABASE_URL }}/rest/v1/leads?select=*"
+        "&client_id=eq.{{ encodeURIComponent(String($env.SSP_CLIENT_ID || '370d4053-be24-4368-8f8b-68d8d9da4b03')) }}"
         "&or=(stage.eq.site_visit_booked,stage.eq.site_visit_completed)"
         "&cold_locked=eq.false&dnd=eq.false&mode=neq.human"
     )
+
+
+def _visit_tail_targets(w: dict, after_send: str, mark_name: str) -> list[dict[str, Any]]:
+    """Resolve post-mark targets; never wire the mark node to itself."""
+    con = w.get("connections", {})
+    preferred = VISIT_SEND_TAIL.get(after_send, "")
+    names = _node_names(w)
+
+    if preferred and preferred in names:
+        return [{"node": preferred, "type": "main", "index": 0}]
+
+    mark_out = con.get(mark_name, {}).get("main", [[]])[0]
+    cleaned = [t for t in mark_out if t.get("node") and t.get("node") != mark_name]
+    if cleaned:
+        return cleaned
+
+    send_out = con.get(after_send, {}).get("main", [[]])[0]
+    cleaned = [t for t in send_out if t.get("node") and t.get("node") != mark_name]
+    return cleaned
+
+
+def _node_names(w: dict) -> set[str]:
+    return {n.get("name") for n in w.get("nodes", []) if n.get("name")}
 
 
 def _ensure_mark_node(w: dict, name: str, patch: dict[str, Any], after_send: str) -> None:
@@ -237,9 +280,9 @@ def _ensure_mark_node(w: dict, name: str, patch: dict[str, Any], after_send: str
         })
 
     con = w.setdefault("connections", {})
-    send_out = con.get(after_send, {}).get("main", [[]])[0]
+    tail = _visit_tail_targets(w, after_send, name)
     con[after_send] = {"main": [[{"node": name, "type": "main", "index": 0}]]}
-    con[name] = {"main": [send_out]}
+    con[name] = {"main": [tail]}
 
 
 def patch_visit_manager(w: dict) -> dict:

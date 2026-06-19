@@ -18,6 +18,9 @@ _sp_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_sp_mod)
 MATCH_PROJECT_JS = _sp_mod.MATCH_PROJECT_JS
 
+_meta_path = Path(__file__).resolve().parent / "meta_form_project_map.js"
+META_FORM_JS = _meta_path.read_text(encoding="utf-8") if _meta_path.is_file() else ""
+
 MARKER = "[ivvlyn] new lead salesperson notify v1"
 IF_NODE = "New Lead for Notify?"
 TRACK_NODE = "Track Salesperson - Interakt"
@@ -36,6 +39,9 @@ USE_INTERAKT_JS = (
 
 WELCOME_NOTIFY_JSON_BODY = (
     "={{ (function(){ "
+    "function metaGeneralSalesPhone(){var p=['919644324000','919644325000','919644326000','919644327000'];"
+    "try{var e=String($env.SSP_GENERAL_SALES_PHONE||'').replace(/\\D/g,'');if(e.length>=10)return e.length===10?'91'+e:e;}catch(x){}"
+    "return p[0];} "
     f"var useInterakt = {USE_INTERAKT_JS}; "
     "function fmtPhone(d) { "
     "  var t = String(d || '').replace(/\\D/g, ''); "
@@ -51,6 +57,7 @@ WELCOME_NOTIFY_JSON_BODY = (
     "var lead = $('Normalize Lead Data').first().json || {}; "
     "var to = fmtPhone(bm.primary_salesperson_phone || bm.salesperson_phone || ''); "
     "if (!to) { try { var gas = $('Get Assigned Salesperson').first().json || {}; to = fmtPhone(gas.salesperson_phone || ''); } catch (e) {} } "
+    "if (!to) { try { to = fmtPhone(metaGeneralSalesPhone()); } catch (e2) {} } "
     "if (!to) { try { var cc = $('Clean Client Config').first().json; var c = Array.isArray(cc) ? (cc[0] || {}) : (cc || {}); to = fmtPhone(c.salesperson_phone || ''); } catch (e) {} } "
     "if (!to) throw new Error('notify_missing_sales_phone'); "
     "var spName = String(bm.primary_salesperson_name || bm.assigned_to || 'Team').trim(); "
@@ -99,6 +106,7 @@ WELCOME_NOTIFY_JSON_BODY = (
 )
 
 GET_ASSIGNED_SP_JS = f"""// {MARKER}
+{META_FORM_JS}
 {MATCH_PROJECT_JS}
 function fmtPhone(d) {{
   const t = String(d || '').replace(/\\D/g, '');
@@ -130,6 +138,9 @@ let salespersonPhone = fmtPhone(matched?.salesperson_phone || '');
 if (!salespersonPhone) {{
   const client = $('Clean Client Config').first()?.json || {{}};
   salespersonPhone = fmtPhone(client.salesperson_phone || '');
+}}
+if (!salespersonPhone) {{
+  salespersonPhone = fmtPhone(metaGeneralSalesPhone());
 }}
 if (!salespersonPhone) {{
   salespersonPhone = fmtPhone($env.SSP_SALESPERSON_PHONE || $env.SALESPERSON_PHONE || '');

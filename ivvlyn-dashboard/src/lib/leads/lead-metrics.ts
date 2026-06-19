@@ -160,7 +160,9 @@ export async function fetchLeadAggregateCounts(
   siteVisitLeadIds: Set<string>,
 ): Promise<LeadAggregateCounts> {
   const rows = await fetchAllLeadMetricsRows(db, clientId);
-  return computeLeadAggregateCounts(rows, siteVisitLeadIds);
+  const uuids = rows.map((r) => r.id).filter(Boolean) as string[];
+  const messageMap = await fetchMessagesByLeadUuid(db, uuids);
+  return computeLeadAggregateCounts(rows, siteVisitLeadIds, messageMap);
 }
 
 export async function fetchLeadMessageContextMap(

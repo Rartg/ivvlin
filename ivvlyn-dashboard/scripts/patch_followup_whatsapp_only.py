@@ -39,6 +39,7 @@ SUPABASE_KEY_EXPR = "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE
 SUPABASE_AUTH_BEARER = "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
 READ_LEADS_URL = (
     "={{ $env.SUPABASE_URL }}/rest/v1/leads?select=*"
+    "&client_id=eq.{{ encodeURIComponent(String($env.SSP_CLIENT_ID || '370d4053-be24-4368-8f8b-68d8d9da4b03')) }}"
     "&follow_up_step=gte.1&follow_up_step=lte.6"
     "&cold_locked=eq.false&follow_up_paused=eq.false&dnd=eq.false"
     "&status=not.in.(closed,lost)&mode=neq.human"
@@ -373,8 +374,10 @@ def _patch_smart_action_calculator(w: dict) -> None:
         skip_guard = (
             f"  // {TIMING_MARKER}\n"
             f"  // {TEMPLATES_READY_MARKER}\n"
+            "  const templatesFlag = String($env.SSP_FOLLOWUP_TEMPLATES_READY || '').trim().toLowerCase();\n"
+            "  const hasInterakt = !!String($env.INTERAKT_API_KEY || '').trim();\n"
             "  const followupTemplatesReady =\n"
-            "    String($env.SSP_FOLLOWUP_TEMPLATES_READY || 'false').toLowerCase() === 'true';\n"
+            "    templatesFlag === 'true' || (templatesFlag !== 'false' && hasInterakt);\n"
             "  const paused = item.json.follow_up_paused === true || "
             "String(item.json.follow_up_paused).toLowerCase() === 'true';\n"
             "  const coldLocked = item.json.cold_locked === true || "
@@ -554,7 +557,7 @@ def _patch_followup_send_wa_nodes(w: dict) -> None:
                 hdrs.append({"name": "Content-Type", "value": "application/json"})
             if not found_auth:
                 hdrs.insert(0, {"name": "Authorization", "value": FOLLOWUP_WA_AUTH})
-            n["onError"] = "continueRegularOutput"
+            n.pop("onError", None)
 
 
 def _patch_route_by_action(w: dict) -> None:
@@ -650,7 +653,7 @@ def _patch_send_whatsapp_urgent(w: dict) -> None:
             hdrs.append({"name": "Content-Type", "value": "application/json"})
         if not found_auth:
             hdrs.insert(0, {"name": "Authorization", "value": FOLLOWUP_WA_AUTH})
-        n["onError"] = "continueRegularOutput"
+        n.pop("onError", None)
 
 
 def _patch_prepare_log_urgent(w: dict) -> None:

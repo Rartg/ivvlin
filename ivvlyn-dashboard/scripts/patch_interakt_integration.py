@@ -7,6 +7,7 @@ Inbound (paste in Interakt dashboard → Developer Settings):
 
 Env vars (n8n docker / .env):
   INTERAKT_API_KEY          — from app.interakt.ai/settings/developer-setting
+  INTERAKT_WEBHOOK_SECRET   — Interakt webhook HMAC secret (for Meta leadgen → Zoho signing)
   INTERAKT_COUNTRY_CODE     — default +91
   MESSAGING_PROVIDER        — interakt | meta | auto (default auto: Interakt if key set)
   ZOHO_INTERAKT_WEBHOOK_URL — existing Zoho Interakt hook (default bothooks placeholder)
@@ -26,26 +27,54 @@ from copy import deepcopy
 from pathlib import Path
 
 MARKER = "[ivvlyn] interakt integration"
-ZOHO_MARKER = "[ivvlyn] interakt zoho forward v4 project-enrich"
+ZOHO_MARKER = "[ivvlyn] zoho webhook-only v7"
 ZOHO_DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
 
 _RESOLVE_JS = (Path(__file__).resolve().parent / "ctwa_project_resolve.js").read_text(encoding="utf-8")
 
 PREP_ZOHO_FORWARD_JS = rf"""// {ZOHO_MARKER}
 {_RESOLVE_JS}
-const raw = $('Webhook - Interakt Inbound').first().json || {{}};
+
+function webhookRawBody(item) {{
+  const raw = item.json || {{}};
+  const bin = item.binary?.data?.data;
+  if (bin) {{
+    try {{
+      if (typeof Buffer !== 'undefined') {{
+        const s = Buffer.from(bin, 'base64').toString('utf8');
+        if (s.trim()) return s;
+      }}
+      const decoded = atob(bin);
+      const bytes = new Uint8Array(decoded.length);
+      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+      const s = new TextDecoder().decode(bytes);
+      if (s.trim()) return s;
+    }} catch (e) {{}}
+  }}
+  const b = raw.body;
+  if (typeof b === 'string' && b.trim()) return b;
+  return '';
+}}
+
+const rawItem = $('Webhook - Interakt Inbound').first();
+const raw = rawItem.json || {{}};
 const parsed = $('Parse Interakt Inbound').first().json || {{}};
 const headers = raw.headers || {{}};
 const sig = String(
   headers['interakt-signature'] || headers['Interakt-Signature'] || headers['INTERAKT-SIGNATURE'] || ''
 ).trim();
-const url = String($env.ZOHO_INTERAKT_WEBHOOK_URL || '{ZOHO_DEFAULT_URL}').trim();
+const url = String('{ZOHO_DEFAULT_URL}').trim();
 
-let body = raw.body;
-if (typeof body === 'string' && body.trim()) {{
-  try {{ body = JSON.parse(body); }} catch (e) {{ body = {{ payload: body }}; }}
-}} else if (body === undefined || body === null || body === '') {{
-  body = raw;
+// CRITICAL: forward exact raw body bytes — mutating JSON invalidates Interakt-Signature.
+const rawStr = webhookRawBody(rawItem);
+let zohoBody;
+let bodyIsString = false;
+if (rawStr) {{
+  zohoBody = rawStr;
+  bodyIsString = true;
+}} else {{
+  zohoBody = raw.body ?? raw;
+  bodyIsString = typeof zohoBody === 'string' && zohoBody.trim().length > 0;
 }}
 
 const project = resolveCtwaProjectDisplay({{
@@ -54,48 +83,51 @@ const project = resolveCtwaProjectDisplay({{
   ad_project: parsed.ad_project || '',
   primary_project_name: parsed.ad_project || '',
 }});
-if (project && body && typeof body === 'object') {{
-  body.project = project;
-  body.property_interest = project;
-  body.primary_project_name = project;
-  body.ivvlyn_project = project;
-  if (body.data && typeof body.data === 'object') {{
-    const cust = body.data.customer || {{}};
-    body.data.customer = {{
-      ...cust,
-      traits: {{
-        ...(cust.traits || {{}}),
-        project,
-        property_interest: project,
-        primary_project_name: project,
-      }},
-    }};
-  }}
-}}
 
-return [{{ json: {{ zoho_url: url, zoho_body: body, interakt_signature: sig, ivvlyn_project: project || '' }} }}];
+return [{{ json: {{
+  zoho_url: url,
+  zoho_body: zohoBody,
+  zoho_body_is_string: bodyIsString,
+  interakt_signature: sig,
+  ivvlyn_project: project || '',
+}} }}];
 """
 
 ZOHO_FORWARD_HTTP_JS = rf"""// {ZOHO_MARKER} http
 const prep = $input.first().json || {{}};
 const url = String(prep.zoho_url || '').trim();
-const body = prep.zoho_body || {{}};
 const sig = String(prep.interakt_signature || '').trim();
-if (!url) throw new Error('zoho_forward_missing_url');
+const project = String(prep.ivvlyn_project || '').trim();
 
-const out = await this.helpers.httpRequest({{
-  method: 'POST',
-  url,
-  headers: {{
-    'Content-Type': 'application/json',
-    'Interakt-Signature': sig,
-  }},
-  body,
-  json: true,
-  timeout: 15000,
-}});
+if (!url) {{
+  return [{{ json: {{ zoho_forward_ok: false, error: 'zoho_forward_missing_url' }} }}];
+}}
+if (!sig) {{
+  return [{{ json: {{ zoho_forward_ok: false, error: 'missing_interakt_signature', skipped: true }} }}];
+}}
 
-return [{{ json: {{ ...out, zoho_forward_ok: true, zoho_url: url }} }}];
+const headers = {{
+  'Content-Type': 'application/json',
+  'Interakt-Signature': sig,
+}};
+if (project) headers['X-Ivvlyn-Project'] = project;
+
+const req = {{ method: 'POST', url, headers, timeout: 15000 }};
+if (prep.zoho_body_is_string && typeof prep.zoho_body === 'string') {{
+  req.body = prep.zoho_body;
+}} else {{
+  req.body = prep.zoho_body || {{}};
+  req.json = true;
+}}
+
+try {{
+  const out = await this.helpers.httpRequest(req);
+  const ok = out?.status !== 'error' && out?.message !== 'Invalid webhook signature';
+  return [{{ json: {{ ...out, zoho_forward_ok: ok, zoho_url: url, ivvlyn_project: project, zoho_via: 'bothooks' }} }}];
+}} catch (e) {{
+  const msg = e?.response?.body || e?.message || String(e);
+  return [{{ json: {{ zoho_forward_ok: false, error: msg, zoho_url: url, ivvlyn_project: project, zoho_via: 'bothooks' }} }}];
+}}
 """
 
 PARSE_INTERAKT_JS = r"""const raw = $input.first()?.json || {};

@@ -11,7 +11,7 @@ import { conversationBody, conversationTimeIso, type ConversationRowInput } from
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { pipelineFromLeads as buildPipelineFromLeads } from "@/lib/dashboard/pipeline-buckets";
-import { computeLeadAggregateCounts, fetchAllLeadMetricsRows } from "@/lib/leads/lead-metrics";
+import { computeLeadAggregateCounts, fetchAllLeadMetricsRows, fetchMessagesByLeadUuid } from "@/lib/leads/lead-metrics";
 import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
 import {
   isSiteVisitToday,
@@ -408,7 +408,9 @@ export async function fetchLiveDashboardOverview(
     }
   }
 
-  const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds);
+  const metricsUuids = metricsRows.map((r) => r.id).filter(Boolean) as string[];
+  const metricsMessageMap = await fetchMessagesByLeadUuid(db, metricsUuids);
+  const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds, metricsMessageMap);
   const hotLeads = aggregateCounts.hot;
   const pipelineScoredRows = metricsRows;
 

@@ -11,7 +11,7 @@ import json
 import uuid
 from typing import Any
 
-MARKER = "[ivvlyn] welcome first touch v2"
+MARKER = "[ivvlyn] welcome first touch v3 broker-catalog"
 NODE_CTX = "Welcome Brochure Context"
 
 WELCOME_CTX_JS = f"""// {MARKER}
@@ -52,6 +52,10 @@ CLAUDE_WELCOME_JSON_BODY = (
     "    if (/^(test|demo)$/i.test(f)) return 'there';"
     "    return f;"
     "  }"
+    "  const formKind = String(nd.form_kind || nd.extra?.form_kind || bm.form_kind || '').toLowerCase();"
+    "  const formId = String(nd.form_id || nd.extra?.form_id || '').trim();"
+    "  const isBroker = formKind === 'brokers' || formId === '1545979390490154'"
+    "    || String(bm.primary_project?.name || bm.project_slug || '').toLowerCase() === 'brokers-form';"
     "  const projectName = String("
     "    bm.primary_project?.display_name || bm.primary_project_name || bm.primary_project?.name ||"
     "    nd.project || nd.property_interest || nd.primary_project_name || 'our project'"
@@ -59,8 +63,29 @@ CLAUDE_WELCOME_JSON_BODY = (
     "  const brochure = String(bm.primary_brochure_url || bm.alternate_brochure_url || '').trim();"
     "  const who = firstName(nd.name);"
     "  const leadMsg = String(nd.message || nd.message_text || 'property inquiry').trim();"
-    "  const userPrompt ="
-    "    'NEW LEAD — WhatsApp first touch. A trust intro VIDEO was already sent in the previous bubble; do NOT mention video.\\n' +"
+    "  const brokerCatalog ="
+    "    'SSP ke active projects — Aapke clients ke liye:\\n'"
+    "    + '1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n'"
+    "    + '2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK apartments\\n'"
+    "    + '3) Singapore Miracle — Navlakha mixed-use flats + commercial\\n'"
+    "    + '4) The Grand Virasat — 200-acre plotted township, AB Bypass\\n'"
+    "    + '5) The Grand Riyasat — Super Corridor, 1800 sqft plots (~90% ready)\\n'"
+    "    + '6) King Estate Maharaja — Super Corridor, 1000/1800 sqft plots (~90% ready)\\n'"
+    "    + '7) Singapore Oracle City — Rau Bypass plotted development\\n'"
+    "    + '8) Luxuria — Gari Pipalya affordable plots\\n\\n'"
+    "    + 'Jis project par brochure ya site visit chahiye, project ka naam reply karein (jaise Marina / Riyasat / Virasat).';"
+    "  const userPrompt = isBroker"
+    "    ? ('NEW BROKER / CHANNEL PARTNER LEAD — WhatsApp first touch. Intro VIDEO already sent; do NOT mention video.\\n'"
+    "      + 'Customer name: ' + who + '\\n'"
+    "      + 'Source: ' + String(nd.source || 'meta_lead_form') + '\\n\\n'"
+    "      + 'Write ONE complete WhatsApp message (customer-visible only):\\n'"
+    "      + '1) Open with exactly ONE greeting line: Hi ' + who + '! Main Vaani hoon, Sarthak Singapore Group se.\\n'"
+    "      + '2) One warm line that they are a valued broker/channel partner and SSP has multiple active projects for their clients.\\n'"
+    "      + '3) Paste this project catalog (keep numbering, one line per project):\\n' + brokerCatalog + '\\n'"
+    "      + '4) End asking which project their client is interested in (name the project).\\n'"
+    "      + 'Rules: Hinglish OK. Feminine Hindi (karti, bheji). Do NOT send a single-project brochure yet. "
+    "Return ONLY message text.')"
+    "    : ('NEW LEAD — WhatsApp first touch. A trust intro VIDEO was already sent in the previous bubble; do NOT mention video.\\n' +"
     "    'Customer name: ' + who + '\\n' +"
     "    'Their message: ' + leadMsg + '\\n' +"
     "    'Source: ' + String(nd.source || 'whatsapp') + '\\n' +"
@@ -73,7 +98,7 @@ CLAUDE_WELCOME_JSON_BODY = (
     "    '4) End with ONE engaging question (BHK / budget / site visit / commercial vs residential as relevant).\\n' +"
     "    'Rules: Same language as customer (Hinglish if they used English+Hindi mix). Feminine Hindi for Vaani (karti, bheji). ' +"
     "    'Do NOT write a second Hi ' + who + ' line. Do NOT return only the greeting — minimum 4 lines total. ' +"
-    "    'Return ONLY the message text, no JSON, no markdown.';"
+    "    'Return ONLY the message text, no JSON, no markdown.');"
     "  return {"
     "    model: fc.claude_model || 'claude-haiku-4-5-20251001',"
     "    max_tokens: (() => { const v = fc.max_tokens; const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) && n > 0 ? n : 700; })(),"
@@ -141,7 +166,36 @@ function extractClaudeText(raw) {{
   return String(r.content?.[0]?.text || r.text || '').trim();
 }}
 
+function buildBrokerWelcomeMessage(lead) {{
+  const who = toDisplayFirstName(lead?.name) || 'there';
+  const catalog =
+    'SSP ke active projects — Aapke clients ke liye:\\n' +
+    '1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n' +
+    '2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK apartments\\n' +
+    '3) Singapore Miracle — Navlakha mixed-use flats + commercial\\n' +
+    '4) The Grand Virasat — 200-acre plotted township, AB Bypass\\n' +
+    '5) The Grand Riyasat — Super Corridor, 1800 sqft plots (~90% ready)\\n' +
+    '6) King Estate Maharaja — Super Corridor, 1000/1800 sqft plots (~90% ready)\\n' +
+    '7) Singapore Oracle City — Rau Bypass plotted development\\n' +
+    '8) Luxuria — Gari Pipalya affordable plots';
+  return (
+    'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' +
+    'Aap hamare valued broker / channel partner hain — neeche SSP ke saare active projects hain jo aap apne clients ko suggest kar sakte hain:\\n\\n' +
+    catalog +
+    '\\n\\nJis project par brochure ya site visit chahiye, project ka naam reply karein (jaise Marina / Riyasat / Virasat).'
+  );
+}}
+
+function isBrokerLead(lead, bm) {{
+  const kind = String(lead?.form_kind || lead?.extra?.form_kind || bm?.form_kind || '').toLowerCase();
+  const fid = String(lead?.form_id || lead?.extra?.form_id || '').trim();
+  if (kind === 'brokers' || fid === '1545979390490154') return true;
+  const slug = String(bm?.primary_project?.name || bm?.project_slug || '').toLowerCase();
+  return slug === 'brokers-form';
+}}
+
 function buildWelcomeMessage(lead, bm) {{
+  if (isBrokerLead(lead, bm)) return buildBrokerWelcomeMessage(lead);
   const who = toDisplayFirstName(lead?.name) || 'there';
   const proj = bm.primary_project || {{}};
   const projectName = String(
@@ -185,8 +239,9 @@ if (!text || text.length < 40) {{
 }}
 // Always enforce matched-project brochure from Budget Matcher (Claude may hallucinate wrong PDF).
 {{
+  const broker = isBrokerLead(lead, bm);
   const forcedBrochure = String(bm.primary_brochure_url || bm.alternate_brochure_url || '').trim();
-  if (forcedBrochure) {{
+  if (!broker && forcedBrochure) {{
     text = text.replace(/https?:\\/\\/drive\\.google\\.com\\/[^\\s)]+/gi, forcedBrochure);
     if (!text.includes(forcedBrochure)) {{
       text += '\\n\\nYeh lo brochure — saari details isme hain:\\n' + forcedBrochure;

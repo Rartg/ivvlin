@@ -3,8 +3,10 @@
  * Mirrors n8n Rule-Based Scoring Engine with cumulative persistence across turns.
  */
 
+import { normButtonText, parseButtonTitle } from "@/lib/leads/message-text";
 import { normalizeDbStage } from "@/lib/leads/normalize-db-stage";
 import { temperatureFromScore } from "@/lib/leads/temperature";
+import { hasFirmVisitSchedule, hasFirmVisitScheduleInThread } from "@/lib/leads/visit-signals";
 
 export type LeadSignals = {
   site_visit_requested: boolean;
@@ -21,6 +23,7 @@ export type LeadSignals = {
   availability_asked: boolean;
   timeline_shared: boolean;
   positive_engagement: boolean;
+  investment_intent: boolean;
   delay_signal: boolean;
   not_interested: boolean;
   weak_reply: boolean;
@@ -41,46 +44,10 @@ export type ScoredLeadFields = {
 
 const INITIAL_SCORE = 25;
 
+export { hasFirmVisitSchedule, hasFirmVisitScheduleInThread };
+
 function norm(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-function parseButtonTitle(raw: string): string {
-  const t = raw.trim();
-  if (!t.startsWith("{")) return t;
-  try {
-    const j = JSON.parse(t) as {
-      button_reply?: { title?: string };
-      interactive?: { button_reply?: { title?: string } };
-    };
-    return (
-      j.button_reply?.title ||
-      j.interactive?.button_reply?.title ||
-      t
-    );
-  } catch {
-    return t;
-  }
-}
-
-export function hasFirmVisitSchedule(raw: string): boolean {
-  const text = norm(parseButtonTitle(raw));
-  if (!text) return false;
-  // Soft window only — interest, not a booked slot
-  if (
-    (/din/i.test(text) && /(ek|एक|1[\s-]*2|do|दो)/i.test(text) && /\bdekh/i.test(text)) ||
-    /din\s+mein\s+dekh/i.test(text)
-  ) {
-    return false;
-  }
-  const hasDay = /\b(tomorrow|today|kal|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(
-    text,
-  );
-  const hasTime = /\b(\d{1,2})\s*(?:am|pm|baje|baj)\b/i.test(text) || /\b\d{1,2}:\d{2}\b/.test(text);
-  const explicitBook = /\b(book|schedule)\s*(a\s*)?(site\s*)?visit\b/i.test(text);
-  if (explicitBook && (hasDay || hasTime)) return true;
-  if (hasDay && hasTime) return true;
-  return false;
+  return normButtonText(text);
 }
 
 export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
@@ -96,7 +63,7 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
   if (/\b(not interested|no thanks|nahin chahiye|nahi chahiye|leave me)\b/.test(text)) {
     out.not_interested = true;
   }
-  if (/\b(later|after some time|abhi nahi|not now|next month|6 months)\b/.test(text)) {
+  if (/\b(later|after some time|abhi nahi|not now|next month|6 months|dekh leta|dekh leti|dekh lenge baad)\b/.test(text)) {
     out.delay_signal = true;
   }
   if (
@@ -115,6 +82,15 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
     out.positive_visit_reply = true;
     out.visit_soft_schedule = true;
   }
+  if (/\b(weekend|saturday|sunday|shanivar|ravivar)\b/i.test(text)) {
+    out.site_visit_requested = true;
+    out.visit_soft_schedule = true;
+    out.positive_visit_reply = true;
+  }
+  if (/\b(dopahar|दोपहर|afternoon|subah|morning|shaam|sham|evening)\b/i.test(text)) {
+    out.positive_visit_reply = true;
+    out.visit_soft_schedule = true;
+  }
   if (/\b(tomorrow|today|kal|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(text)) {
     if (hasFirmVisitSchedule(text)) {
       out.visit_firm_schedule = true;
@@ -125,8 +101,19 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
     out.visit_firm_schedule = true;
     out.site_visit_requested = true;
   }
-  if (/\b(call me|callback|phone karo|call back)\b/.test(text)) out.callback_requested = true;
-  if (/\b(price|cost|rate|kitne ka|kitna|emi|per sq|psf)\b/.test(text)) out.price_asked = true;
+  if (
+    /\b(call me|callback|phone karo|call back|call karo|pls call|please call)\b/.test(text) ||
+    /^(call|call\.|call!)\s*$/i.test(text.trim())
+  ) {
+    out.callback_requested = true;
+  }
+  if (/\b(price|pricing|cost|rate|kitne ka|kitna|kitne|emi|per sq|psf|bhk)\b/.test(text)) {
+    out.price_asked = true;
+  }
+  if (/\b(investment|invest ke liye|investment ke liye|invest)\b/.test(text)) {
+    out.investment_intent = true;
+    out.price_asked = true;
+  }
   if (
     /\b(\d+(\.\d+)?\s*(cr|crore|lakh|lac|lakhs)|budget|under \d|around \d)\b/.test(text)
   ) {
@@ -146,16 +133,23 @@ export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
   ) {
     out.location_asked = true;
   }
-  if (/\b(brochure|pdf|pamphlet|layout plan|floor plan|send details|share details)\b/.test(text)) {
+  if (
+    /\b(brochure|pdf|pamphlet|layout plan|floor plan|send details|share details|view brochure)\b/.test(text) ||
+    (/\b(bataiye|batao|dijiye|bhej do|bhejiye)\b/.test(text) &&
+      /\b(detail|details|saari|sabhi|pricing|rate|info)\b/.test(text)) ||
+    /\b(mujhe details|details chahiye|saari details)\b/.test(text)
+  ) {
     out.brochure_requested = true;
   }
   if (/\b(possession|ready to move|rtm|completion)\b/.test(text)) out.possession_asked = true;
   if (/\b(available|availability|units left|inventory)\b/.test(text)) out.availability_asked = true;
   if (/\b(urgent|asap|this month|next week|timeline|jaldi)\b/.test(text)) out.timeline_shared = true;
-  if (/\b(yes|ok|okay|sure|interested|sounds good|bhej do|please send|haan|ha|theek)\b/.test(text)) {
+  if (/\b(yes|ok|okay|sure|interested|sounds good|bhej do|please send|haan|ha|theek|ji)\b/.test(text)) {
     out.positive_engagement = true;
   }
-  if (text.length < 4 && !out.location_asked && !out.configuration_shared) out.weak_reply = true;
+  if (text.length < 4 && !out.location_asked && !out.configuration_shared && !out.callback_requested) {
+    out.weak_reply = true;
+  }
 
   return out;
 }
@@ -201,7 +195,6 @@ function scoreFromSignals(
   stage: string,
 ): number {
   let score = baseScore;
-  let blocked = false;
 
   if (signals.remove_requested || signals.spam_or_abuse) {
     return 0;
@@ -213,6 +206,7 @@ function scoreFromSignals(
   if (signals.visit_firm_schedule) score = Math.max(score, 75);
   if (signals.visit_soft_schedule) score = Math.max(score, 72);
   if (signals.price_asked) score += 15;
+  if (signals.investment_intent) score += 12;
   if (signals.budget_shared) score += 12;
   if (signals.configuration_shared) score += 10;
   if (signals.location_asked) score += 10;
@@ -221,6 +215,15 @@ function scoreFromSignals(
   if (signals.availability_asked) score += 10;
   if (signals.timeline_shared) score += 8;
   if (signals.positive_engagement) score += 5;
+
+  if (signals.price_asked && (signals.brochure_requested || signals.investment_intent)) {
+    score = Math.max(score, 80);
+  }
+  if (signals.callback_requested && (signals.price_asked || signals.brochure_requested)) {
+    score = Math.max(score, 85);
+  }
+  if (signals.callback_requested) score = Math.max(score, 75);
+  if (signals.investment_intent && signals.brochure_requested) score = Math.max(score, 82);
 
   if (stage === "site_visit_booked" || stage === "visit_scheduled") score = Math.max(score, 70);
   if (stage === "visit_push" || stage === "site_visit_requested") score = Math.max(score, 68);
@@ -259,7 +262,11 @@ function stageFromConversation(
   }
   if (signals.location_asked && stage === "contacted") stage = "qualified";
   if (signals.brochure_requested && stage === "new") stage = "contacted";
+  if (signals.investment_intent && ["contacted", "new"].includes(stage)) stage = "qualified";
   if (signals.price_asked && ["contacted", "qualified", "interested"].includes(stage)) {
+    stage = "qualified";
+  }
+  if (signals.callback_requested && ["contacted", "qualified", "interested"].includes(stage)) {
     stage = "qualified";
   }
   if (inboundCount >= 3 && ["contacted", "new"].includes(stage)) stage = "qualified";
@@ -271,6 +278,7 @@ export type MessageRow = {
   direction?: string | null;
   message_body?: string | null;
   created_at?: string | null;
+  sender_type?: string | null;
 };
 
 export function scoreLeadFromMessages(
@@ -291,8 +299,19 @@ export function scoreLeadFromMessages(
   const inboundBodies = inboundMsgs.map((m) => String(m.message_body ?? ""));
   const hasOutboundWelcome = outbound.some((m) => String(m.message_body ?? "").length > 40);
 
+  const visitStages = new Set([
+    "site_visit_booked",
+    "visit_scheduled",
+    "visit_push",
+    "visit_time_collected",
+    "visit_day_collected",
+    "site_visit_requested",
+  ]);
   let score = INITIAL_SCORE;
   let stage = String(existing?.stage ?? "new").toLowerCase();
+  if (inboundMsgs.length > 0 && visitStages.has(stage)) {
+    stage = "contacted";
+  }
   let blocked = false;
 
   for (const msg of inboundMsgs) {
@@ -316,6 +335,17 @@ export function scoreLeadFromMessages(
     score = scoreFromSignals(score, { positive_engagement: true }, stage);
   }
 
+  const allChat: MessageRow[] = [...inboundMsgs, ...outbound];
+  if (!blocked && hasFirmVisitScheduleInThread(allChat)) {
+    const threadSignals: Partial<LeadSignals> = {
+      visit_firm_schedule: true,
+      site_visit_requested: true,
+      positive_visit_reply: true,
+    };
+    score = scoreFromSignals(score, threadSignals, stage);
+    stage = stageFromConversation(stage, threadSignals, inboundMsgs.length, hasOutboundWelcome);
+  }
+
   const lastReply = inboundMsgs.length
     ? String(inboundMsgs[inboundMsgs.length - 1].created_at ?? "")
     : null;
@@ -324,7 +354,7 @@ export function scoreLeadFromMessages(
     score,
     status: statusFromScore(score, blocked),
     stage: normalizeDbStage(stage),
-    bhk_preference: extractBhkPreference(inboundBodies),
+     bhk_preference: extractBhkPreference(inboundBodies),
     location_preference: extractLocationPreference(inboundBodies),
     budget: extractBudget(inboundBodies),
     last_reply_at: lastReply || null,

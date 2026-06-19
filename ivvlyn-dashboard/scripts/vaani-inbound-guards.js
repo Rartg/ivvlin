@@ -87,16 +87,33 @@ function isRealCustomerFollowUp(messageBody) {
   return /\b(price|pricing|cost|rate|bhk|sq\s*ft|sqft|plot|shop|visit|call|brochure|budget|location)\b/i.test(s);
 }
 
+function welcomeAlreadySentInThread(threadNorm) {
+  const recent = extractRecentAssistantBodies(threadNorm, 4).join("\n").toLowerCase();
+  if (!recent) return false;
+  if (/\b(main vaani|sarthak singapore)\b/.test(recent)) return true;
+  if (/yeh lo brochure|drive\.google\.com|youtu\.be|welcome to sarthak/.test(recent)) return true;
+  if (/ssp ke active projects|kaunsa project|form receive ho gaya/.test(recent)) return true;
+  return false;
+}
+
+function shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount) {
+  const inbound = lead?.message_body || lead?.message || "";
+  if (!isMetaFormEchoMessage(inbound, lead)) return false;
+  if (isRealCustomerFollowUp(inbound)) return false;
+  return welcomeAlreadySentInThread(threadNorm);
+}
+
 function shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount) {
   const inbound = lead?.message_body || lead?.message || "";
   if (!isMetaFormEchoMessage(inbound, lead)) return false;
   if (isRealCustomerFollowUp(inbound)) return false;
+  if (shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount)) return false;
 
   const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
-  if (threadSaysOngoingConversation(threadNorm, threadMsgCount)) return true;
-  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || ""))) return true;
-  if (String(lead?.stage || "new").toLowerCase() !== "new") return true;
-  if (src.includes("meta_lead_form")) return true;
+  if (threadSaysOngoingConversation(threadNorm, threadMsgCount) && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || "")) && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (String(lead?.stage || "new").toLowerCase() !== "new" && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (src.includes("meta_lead_form") && !welcomeAlreadySentInThread(threadNorm)) return true;
   return false;
 }
 
@@ -240,6 +257,9 @@ function shouldSuppressOutboundReply(lead, threadNorm) {
 /** Apply meta-echo override + greeting/call guards (post-Claude safety net). */
 function applyInboundReplyGuards(text, lead, threadNorm, threadMsgCount) {
   let out = String(text || "").trim();
+  if (shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount)) {
+    return "";
+  }
   if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
     out = buildMetaFormEchoShortReply(lead);
   } else if (shouldOverrideWithInvestmentCrossSell(lead, threadNorm, out)) {
@@ -262,6 +282,8 @@ module.exports = {
   isRealCustomerFollowUp,
   shouldOverrideWithMetaFormEchoReply,
   buildMetaFormEchoShortReply,
+  welcomeAlreadySentInThread,
+  shouldSuppressMetaFormEchoAfterWelcome,
   looksLikeVaaniIntroOpen,
   stripRepeatedHiOpener,
   enforceCallIntentReply,

@@ -1,4 +1,4 @@
-import { hasFirmVisitSchedule } from "@/lib/leads/score-from-messages";
+import { hasFirmVisitScheduleInThread } from "@/lib/leads/visit-signals";
 import {
   parseProjectFromChat,
   parseVisitScheduleFromChat,
@@ -36,12 +36,7 @@ export type InferredSiteVisitRow = {
 };
 
 function chatHasFirmBookedSlot(chat: ChatLine[]): boolean {
-  for (const m of chat) {
-    const isLead = m.direction === "inbound" || m.sender_type === "lead";
-    if (!isLead) continue;
-    if (hasFirmVisitSchedule(String(m.message_body ?? ""))) return true;
-  }
-  return false;
+  return hasFirmVisitScheduleInThread(chat);
 }
 
 /** Only infer when stage is booked in CRM or customer gave a firm day+time (not soft “ek-do din”). */

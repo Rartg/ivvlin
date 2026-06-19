@@ -278,6 +278,7 @@ export default function ConversationThread({
     if (leadUuid) {
       const appendMessageRow = (row: N8nMessageRow) => {
         const tm = n8nMessageToThreadMessage(row, 0);
+        if (!tm) return;
         setLocalMessages((prev) => {
           if (prev.some((m) => m.id === tm.id)) return prev;
           const dupe = prev.some(

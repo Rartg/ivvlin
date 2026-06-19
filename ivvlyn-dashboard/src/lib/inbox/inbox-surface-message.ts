@@ -45,6 +45,18 @@ function msgTime(row: N8nMessageRow): number {
   return new Date(row.created_at || 0).getTime();
 }
 
+/** Placeholder inbound, leaked Claude planning text, etc. — not for inbox preview/sort. */
+export function isInboxNoiseMessage(body: string): boolean {
+  const t = String(body ?? "").trim();
+  if (!t || t === "..." || t === "…") return true;
+  const low = t.toLowerCase();
+  if (/latest inbound message is missing/i.test(low)) return true;
+  if (/could you please provide the latest (customer |inbound )?message/i.test(t)) return true;
+  if (/return only message/i.test(low) && /write an authentic/i.test(low)) return true;
+  if (/output contract|internal monologue|your entire reply must be only/i.test(low)) return true;
+  return false;
+}
+
 /**
  * Pick inbox preview + timestamp. Duplicate CTWA taps on an existing lead must not
  * bump the thread to "today" or the top of the list — use the last meaningful message.
@@ -56,15 +68,17 @@ export function pickInboxSurfaceFromMessages(
   if (!rows.length) return null;
 
   const sorted = [...rows].sort((a, b) => msgTime(b) - msgTime(a));
-  const latest = sorted[0];
+  const meaningful = sorted.filter((m) => !isInboxNoiseMessage(String(m.message_body ?? "")));
+  if (!meaningful.length) return null;
+
+  const latest = meaningful[0]!;
   const latestBody = String(latest.message_body ?? "").trim();
-  if (!latestBody) return null;
 
   const leadIsFromPriorDay = !isSameIstDay(leadCreatedAt, new Date().toISOString());
   const latestIsCtwa = isCtwaPrefillMessage(latestBody);
 
   if (leadIsFromPriorDay && latestIsCtwa) {
-    for (const m of sorted.slice(1)) {
+    for (const m of meaningful.slice(1)) {
       const body = String(m.message_body ?? "").trim();
       if (!body) continue;
       if (!isCtwaPrefillMessage(body) || normMsg(body) !== normMsg(latestBody)) {

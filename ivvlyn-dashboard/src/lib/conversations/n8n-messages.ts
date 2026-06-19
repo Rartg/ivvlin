@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { Channel } from "@/lib/types";
-import { pickInboxSurfaceFromMessages } from "@/lib/inbox/inbox-surface-message";
+import { isInboxNoiseMessage, pickInboxSurfaceFromMessages } from "@/lib/inbox/inbox-surface-message";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,7 +40,7 @@ export function messageSenderLabel(
   return null;
 }
 
-export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): ThreadMessage {
+export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): ThreadMessage | null {
   const dir = String(row.direction || "").toLowerCase();
   const direction: "inbound" | "outbound" =
     dir === "outbound" || dir === "out" ? "outbound" : "inbound";
@@ -50,6 +50,7 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
     (st === "vaani_ai" || st === "automated" || st === "interakt_bot" || st === "chatbot" || st === "bot");
   const created = row.created_at || new Date().toISOString();
   const body = String(row.message_body || "").trim();
+  if (isInboxNoiseMessage(body)) return null;
   const id = row.id
     ? String(row.id)
     : `n8n-msg-${created}-${idx}-${body.slice(0, 12)}`;
@@ -66,6 +67,8 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
   };
 }
 
+const THREAD_MESSAGE_LIMIT = 300;
+
 /** Fetch WhatsApp rows n8n wrote to `messages` for any lead key (text lead_id or uuid id). */
 export async function fetchN8nMessagesForLeadKeys(
   svc: SupabaseClient,
@@ -77,10 +80,11 @@ export async function fetchN8nMessagesForLeadKeys(
     .from("messages")
     .select("id, lead_id, message_body, direction, created_at, sender_type, channel")
     .in("lead_id", keys)
-    .order("created_at", { ascending: true })
-    .limit(250);
+    .order("created_at", { ascending: false })
+    .limit(THREAD_MESSAGE_LIMIT);
   if (error) return [];
-  return (data ?? []) as N8nMessageRow[];
+  const rows = (data ?? []) as N8nMessageRow[];
+  return rows.reverse();
 }
 
 export type LatestN8nPreview = { preview: string; created_at: string };

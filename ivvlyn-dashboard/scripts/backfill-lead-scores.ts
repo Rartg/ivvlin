@@ -11,8 +11,8 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { hasFirmVisitSchedule, scoreLeadFromMessages } from "../src/lib/leads/score-from-messages";
-import { parseVisitScheduleFromChat } from "../src/lib/site-visits/parse-visit-from-chat";
+import { hasFirmVisitScheduleInThread, scoreLeadFromMessages } from "../src/lib/leads/score-from-messages";
+import { parseProjectFromChat, parseVisitScheduleFromChat } from "../src/lib/site-visits/parse-visit-from-chat";
 import { temperatureFromScore } from "../src/lib/leads/temperature";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -126,9 +126,15 @@ async function main() {
     }
 
     const visitStage = String(scored.stage ?? "").toLowerCase();
-    const firmInChat = inbound.some((m) => hasFirmVisitSchedule(String(m.message_body ?? "")));
+    const allChat = (msgs ?? []).map((m) => ({
+      message_body: String(m.message_body ?? ""),
+      created_at: m.created_at ?? undefined,
+      direction: String(m.direction ?? ""),
+      sender_type: String(m.direction ?? "").toLowerCase() === "inbound" ? "lead" : "vaani_ai",
+    }));
+    const firmInChat = hasFirmVisitScheduleInThread(allChat);
     const needsVisit =
-      visitStage === "site_visit_booked" && firmInChat;
+      (visitStage === "site_visit_booked" || visitStage === "visit_push") && firmInChat;
 
     if (needsVisit) {
       const { data: existingVisits } = await db
@@ -146,7 +152,12 @@ async function main() {
         }));
         const scheduled = parseVisitScheduleFromChat(chat, String(lead.created_at ?? ""));
         if (scheduled) {
-          const projectName = String((lead as { primary_project_name?: string }).primary_project_name ?? "Singapore Miracle");
+          const parsedProject = parseProjectFromChat(chat);
+          const primaryProject = String((lead as { primary_project_name?: string }).primary_project_name ?? "").trim();
+          const projectName =
+            (primaryProject && primaryProject.toLowerCase() !== "yes" ? primaryProject : "") ||
+            (parsedProject && parsedProject.toLowerCase() !== "yes" ? parsedProject : "") ||
+            "Singapore Miracle";
           console.log(`  + site_visit ${scheduled.toISOString()} · ${projectName}`);
           if (!dryRun) {
             const { error: vErr } = await db.from("site_visits").insert({

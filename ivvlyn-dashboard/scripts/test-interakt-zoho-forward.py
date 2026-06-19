@@ -144,33 +144,14 @@ def simulate_ctwa_gate(parsed: dict, *, has_lead: bool, vaani_managed: bool) -> 
     return "silent"
 
 
-def zoho_forward_body(webhook_json: dict) -> dict:
+def zoho_forward_body(webhook_json: dict) -> dict | str:
+    """v5: preserve raw body for Interakt-Signature — do not mutate JSON."""
     body = webhook_json.get("body")
+    if isinstance(body, str) and body.strip():
+        return body
     if body is not None and body != "":
-        if isinstance(body, str):
-            try:
-                body = json.loads(body)
-            except json.JSONDecodeError:
-                body = {"payload": body}
-    else:
-        body = webhook_json
-
-    parsed = simulate_parse(webhook_json)
-    text = parsed.get("text") or ""
-    ad = parsed.get("ad_project") or ""
-    project = ""
-    if "#miracle" in text.lower() or "miracle" in ad.lower():
-        project = "Singapore Miracle"
-    elif "#marina" in text.lower() or "marina" in ad.lower():
-        project = "Singapore Marina"
-    elif "#onestreet" in text.lower() or "one street" in ad.lower():
-        project = "Singapore One Street"
-    if project and isinstance(body, dict):
-        body = dict(body)
-        body["project"] = project
-        body["property_interest"] = project
-        body["primary_project_name"] = project
-    return body
+        return body
+    return webhook_json
 
 
 def main() -> None:
@@ -208,7 +189,11 @@ def main() -> None:
     # Demo: Zoho gets Interakt body + ivvlyn project enrichment for CTWA
     wh_input = {"body": DEMO_CTWA_PAYLOAD}
     forwarded = zoho_forward_body(wh_input)
-    assert forwarded.get("primary_project_name") == "Singapore Marina" or forwarded.get("project") == "Singapore Marina"
+    assert isinstance(forwarded, (dict, str))
+    if isinstance(forwarded, dict):
+        assert forwarded.get("type") == "message_received"
+    else:
+        assert "message_received" in forwarded
 
     # Demo: CTWA message → Vaani lead_capture
     parsed_ctwa = simulate_parse(wh_input)

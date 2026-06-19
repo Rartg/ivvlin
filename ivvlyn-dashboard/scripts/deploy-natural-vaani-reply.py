@@ -58,6 +58,16 @@ def _patch_intro_video_interakt(w: dict) -> dict:
     return mod.patch_intro_video_interakt(w)
 
 
+def _patch_persist_budget_enrich(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_persist_budget_enrich.py"
+    spec = importlib.util.spec_from_file_location("patch_persist_budget_enrich", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_persist_budget_enrich.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_persist_budget_enrich(w)
+
+
 def _patch_followup_whatsapp_only(w: dict) -> dict:
     """Follow-up: WhatsApp + Email only; email step also sends WA nudge."""
     path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
@@ -672,10 +682,12 @@ def patch_welcome_salutation_prompt(w: dict) -> None:
 def patch_budget_matcher_project_list(w: dict) -> None:
     """
     Fetch Projects returns one n8n item per row; .first().json is a single object, not an array.
-    Empty projectList broke brochure URLs on first-touch welcome.
+    Meta lead forms: resolve project from form_id before field heuristics.
     """
-    marker = "[ivvlyn] budget matcher ctwa video v2"
-    js = r"""const lead = $('Normalize Lead Data').item.json;
+    marker = "[ivvlyn] budget matcher ctwa video v6 meta-no-marina-fallback"
+    meta_js = (ROOT / "scripts" / "meta_form_project_map.js").read_text(encoding="utf-8")
+    js = meta_js + r"""
+const lead = $('Normalize Lead Data').item.json;
 const fetched = $('Fetch Projects - Supabase').all().map((i) => i.json).filter((p) => p && (p.name || p.id));
 const projectList = fetched.length
   ? fetched
@@ -712,6 +724,14 @@ function videoUrl(p) {
 
 function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
 
+function isGarbageProjectHint(s) {
+  const t = norm(s);
+  if (!t || t.length < 2) return true;
+  if (/^(yes|no|true|false|y|n|ok|okay|na|n\/a|none|shop|shops|flat|flats|showroom|showrooms|commercial|office|offices|retail|indore|city)$/.test(t)) return true;
+  return false;
+}
+function safeField(v) { return isGarbageProjectHint(v) ? '' : String(v || '').trim(); }
+
 function rawLeadMessage() {
   return String(lead.message || lead.message_body || lead.message_text || '').trim();
 }
@@ -722,6 +742,8 @@ const BROCHURE_FALLBACK = {
   'singapore-miracle': 'https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing',
   'oracle-city': 'https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing',
   'the-grand-virasat': 'https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing',
+  'the-grand-riyasat': 'https://drive.google.com/file/d/10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI/view',
+  'king-estate-maharaja': 'https://drive.google.com/file/d/1SRzOvboNKWzffp4hXt4gwPgC8s3nYqRJ/view',
   '18th-avenue': 'https://lljcjhustpnrnozrlazd.supabase.co/storage/v1/object/public/brochures/18thAvenue%20Bro.pdf',
 };
 
@@ -734,11 +756,13 @@ const VIDEO_FALLBACK = {
 };
 
 const PROJECT_HINTS = [
-  [/miracle/i, 'singapore-miracle'],
+  [/navlakha|singapore\\s*miracle|\\bmiracle\\b/i, 'singapore-miracle'],
   [/oracle\\s*city|singapore\\s*oracle/i, 'oracle-city'],
   [/grand\\s*virasat|virasat/i, 'the-grand-virasat'],
+  [/grand\\s*riyasat|riyasat\\s*mahal|\\briyasat\\b/i, 'the-grand-riyasat'],
+  [/king\\s*estate|maharaja/i, 'king-estate-maharaja'],
   [/one\\s*street|onestreet/i, 'singapore-one-street'],
-  [/marina/i, 'singapore-marina'],
+  [/singapore\\s*marina|\\bmarina\\b/i, 'singapore-marina'],
   [/luxuria/i, 'luxuria'],
   [/18th\\s*avenue|18\\s*avenue/i, '18th-avenue'],
 ];
@@ -760,7 +784,10 @@ function slugFromCtwa(msg) {
     if (map[tag]) return map[tag];
   }
   const ctwa = m.match(/interested in\\s+([^,#.\\n]+)/i);
-  if (ctwa) return norm(ctwa[1]);
+  if (ctwa) {
+    const chunk = norm(ctwa[1]);
+    if (!isGarbageProjectHint(chunk)) return chunk;
+  }
   return '';
 }
 
@@ -782,15 +809,38 @@ function projectBySlug(slug) {
 const budgetText = lead.budget || '';
 const budgetCr = parseBudgetCrores(budgetText);
 const leadMsgRaw = rawLeadMessage();
-const adProject = lead.ad_project || lead.project || lead.project_interest || lead.primary_project_name || '';
-const interestHay = norm([leadMsgRaw, lead.message, lead.project, lead.project_interest, adProject, lead.property_interest].filter(Boolean).join(' '));
+const adProject = safeField(lead.ad_project) || safeField(lead.project) || safeField(lead.project_interest) || safeField(lead.primary_project_name) || '';
+const interestHay = norm([leadMsgRaw, lead.message, safeField(lead.project), safeField(lead.project_interest), adProject, safeField(lead.property_interest)].filter(Boolean).join(' '));
 const isCommercial = /\b(commercial|showroom|shop|office|retail)\b/.test(interestHay);
+const hasNavlakhaShops = /navlakha/.test(interestHay) && /\b(shop|shops|commercial)\b/.test(interestHay);
+const isMetaLeadForm = String(lead.source || lead.primary_source || '').toLowerCase().includes('meta_lead_form');
 
 let primaryProject = null;
 let alternateProject = null;
 let projectMatch = 'none';
 
+const metaFormId = String(
+  lead.form_id || lead.extra?.form_id || lead.extra?.meta_form_id || ''
+).trim();
+const metaSlugFromForm = metaResolveProjectSlugFromFormId(metaFormId);
+if (metaSlugFromForm) {
+  primaryProject = projectBySlug(metaSlugFromForm);
+}
+if (!primaryProject && metaFormId) {
+  const mapped = metaFormMapEntry(metaFormId);
+  if (mapped && mapped.display) {
+    const ap = norm(mapped.display);
+    primaryProject = projectList.find((p) => {
+      const pn = norm(p.name);
+      const pd = norm(p.display_name);
+      return pn.includes(ap) || pd.includes(ap) || ap.includes(pn) || ap.includes(pd);
+    });
+    if (!primaryProject && mapped.slug) primaryProject = projectBySlug(mapped.slug);
+  }
+}
+
 if (projectList.length > 0) {
+  if (!primaryProject) {
   const ctwaPhrase = slugFromCtwa(leadMsgRaw);
   if (ctwaPhrase) {
     if (ctwaPhrase.includes(' ')) {
@@ -803,13 +853,14 @@ if (projectList.length > 0) {
       primaryProject = projectBySlug(ctwaPhrase);
     }
   }
-  if (adProject) {
+  if (!primaryProject && adProject) {
     const ap = norm(adProject);
     primaryProject = projectList.find((p) => {
       const pn = norm(p.name);
       const pd = norm(p.display_name);
       return pn.includes(ap) || pd.includes(ap) || ap.includes(pn) || ap.includes(pd);
     });
+  }
   }
   if (!primaryProject && interestHay) {
     for (const [re, slug] of PROJECT_HINTS) {
@@ -826,11 +877,20 @@ if (projectList.length > 0) {
       });
     }
   }
+  if (!primaryProject && hasNavlakhaShops) {
+    primaryProject = projectBySlug('singapore-miracle');
+  }
   if (!primaryProject && isCommercial) {
     primaryProject = projectList.find((p) => /one\s*street/.test(norm(p.name + ' ' + p.display_name)));
   }
-  if (!primaryProject) {
-    primaryProject = projectList.find((p) => p.is_primary) || projectList[0];
+  const hasProjectSignal = PROJECT_HINTS.some(([re]) => re.test(interestHay)) || !!slugFromCtwa(leadMsgRaw) || hasNavlakhaShops;
+  const isBrokerLead = metaIsBrokerFormId(metaFormId)
+    || String(lead.form_kind || lead.extra?.form_kind || '').toLowerCase() === 'brokers'
+    || metaSlugFromForm === 'brokers-form';
+  if (!primaryProject && !metaFormId && !hasProjectSignal && !isBrokerLead) {
+    if (!isMetaLeadForm) {
+      primaryProject = projectList.find((p) => p.is_primary) || projectList[0];
+    }
   }
 
   if (budgetCr && primaryProject) {
@@ -851,10 +911,18 @@ if (projectList.length > 0) {
   }
 }
 
-const primaryName = primaryProject?.display_name || primaryProject?.name || '';
+const mappedFormEntry = metaFormMapEntry(metaFormId);
+const primaryName = primaryProject?.display_name || primaryProject?.name
+  || (mappedFormEntry?.display && !mappedFormEntry?.slug ? mappedFormEntry.display : '')
+  || safeField(lead.primary_project_name) || '';
 const primaryLocation = String(primaryProject?.location_text || '').trim();
 const primarySpName = String(primaryProject?.salesperson_name || '').trim();
-const primarySpPhone = String(primaryProject?.salesperson_phone || '').replace(/\\D/g, '');
+let primarySpPhone = String(primaryProject?.salesperson_phone || '').replace(/\\D/g, '');
+if (!primarySpPhone) primarySpPhone = metaGeneralSalesPhone();
+const formKind = String(lead.form_kind || lead.extra?.form_kind || '').toLowerCase()
+  || (metaIsBrokerFormId(metaFormId) || String(primaryProject?.name || '').toLowerCase() === 'brokers-form' ? 'brokers' : '');
+const brokerLead = formKind === 'brokers' || metaIsBrokerFormId(metaFormId);
+const metaProjectUnresolved = isMetaLeadForm && !brokerLead && !primaryProject;
 let primaryBrochure = brochureUrl(primaryProject);
 const primarySlug = String(primaryProject?.name || '').trim().toLowerCase();
 if (!primaryBrochure && primarySlug && BROCHURE_FALLBACK[primarySlug]) {
@@ -881,7 +949,12 @@ return [{json:{
   primary_salesperson_phone: primarySpPhone,
   alternate_project_name: alternateProject?.name || '',
   alternate_brochure_url: brochureUrl(alternateProject),
-  price_range_display: primaryProject?.price_range_display || ''
+  price_range_display: primaryProject?.price_range_display || '',
+  form_kind: formKind,
+  project_slug: primarySlug || metaSlugFromForm || String(lead.project_slug || lead.extra?.project_slug || '').trim(),
+  is_broker_lead: brokerLead,
+  meta_project_unresolved: metaProjectUnresolved,
+  meta_form_id: metaFormId || '',
 }}];"""
     for n in w.get("nodes", []):
         if n.get("name") != "Budget Matcher":
@@ -1333,6 +1406,34 @@ def _patch_normalize_city_field(c: str) -> str:
     )
 
 
+def _patch_normalize_form_id(c: str) -> str:
+    form_marker = "[ivvlyn] meta form_id passthrough"
+    if form_marker in c:
+        return c
+    if "form_id:" in c and "meta form_id" in c:
+        return c
+    needle = "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),"
+    if needle in c:
+        return c.replace(
+            needle,
+            "      property_interest: clean(item.property_interest || body.property_interest || project || item.ad_project || item.primary_project_name || ''),\n"
+            f"      // {form_marker}\n"
+            "      form_id: clean(item.form_id || body.form_id || body.extra?.form_id || ''),\n"
+            "      form_kind: clean(item.form_kind || body.form_kind || body.extra?.form_kind || ''),\n"
+            "      project_slug: clean(item.project_slug || body.project_slug || body.extra?.project_slug || ''),",
+            1,
+        )
+    return c.replace(
+        "      message,\n",
+        "      message,\n"
+        f"      // {form_marker}\n"
+        "      form_id: clean(item.form_id || body.form_id || body.extra?.form_id || ''),\n"
+        "      form_kind: clean(item.form_kind || body.form_kind || body.extra?.form_kind || ''),\n"
+        "      project_slug: clean(item.project_slug || body.project_slug || body.extra?.project_slug || ''),\n",
+        1,
+    )
+
+
 def patch_normalize_lead_data_context(w: dict) -> None:
     """
     Ensure Normalize Lead Data reads demo/meta webhook fields for name/project/budget so
@@ -1356,7 +1457,7 @@ def patch_normalize_lead_data_context(w: dict) -> None:
                     "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
                     1,
                 )
-            n["parameters"]["jsCode"] = _patch_normalize_city_field(c)
+            n["parameters"]["jsCode"] = _patch_normalize_form_id(_patch_normalize_city_field(c))
             return
         if "const name = clean(" in c:
             c = c.replace(
@@ -1418,7 +1519,7 @@ def patch_normalize_lead_data_context(w: dict) -> None:
                 "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
                 1,
             )
-        n["parameters"]["jsCode"] = _patch_normalize_city_field(c)
+        n["parameters"]["jsCode"] = _patch_normalize_form_id(_patch_normalize_city_field(c))
         return
     raise SystemExit("Normalize Lead Data node not found for context patch")
     if not pls_done:
@@ -1587,6 +1688,7 @@ def main() -> None:
     patch_send_brochure_node(w)
     patch_welcome_salutation_prompt(w)
     patch_budget_matcher_project_list(w)
+    w = _patch_persist_budget_enrich(w)
     patch_claude_api_generate_message_node(w)
     patch_fetch_projects_client_id(w)
     patch_brochure_on_error(w)

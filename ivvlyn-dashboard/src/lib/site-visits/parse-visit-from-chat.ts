@@ -72,7 +72,7 @@ function parseHourMinute(text: string): { hour: number; minute: number } | null 
   if (baje) {
     let hour = Number(baje[1]);
     const minute = baje[2] ? Number(baje[2]) : 0;
-    const afternoon = /\b(din\s*me|dopahar|afternoon|shaam|sham|evening)\b/.test(t);
+    const afternoon = /\b(din\s*me|dopahar|दोपहर|afternoon|shaam|sham|evening)\b/.test(t);
     const morning = /\b(subah|morning)\b/.test(t);
     if (afternoon && hour >= 1 && hour <= 11) hour += 12;
     if (!morning && !afternoon && hour >= 1 && hour <= 7) hour += 12;
@@ -86,6 +86,9 @@ function parseHourMinute(text: string): { hour: number; minute: number } | null 
     if (clock[3] === "am" && hour === 12) hour = 0;
     return { hour, minute };
   }
+  if (/\b(dopahar|दोपहर|afternoon)\b/.test(t)) return { hour: 14, minute: 0 };
+  if (/\b(subah|morning)\b/.test(t)) return { hour: 10, minute: 0 };
+  if (/\b(shaam|sham|evening)\b/.test(t)) return { hour: 17, minute: 0 };
   return null;
 }
 
@@ -132,11 +135,82 @@ function parseScheduleFromMessageBody(body: string, anchorIso: string): Date | n
   return new Date(istWallClockToUtcIso(year, month, day, hour24, minute));
 }
 
+/** Merge day + daypart/time from separate lead turns and Vaani confirmations. */
+function parseConversationalVisitSlot(messages: ChatLine[], referenceIso?: string): Date | null {
+  const ordered = [...messages].sort(
+    (a, b) => new Date(a.created_at ?? 0).getTime() - new Date(b.created_at ?? 0).getTime(),
+  );
+
+  for (const m of [...ordered].reverse()) {
+    const body = String(m.message_body ?? "");
+    const isBot = m.direction === "outbound" || m.sender_type === "vaani_ai";
+    if (!isBot) continue;
+    if (!/\b(confirm|confirmed|fixed|booked|bilkul|receive karenge|ho jayega|ho gaya|milenge|meet karenge)\b/i.test(body)) {
+      continue;
+    }
+    if (/\?\s*$/.test(body.trim())) continue;
+    if (/\b(kab free|prefer karoge|fix kar lete hain|confirm kar lete hain|weekday ya weekend)\b/i.test(body)) {
+      continue;
+    }
+    const anchor = m.created_at ?? referenceIso;
+    if (!anchor) continue;
+    const slot = parseScheduleFromMessageBody(body, anchor);
+    if (slot) return slot;
+  }
+
+  const recent = ordered.slice(-14);
+  const leadMsgs = recent.filter((m) => m.direction === "inbound" || m.sender_type === "lead");
+  let dayBody = "";
+  let timeBody = "";
+  let anchorIso = referenceIso;
+
+  for (const m of leadMsgs) {
+    const body = String(m.message_body ?? "").trim();
+    if (!body) continue;
+    const low = body.toLowerCase();
+    if (parseDayOfWeek(body) || /\b(tomorrow|today|kal|parso|weekend)\b/i.test(low)) {
+      dayBody = dayBody ? `${dayBody} ${body}` : body;
+      anchorIso = m.created_at ?? anchorIso;
+    }
+    if (
+      /\b(dopahar|दोपहर|afternoon|subah|morning|shaam|sham|evening|\d{1,2}\s*(?:am|pm|baje))\b/i.test(
+        low,
+      )
+    ) {
+      timeBody = body;
+      anchorIso = m.created_at ?? anchorIso;
+    }
+  }
+
+  if (dayBody && timeBody) {
+    const slot = parseScheduleFromMessageBody(`${dayBody} ${timeBody}`, anchorIso ?? referenceIso ?? new Date().toISOString());
+    if (slot) return slot;
+  }
+  if (dayBody && /\b(dopahar|दोपहर|afternoon|subah|morning)\b/i.test(dayBody)) {
+    const slot = parseScheduleFromMessageBody(dayBody, anchorIso ?? referenceIso ?? new Date().toISOString());
+    if (slot) return slot;
+  }
+
+  const combined = leadMsgs.map((m) => String(m.message_body ?? "")).join(" ");
+  if (combined.trim()) {
+    const slot = parseScheduleFromMessageBody(
+      combined,
+      leadMsgs[leadMsgs.length - 1]?.created_at ?? referenceIso ?? new Date().toISOString(),
+    );
+    if (slot) return slot;
+  }
+
+  return null;
+}
+
 /** Prefer lead-confirmed slot, then inbound request, then any mention. */
 export function parseVisitScheduleFromChat(
   messages: ChatLine[],
   referenceIso?: string,
 ): Date | null {
+  const conversational = parseConversationalVisitSlot(messages, referenceIso);
+  if (conversational) return conversational;
+
   const ref = referenceIso ? new Date(referenceIso) : new Date();
   if (Number.isNaN(ref.getTime())) return null;
 

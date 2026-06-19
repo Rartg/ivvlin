@@ -25,7 +25,7 @@ MATCH_PROJECT_JS = _sp_mod.MATCH_PROJECT_JS
 
 MARKER = "[ivvlyn] ctwa production v1"
 EMAIL_MARKER = "[ivvlyn] email comparison fix v1"
-REPLY_SP_MARKER = "[ivvlyn] enrich reply salesperson v1"
+REPLY_SP_MARKER = "[ivvlyn] enrich reply salesperson v2"
 
 EMAIL_COMPARISON_JSON_BODY = (
     "={{ JSON.stringify((() => {"
@@ -56,6 +56,38 @@ ENRICH_REPLY_SP_JS = f"""// {REPLY_SP_MARKER}
 function cleanUrl(u) {{
   return String(u || '').replace(/[\\r\\n\\t]+/g, '').trim();
 }}
+function cleanPhone(v) {{
+  const d = String(v || '').replace(/\\D/g, '');
+  if (!d) return '';
+  if (d.length === 10) return '91' + d;
+  return d;
+}}
+async function fetchThreadHay(lead) {{
+  const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
+  const key = String($env.SUPABASE_SERVICE_KEY || '');
+  if (!supabaseUrl || !key) return '';
+  const idKey = String(lead.id || '').trim();
+  const textKey = String(lead.lead_id || '').trim();
+  const keys = [...new Set([idKey, textKey].filter(Boolean))];
+  if (!keys.length) return '';
+  const hdr = {{ apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json' }};
+  const parts = [];
+  for (const k of keys) {{
+    try {{
+      const rows = await this.helpers.httpRequest({{
+        method: 'GET',
+        url: supabaseUrl + '/rest/v1/messages?lead_id=eq.' + encodeURIComponent(k) + '&select=message_body,direction,created_at&order=created_at.asc&limit=80',
+        headers: hdr,
+        json: true,
+      }});
+      for (const row of (Array.isArray(rows) ? rows : [])) {{
+        const text = String(row.message_body || '').trim();
+        if (text) parts.push(text);
+      }}
+    }} catch (e) {{}}
+  }}
+  return parts.join(' ');
+}}
 const lead = $('Rule-Based Scoring Engine').first().json || {{}};
 const clientId = String(lead.client_id || $env.SSP_CLIENT_ID || '').trim();
 let list = [];
@@ -73,15 +105,17 @@ if (clientId) {{
     list = Array.isArray(rows) ? rows : [];
   }} catch (e) {{ list = []; }}
 }}
+const threadHay = await fetchThreadHay.call(this, lead);
 const leadForMatch = {{
   ...lead,
   message: lead.message || lead.message_body || '',
+  thread_hay: threadHay,
 }};
 const matched = matchProject(list, leadForMatch);
 const spName = String(matched?.salesperson_name || '').trim();
 const spPhone = cleanPhone(matched?.salesperson_phone || '');
 const projName = String(
-  lead.primary_project_name || lead.property_interest || lead.ad_project || matched?.display_name || matched?.name || ''
+  matched?.display_name || matched?.name || safeField(lead.primary_project_name) || safeField(lead.property_interest) || safeField(lead.ad_project) || ''
 ).trim();
 return [{{ json: {{
   ...lead,

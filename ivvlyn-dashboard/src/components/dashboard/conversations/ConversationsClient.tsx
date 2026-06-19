@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { compareInboxItems } from "@/lib/inbox/inbox-surface-message";
+import { compareInboxItems, isInboxNoiseMessage } from "@/lib/inbox/inbox-surface-message";
 import { fetchLatestN8nPreviewsByLeadUuid, n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
@@ -214,10 +214,7 @@ export default function ConversationsClient({
     void fetchThread(initialActiveLeadId)
       .then((msgs) => {
         if (cancelled) return;
-        setThreadByLead((prev) => {
-          if (prev[initialActiveLeadId]?.length) return prev;
-          return { ...prev, [initialActiveLeadId]: msgs };
-        });
+        setThreadByLead((prev) => ({ ...prev, [initialActiveLeadId]: msgs }));
       })
       .finally(() => {
         if (!cancelled) setLoadingThread(false);
@@ -345,11 +342,14 @@ export default function ConversationsClient({
         (payload) => {
           const row = payload.new as N8nMessageRow;
           const leadUuid = String(row.lead_id ?? "").trim();
-          const preview = inboxPreviewText(String(row.message_body ?? ""));
+          const body = String(row.message_body ?? "").trim();
+          if (!leadUuid || isInboxNoiseMessage(body)) return;
+          const preview = inboxPreviewText(body);
           const created_at = row.created_at ?? new Date().toISOString();
-          if (!leadUuid || !preview) return;
+          if (!preview) return;
 
           const tm = n8nMessageToThreadMessage(row, 0);
+          if (!tm) return;
 
           setListItems((prev) => {
             const idx = prev.findIndex((i) => i.lead_uuid === leadUuid);
@@ -488,8 +488,6 @@ export default function ConversationsClient({
     setShowMobileThread(true);
     setShowMobileTeamPanel(false);
     router.replace(buildConversationsPath(leadId, queueFilter));
-
-    if (threadByLead[leadId]?.length) return;
 
     if (clientId === "demo-client") {
       setThreadByLead((prev) => ({

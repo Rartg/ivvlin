@@ -8,65 +8,12 @@ import sys
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] salesperson from supabase v1"
+MARKER = "[ivvlyn] salesperson from supabase v2"
 
-MATCH_PROJECT_JS = r"""
-function norm(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-function matchProject(list, lead) {
-  const rawMsg = String(lead.message || lead.message_body || '').trim();
-  const hash = rawMsg.toLowerCase().match(/#([a-z0-9_-]+)/);
-  if (hash) {
-    const tag = hash[1].replace(/[^a-z0-9]/g, '');
-    const map = {
-      miracle: 'singapore-miracle',
-      marina: 'singapore-marina',
-      onestreet: 'singapore-one-street',
-      grandvirasat: 'the-grand-virasat',
-      virasat: 'the-grand-virasat',
-      oraclecity: 'oracle-city',
-      luxuria: 'luxuria',
-    };
-    if (map[tag]) {
-      const p = list.find((x) => norm(x.name) === map[tag]);
-      if (p) return p;
-    }
-  }
-  const hay = norm([
-    lead.primary_project_name,
-    lead.ad_project,
-    lead.property_interest,
-    lead.project,
-    lead.message,
-    lead.message_body,
-  ].filter(Boolean).join(' '));
-  if (!list.length) return null;
-  if (hay) {
-    const hit = list.find((p) => {
-      if (!p) return false;
-      const pn = norm(p.name);
-      const pd = norm(p.display_name);
-      return hay.includes(pd) || hay.includes(pn) || pd.includes(hay) || pn.includes(hay)
-        || (pd && hay.includes(pd.split(' ').slice(-2).join(' ')));
-    });
-    if (hit) return hit;
-    const hints = [
-      [/miracle/i, 'singapore-miracle'],
-      [/grand\s*virasat|virasat/i, 'the-grand-virasat'],
-      [/one\s*street|onestreet/i, 'singapore-one-street'],
-      [/marina/i, 'singapore-marina'],
-      [/luxuria/i, 'luxuria'],
-      [/oracle/i, 'oracle-city'],
-    ];
-    for (const [re, slug] of hints) {
-      if (!re.test(hay)) continue;
-      const p = list.find((x) => norm(x.name) === slug);
-      if (p) return p;
-    }
-  }
-  return list.find((p) => p && p.is_primary) || list[0] || null;
-}
+_root = Path(__file__).resolve().parent
+_pm_src = (_root / "project-match.js").read_text(encoding="utf-8")
+MATCH_PROJECT_JS = _pm_src.split("if (typeof module")[0].rstrip() + "\n"
+MATCH_PROJECT_JS += r"""
 function cleanPhone(v) {
   const d = String(v || '').replace(/\D/g, '');
   if (!d) return '';
@@ -89,7 +36,7 @@ const matched = matchProject(list, lead);
 const cleanUrl = (u) => String(u || '').replace(/[\\r\\n\\t]+/g, '').trim();
 const fromProj = matched && matched.brochure_url ? cleanUrl(matched.brochure_url) : '';
 const fromVideo = matched && matched.video_url ? cleanUrl(matched.video_url) : '';
-const projName = (matched && (matched.display_name || matched.name)) || lead.primary_project_name || '';
+const projName = (matched && (matched.display_name || matched.name)) || safeField(lead.primary_project_name) || '';
 let clientName = '';
 let clientPhone = '';
 try {{

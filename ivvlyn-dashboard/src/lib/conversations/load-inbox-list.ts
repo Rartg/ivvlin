@@ -9,7 +9,7 @@ import {
   type ConversationRowInput,
 } from "@/lib/conversations/thread-map";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { compareInboxItems, isCtwaPrefillMessage, resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
+import { compareInboxItems, resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
 
 export type InboxListItem = {
   lead_id: string;

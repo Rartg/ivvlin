@@ -62,16 +62,33 @@ function isRealCustomerFollowUp(messageBody) {
   return /\b(price|pricing|cost|rate|bhk|sq\s*ft|sqft|plot|shop|visit|call|brochure|budget|location)\b/i.test(s);
 }
 
+function welcomeAlreadySentInThread(threadNorm) {
+  const recent = extractRecentAssistantBodies(threadNorm, 4).join("\n").toLowerCase();
+  if (!recent) return false;
+  if (/\b(main vaani|sarthak singapore)\b/.test(recent)) return true;
+  if (/yeh lo brochure|drive\.google\.com|youtu\.be|welcome to sarthak/.test(recent)) return true;
+  if (/ssp ke active projects|kaunsa project|form receive ho gaya/.test(recent)) return true;
+  return false;
+}
+
+function shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount) {
+  const inbound = lead?.message_body || lead?.message || "";
+  if (!isMetaFormEchoMessage(inbound, lead)) return false;
+  if (isRealCustomerFollowUp(inbound)) return false;
+  return welcomeAlreadySentInThread(threadNorm);
+}
+
 function shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount) {
   const inbound = lead?.message_body || lead?.message || "";
   if (!isMetaFormEchoMessage(inbound, lead)) return false;
   if (isRealCustomerFollowUp(inbound)) return false;
+  if (shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount)) return false;
 
   const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
-  if (threadSaysOngoingConversation(threadNorm, threadMsgCount)) return true;
-  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || ""))) return true;
-  if (String(lead?.stage || "new").toLowerCase() !== "new") return true;
-  if (src.includes("meta_lead_form")) return true;
+  if (threadSaysOngoingConversation(threadNorm, threadMsgCount) && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || "")) && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (String(lead?.stage || "new").toLowerCase() !== "new" && !welcomeAlreadySentInThread(threadNorm)) return true;
+  if (src.includes("meta_lead_form") && !welcomeAlreadySentInThread(threadNorm)) return true;
   return false;
 }
 
@@ -562,6 +579,28 @@ function enforceSiteVisitDetailsBundle(text, lead) {
   return t.trim();
 }
 
+function protectUrls(text) {
+  const urls = [];
+  const t = String(text || "").replace(/https?:\/\/[^\s]+(?:\s+[^\s]+)*/gi, (m) => {
+    urls.push(m.replace(/\s+/g, ""));
+    return `__URL${urls.length - 1}__`;
+  });
+  return { text: t, urls };
+}
+
+function restoreUrls(text, urls) {
+  return String(text || "").replace(/__URL(\d+)__/g, (_, i) => urls[Number(i)] || "");
+}
+
+function fixBrokenUrls(text) {
+  return String(text || "")
+    .replace(/https?:\/\/drive\.\s*google\.\s*com/gi, "https://drive.google.com")
+    .replace(/https?:\/\/(?:www\.\s*)?youtu\.\s*be/gi, "https://youtu.be")
+    .replace(/https?:\/\/(?:www\.\s*)?youtube\.\s*com/gi, "https://youtube.com")
+    .replace(/(\?)\s+usp=/gi, "?usp=")
+    .replace(/https?:\/\/\S+/gi, (url) => url.replace(/\.\s+/g, ".").replace(/\?\s+/g, "?").replace(/\/\s+/g, "/"));
+}
+
 function stripDuplicateBlocks(text, threadNorm, opts) {
   const preserveVisitBundle = !!(opts && opts.preserveVisitBundle);
   let t = String(text || "").trim();
@@ -601,8 +640,12 @@ function stripDuplicateBlocks(text, threadNorm, opts) {
   t = t.replace(/^[,.\-:\s]+/, "").trim();
   t = t.replace(/\bapp\.goo\.gl\/\S*/gi, "");
   t = t.replace(/(?:—\s*)?(?:yeh raha map|location ka map)\s*:?\s*/gi, "");
+  const protectedUrls = protectUrls(t);
+  t = protectedUrls.text;
   t = t.replace(/([.!?])([A-Za-z\u0900-\u097F])/g, "$1 $2");
   t = t.replace(/(\d{5,6})\s+([A-Z\u0900-\u097F])/g, "$1. $2");
+  t = restoreUrls(t, protectedUrls.urls);
+  t = fixBrokenUrls(t);
 
   const meaningful = t.replace(/[^\w\u0900-\u097F]/g, "").length;
   if (meaningful < 8 && original.replace(/[^\w\u0900-\u097F]/g, "").length >= 8) {
@@ -663,6 +706,58 @@ function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
   }
   if (!t.replace(/[^\w\u0900-\u097F]/g, "").length) {
     t = trimToMaxWords(String(text || "").trim(), ongoing ? maxOngoing : 72);
+  }
+  return fixBrokenUrls(t.trim());
+}
+
+function inferProjectSlugFromHay(hay) {
+  const t = String(hay || "").toLowerCase();
+  if (/navlakha|singapore\s*miracle|\bmiracle\b/.test(t)) return "singapore-miracle";
+  if (/singapore\s*marina|\bmarina\b/.test(t) && !/miracle/.test(t)) return "singapore-marina";
+  if (/navlakha/.test(t) && /\b(shop|shops|commercial)\b/.test(t)) return "singapore-miracle";
+  return "";
+}
+
+const SSP_SALESPERSON_BY_SLUG = {
+  "singapore-miracle": { name: "Nayan Vagrecha", phone: "917471185956" },
+  "singapore-marina": { name: "Pooja Joshi", phone: "917471170193" },
+};
+
+function alignLeadSalespersonWithThread(lead, text, threadNorm) {
+  const hay = [text, threadNorm, lead?.message_body, lead?.message].join("\n");
+  const slug = inferProjectSlugFromHay(hay);
+  if (!slug || !SSP_SALESPERSON_BY_SLUG[slug]) return lead || {};
+  const expected = SSP_SALESPERSON_BY_SLUG[slug];
+  const current = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "");
+  if (current.endsWith(expected.phone.slice(-10))) return lead || {};
+  return {
+    ...(lead || {}),
+    primary_salesperson_name: expected.name,
+    primary_salesperson_phone: expected.phone,
+    salesperson_phone: expected.phone,
+    assigned_to: expected.name,
+    primary_project_name:
+      slug === "singapore-miracle" ? "Singapore Miracle" : slug === "singapore-marina" ? "Singapore Marina" : lead?.primary_project_name || "",
+  };
+}
+
+function swapWrongSalespersonPhonesInText(text, lead) {
+  let t = String(text || "");
+  const tail = String(lead?.primary_salesperson_phone || "")
+    .replace(/\D/g, "")
+    .slice(-10);
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  if (!tail || !name) return t;
+  const display = "+91 " + tail.slice(0, 5) + " " + tail.slice(5);
+  const wrongTails = Object.values(SSP_SALESPERSON_BY_SLUG)
+    .map((s) => s.phone.slice(-10))
+    .filter((x) => x !== tail);
+  for (const wrong of wrongTails) {
+    const spaced = wrong.slice(0, 5) + " " + wrong.slice(5);
+    t = t.replace(new RegExp(`\\+91\\s*${wrong.slice(0, 5)}\\s*${wrong.slice(5)}`, "gi"), display);
+    t = t.replace(new RegExp(`\\+91\\s*${spaced}`, "gi"), display);
+    const wrongSp = Object.values(SSP_SALESPERSON_BY_SLUG).find((s) => s.phone.endsWith(wrong));
+    if (wrongSp) t = t.replace(new RegExp(wrongSp.name, "gi"), name);
   }
   return t.trim();
 }
@@ -786,8 +881,11 @@ function enforceProjectMedia(text, lead) {
   const wantsVideo = /\b(video|वीडियो|vedio|youtube|clip)\b/i.test(inbound);
   const wantsBrochure = /\b(brochure|pdf|photo|photos|details|detail)\b/i.test(inbound);
 
-  if (brochure && (wantsBrochure || /drive\.google\.com/i.test(t))) {
-    t = t.replace(/https?:\/\/drive\.google\.com\/[^\s)]+/gi, brochure);
+  if (brochure && (wantsBrochure || /drive\.google\.com/i.test(t) || /drive\.\s*google/i.test(t))) {
+    t = t.replace(/https?:\/\/drive(?:\.\s*google\s*\.com|\.google\.com)\/[^\s)]+/gi, brochure);
+    if (!/https?:\/\/drive\.google\.com/i.test(t)) {
+      t += (t ? "\n\n" : "") + brochure;
+    }
   }
   if (video && wantsVideo) {
     t = t.replace(/https?:\/\/(?:youtu\.be\/|youtube\.com\/)[^\s)]+/gi, video);
@@ -817,8 +915,13 @@ try {
 } catch (e) {
   /* node not in this execution */
 }
+lead = alignLeadSalespersonWithThread(lead, text, threadNorm);
+text = swapWrongSalespersonPhonesInText(text, lead);
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
-if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
+const suppressMetaEcho = shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount);
+if (suppressMetaEcho) {
+  text = "";
+} else if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
   text = buildMetaFormEchoShortReply(lead);
 } else if (shouldOverrideWithInvestmentCrossSell(lead, threadNorm, text)) {
   text = buildInvestmentCrossSellReply(lead);
@@ -829,13 +932,14 @@ text = enforceProjectMedia(text, lead);
 text = enforceProjectLocation(text, lead);
 const visitBundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, text);
 text = applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount);
+text = fixBrokenUrls(text);
 if (visitBundleTurn) {
   text = enforceSiteVisitDetailsBundle(text, lead);
 }
 text = enforceProjectSalesperson(text, lead, threadNorm);
 text = enforceCallIntentReply(text, lead);
 text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
-const suppressSend = shouldSuppressOutboundReply(lead, threadNorm);
+const suppressSend = shouldSuppressOutboundReply(lead, threadNorm) || suppressMetaEcho;
 if (suppressSend) {
   text = "";
 }

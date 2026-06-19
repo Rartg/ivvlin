@@ -43,4 +43,27 @@ const ts = resolveInboxActivityTimestamp(
 );
 assert.equal(ts, leadCreated);
 
+const noiseRows = [
+  {
+    message_body: "...",
+    created_at: "2026-06-17T16:11:01.188Z",
+    direction: "inbound",
+  },
+  {
+    message_body:
+      "I appreciate you sharing this detailed scenario, but I notice the latest inbound message is missing",
+    created_at: "2026-06-17T16:11:14.63Z",
+    direction: "outbound",
+  },
+  {
+    message_body: "Yeh lo brochure! Singapore Miracle",
+    created_at: "2026-06-17T12:15:07.653Z",
+    direction: "outbound",
+  },
+];
+const noiseSurface = pickInboxSurfaceFromMessages(noiseRows, leadCreated);
+assert.ok(noiseSurface);
+assert.match(noiseSurface.preview, /brochure/i);
+assert.equal(noiseSurface.last_activity_at, "2026-06-17T12:15:07.653Z");
+
 console.log("inbox surface message: ok");

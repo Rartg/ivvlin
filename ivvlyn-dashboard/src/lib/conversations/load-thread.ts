@@ -40,7 +40,9 @@ export async function loadMergedThreadForLead(
   const mergeKeys = [leadId, lrTyped?.id].filter(Boolean) as string[];
   const db = svc ?? supabase;
   const n8nRows = await fetchN8nMessagesForLeadKeys(db, mergeKeys);
-  const n8nThread = n8nRows.map((r, i) => n8nMessageToThreadMessage(r, i));
+  const n8nThread = n8nRows
+    .map((r, i) => n8nMessageToThreadMessage(r, i))
+    .filter((m): m is ThreadMessageShape => m != null);
   threadMessages = mergeThreadMessagesByTime(threadMessages, n8nThread);
 
   return threadMessages;
