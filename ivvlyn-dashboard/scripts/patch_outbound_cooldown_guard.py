@@ -3,6 +3,8 @@
 Inbound reply outbound path: one send per inbound wamid, never block on DND when customer re-engages.
 
 - Outbound Cooldown Guard: skip DND check when a fresh inbound event id exists
+- Burst coalesce: max one outbound per lead per 2 minutes
+- Soft ack skip: Ok / Thanks / main dekh leta hu → no reply
 - Wire Update Lead → Outbound Cooldown Guard → Send (anti-spam idempotency)
 - Rule-Based Scoring Engine: clear auto-DND on customer inbound (not spam/remove)
 """
@@ -14,12 +16,26 @@ import re
 import uuid
 from pathlib import Path
 
-MARKER = "[ivvlyn] outbound cooldown v5"
+MARKER = "[ivvlyn] outbound cooldown v6"
 
 OUTBOUND_COOLDOWN_JS = f"""// {MARKER}
+const BURST_MS = 120000;
+
 function unwrapRow(raw) {{
   if (Array.isArray(raw)) return raw[0] || {{}};
   return raw && typeof raw === 'object' ? raw : {{}};
+}}
+
+function isSoftAcknowledgment(text) {{
+  const s = String(text || '').trim();
+  if (!s) return true;
+  const low = s.toLowerCase().replace(/[!.,?]/g, '').replace(/\\s+/g, ' ').trim();
+  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|ji|hmm|hm)$/.test(low)) return true;
+  if (/^(main|mein)\\s+dekh\\s+let[ai]\\s+hu$/.test(low)) return true;
+  if (/^(main|mein)\\s+soch(?:ta|ti)\\s+hu$/.test(low)) return true;
+  if (/^(baad mein|kal|phir)\\s+(?:baat|dekhenge|batana)/.test(low)) return true;
+  if (s.length <= 28 && /^(ok|thanks|thik)[\\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;
+  return false;
 }}
 
 function resolveLeadUuid() {{
@@ -62,6 +78,19 @@ function resolveInboundEventId() {{
   return '';
 }}
 
+function resolveInboundText() {{
+  try {{
+    const rb = unwrapRow($('Rule-Based Scoring Engine').first().json || {{}});
+    const t = String(rb.message_body || rb.message || rb.text || '').trim();
+    if (t) return t;
+  }} catch (e) {{}}
+  try {{
+    const ex = $('Extract Phone Number').first().json || {{}};
+    return String(ex.text || ex.message_body || '').trim();
+  }} catch (e2) {{}}
+  return '';
+}}
+
 function resolveReplyText() {{
   try {{
     const p = $('Parse Enhanced Reply').first().json || {{}};
@@ -72,16 +101,18 @@ function resolveReplyText() {{
   return String(j.reply_text || '').trim();
 }}
 
-async function tryClaimOutbound(leadUuid, inboundEventId) {{
+function resolveSuppressSend() {{
+  try {{
+    const p = $('Parse Enhanced Reply').first().json || {{}};
+    if (p.suppress_send === true || String(p.suppress_send).toLowerCase() === 'true') return true;
+  }} catch (e) {{}}
+  return false;
+}}
+
+async function postIdempotency(eventId) {{
   const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
   const key = $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !key || !leadUuid) return {{ claimed: false, reason: 'missing_config' }};
-
-  const suffix = inboundEventId
-    ? inboundEventId.replace(/^inbound:/, '')
-    : `bucket:${{Math.floor(Date.now() / 60000)}}`;
-  const eventId = `outbound:${{leadUuid}}:${{suffix}}`;
-
+  if (!supabaseUrl || !key) return {{ claimed: false, reason: 'missing_config' }};
   try {{
     await this.helpers.httpRequest({{
       method: 'POST',
@@ -95,7 +126,7 @@ async function tryClaimOutbound(leadUuid, inboundEventId) {{
       body: {{
         provider: 'vaani',
         event_id: eventId,
-        payload: {{ path: 'outbound_send', lead_id: leadUuid, inbound: inboundEventId || null }},
+        payload: {{ path: 'outbound_send', event_id: eventId }},
         processed_at: new Date().toISOString(),
       }},
     }});
@@ -110,12 +141,47 @@ async function tryClaimOutbound(leadUuid, inboundEventId) {{
   }}
 }}
 
+async function tryClaimOutbound(leadUuid, inboundEventId, inboundText) {{
+  if (isSoftAcknowledgment(inboundText)) {{
+    return {{ claimed: false, reason: 'soft_ack_skip' }};
+  }}
+
+  const burstId = `outbound:${{leadUuid}}:burst:${{Math.floor(Date.now() / BURST_MS)}}`;
+  const burst = await postIdempotency.call(this, burstId);
+  if (!burst.claimed) {{
+    return {{ claimed: false, reason: 'burst_coalesce', event_id: burst.event_id || burstId }};
+  }}
+
+  if (inboundEventId) {{
+    const msgId = `outbound:${{leadUuid}}:${{inboundEventId.replace(/^inbound:/, '')}}`;
+    const msgClaim = await postIdempotency.call(this, msgId);
+    if (!msgClaim.claimed) {{
+      return {{ claimed: false, reason: 'duplicate_outbound', event_id: msgClaim.event_id || msgId }};
+    }}
+  }}
+
+  return {{ claimed: true, reason: 'claimed', event_id: burst.event_id || burstId }};
+}}
+
 let lead = unwrapRow($input.first().json || {{}});
 const leadUuid = resolveLeadUuid();
 const inboundEventId = resolveInboundEventId();
+const inboundText = resolveInboundText();
 const replyText = resolveReplyText();
+const suppressSend = resolveSuppressSend();
 
-// DND blocks automated follow-ups only — never block a reply to a fresh customer inbound.
+if (suppressSend || !replyText) {{
+  return [{{
+    json: {{
+      ...lead,
+      id: leadUuid || lead.id,
+      reply_text: '',
+      outbound_cooldown_skip: true,
+      cooldown_reason: suppressSend ? 'suppress_send' : 'empty_reply',
+    }},
+  }}];
+}}
+
 const leadDnd = lead.dnd === true || String(lead.dnd).toLowerCase() === 'true';
 if (leadDnd && !inboundEventId) {{
   return [{{ json: {{ ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'dnd' }} }}];
@@ -125,7 +191,7 @@ if (!leadUuid) {{
   return [{{ json: {{ ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'no_lead_uuid_fail_closed' }} }}];
 }}
 
-const claim = await tryClaimOutbound.call(this, leadUuid, inboundEventId);
+const claim = await tryClaimOutbound.call(this, leadUuid, inboundEventId, inboundText);
 if (!claim.claimed) {{
   return [{{
     json: {{

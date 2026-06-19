@@ -23,6 +23,7 @@
     "test:inbox": "tsx scripts/test-inbox-surface-message.ts",
     "test:vaani-guards": "node scripts/test-vaani-inbound-guards.mjs",
     "test:vaani-brevity": "node scripts/test-vaani-reply-brevity.mjs",
+    "test:vaani-burst": "node scripts/test-outbound-burst-guard.mjs",
     "seed:site-visits": "node scripts/seed-site-visits-from-conversations.mjs"
   },
   "dependencies": {

@@ -124,6 +124,74 @@ function enforceCallIntentReply(text, lead) {
   return `Bilkul! Hamare specialist ${name} aapko call karenge — ${phone}. Aap chahein to abhi bhi inhe call kar sakte hain.`;
 }
 
+function isSoftAcknowledgment(messageBody) {
+  const s = String(messageBody || "").trim();
+  if (!s) return true;
+  const low = s
+    .toLowerCase()
+    .replace(/[!.,?]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|ji|hmm|hm)$/.test(low)) {
+    return true;
+  }
+  if (/^(main|mein)\s+dekh\s+let[ai]\s+hu$/.test(low)) return true;
+  if (/^(main|mein)\s+soch(?:ta|ti)\s+hu$/.test(low)) return true;
+  if (/^(baad mein|kal|phir)\s+(?:baat|dekhenge|batana)/.test(low)) return true;
+  if (s.length <= 28 && /^(ok|thanks|thik)[\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;
+  return false;
+}
+
+function isInvestmentIntent(messageBody) {
+  return /\b(invest(?:ment)?|investment\s+ke\s+liye|roi|rental|appreciation|passive)\b/i.test(
+    String(messageBody || ""),
+  );
+}
+
+function threadHasRecentInvestmentAsk(threadNorm, lead) {
+  const inbound = String(lead?.message_body || lead?.message || "");
+  if (isInvestmentIntent(inbound)) return true;
+  const msgs = parseThreadMessages(threadNorm).filter((m) => /^Customer$/i.test(m.role));
+  return msgs.slice(-5).some((m) => isInvestmentIntent(m.body));
+}
+
+function responseHasPortfolioBreadth(text) {
+  const hay = String(text || "").toLowerCase();
+  const keys = ["one street", "marina", "oracle", "virasat", "miracle", "commercial", "showroom"];
+  const hits = keys.filter((k) => hay.includes(k));
+  return hits.length >= 2 || (hits.length >= 1 && /\bcommercial\b/.test(hay));
+}
+
+function shouldOverrideWithInvestmentCrossSell(lead, threadNorm, text) {
+  if (!threadHasRecentInvestmentAsk(threadNorm, lead)) return false;
+  return !responseHasPortfolioBreadth(text);
+}
+
+function buildInvestmentCrossSellReply(lead) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const primary = String(
+    lead?.primary_project_name || lead?.property_interest || "Singapore Miracle",
+  ).trim();
+  return `${who}, investment ke liye SSP portfolio strong hai:
+
+• ${primary} — flats + shops/offices (Navlakha)
+• Singapore One Street — premium showrooms & retail
+• Singapore Marina — commercial + residential
+
+Shops/showrooms One Street & Miracle mein zyada demand; flats rental ke liye bhi achhe hain. Commercial prefer karenge ya residential?`;
+}
+
+function recentAssistantPushedSiteVisit(threadNorm) {
+  const recent = extractRecentAssistantBodies(threadNorm, 3).join("\n").toLowerCase();
+  return /\b(site visit|weekday|weekend|saturday|sunday|slot fix|confirm kar)\b/.test(recent);
+}
+
+function shouldSuppressOutboundReply(lead, threadNorm) {
+  const inbound = String(lead?.message_body || lead?.message || "").trim();
+  if (!isSoftAcknowledgment(inbound)) return false;
+  return true;
+}
+
 /** Same signals as Claude user message — CRM can lag; thread is authoritative in the same execution. */
 function threadSaysOngoingConversation(threadNorm, threadMsgCount) {
   const tn = String(threadNorm || "");
@@ -752,6 +820,8 @@ try {
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
   text = buildMetaFormEchoShortReply(lead);
+} else if (shouldOverrideWithInvestmentCrossSell(lead, threadNorm, text)) {
+  text = buildInvestmentCrossSellReply(lead);
 }
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
@@ -765,6 +835,10 @@ if (visitBundleTurn) {
 text = enforceProjectSalesperson(text, lead, threadNorm);
 text = enforceCallIntentReply(text, lead);
 text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
+const suppressSend = shouldSuppressOutboundReply(lead, threadNorm);
+if (suppressSend) {
+  text = "";
+}
 let merge = {};
 try {
   merge = $("Merge Client Into Lead").first().json || {};
@@ -793,4 +867,4 @@ const waToken = String(client.whatsapp_access_token || merge.wa_token || lead.wa
   .replace(/[\r\n\t \u00a0]+/g, "")
   .trim();
 
-return [{ json: { reply_text: text, phone, wa_phone_id: waPhoneId, wa_token: waToken } }];
+return [{ json: { reply_text: text, suppress_send: suppressSend || !String(text || "").trim(), phone, wa_phone_id: waPhoneId, wa_token: waToken } }];

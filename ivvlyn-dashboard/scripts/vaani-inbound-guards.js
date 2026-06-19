@@ -168,14 +168,91 @@ function enforceCallIntentReply(text, lead) {
   return `Bilkul! Hamare specialist ${name} aapko call karenge — ${phone}. Aap chahein to abhi bhi inhe call kar sakte hain.`;
 }
 
+/** Ok / Thanks / main dekh leta hu — not a question; do not spam site-visit pushes. */
+function isSoftAcknowledgment(messageBody) {
+  const s = String(messageBody || "").trim();
+  if (!s) return true;
+  const low = s
+    .toLowerCase()
+    .replace(/[!.,?]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|ji|hmm|hm)$/.test(low)) {
+    return true;
+  }
+  if (/^(main|mein)\s+dekh\s+let[ai]\s+hu$/.test(low)) return true;
+  if (/^(main|mein)\s+soch(?:ta|ti)\s+hu$/.test(low)) return true;
+  if (/^(baad mein|kal|phir)\s+(?:baat|dekhenge|batana)/.test(low)) return true;
+  if (s.length <= 28 && /^(ok|thanks|thik)[\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;
+  return false;
+}
+
+function isInvestmentIntent(messageBody) {
+  return /\b(invest(?:ment)?|investment\s+ke\s+liye|roi|rental|appreciation|passive)\b/i.test(
+    String(messageBody || ""),
+  );
+}
+
+function threadHasRecentInvestmentAsk(threadNorm, lead) {
+  const inbound = String(lead?.message_body || lead?.message || "");
+  if (isInvestmentIntent(inbound)) return true;
+  const msgs = parseThreadMessages(threadNorm).filter((m) => /^Customer$/i.test(m.role));
+  return msgs.slice(-5).some((m) => isInvestmentIntent(m.body));
+}
+
+function responseHasPortfolioBreadth(text) {
+  const hay = String(text || "").toLowerCase();
+  const keys = ["one street", "marina", "oracle", "virasat", "miracle", "commercial", "showroom"];
+  const hits = keys.filter((k) => hay.includes(k));
+  return hits.length >= 2 || (hits.length >= 1 && /\bcommercial\b/.test(hay));
+}
+
+function shouldOverrideWithInvestmentCrossSell(lead, threadNorm, text) {
+  if (!threadHasRecentInvestmentAsk(threadNorm, lead)) return false;
+  return !responseHasPortfolioBreadth(text);
+}
+
+function buildInvestmentCrossSellReply(lead) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const primary = String(
+    lead?.primary_project_name || lead?.property_interest || "Singapore Miracle",
+  ).trim();
+  return `${who}, investment ke liye SSP portfolio strong hai:
+
+• ${primary} — flats + shops/offices (Navlakha)
+• Singapore One Street — premium showrooms & retail
+• Singapore Marina — commercial + residential
+
+Shops/showrooms One Street & Miracle mein zyada demand; flats rental ke liye bhi achhe hain. Commercial prefer karenge ya residential?`;
+}
+
+function recentAssistantPushedSiteVisit(threadNorm) {
+  const recent = extractRecentAssistantBodies(threadNorm, 3).join("\n").toLowerCase();
+  return /\b(site visit|weekday|weekend|saturday|sunday|slot fix|confirm kar)\b/.test(recent);
+}
+
+function shouldSuppressOutboundReply(lead, threadNorm) {
+  const inbound = String(lead?.message_body || lead?.message || "").trim();
+  if (!isSoftAcknowledgment(inbound)) return false;
+  return true;
+}
+
 /** Apply meta-echo override + greeting/call guards (post-Claude safety net). */
 function applyInboundReplyGuards(text, lead, threadNorm, threadMsgCount) {
   let out = String(text || "").trim();
   if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {
     out = buildMetaFormEchoShortReply(lead);
+  } else if (shouldOverrideWithInvestmentCrossSell(lead, threadNorm, out)) {
+    out = buildInvestmentCrossSellReply(lead);
   }
   out = enforceCallIntentReply(out, lead);
   out = stripRepeatedHiOpener(out, lead, threadNorm, threadMsgCount);
+  if (shouldSuppressOutboundReply(lead, threadNorm)) {
+    return "";
+  }
+  if (recentAssistantPushedSiteVisit(threadNorm) && isSoftAcknowledgment(lead?.message_body || lead?.message)) {
+    return "";
+  }
   return out.trim();
 }
 
@@ -190,4 +267,9 @@ module.exports = {
   enforceCallIntentReply,
   applyInboundReplyGuards,
   threadSaysOngoingConversation,
+  isSoftAcknowledgment,
+  isInvestmentIntent,
+  shouldOverrideWithInvestmentCrossSell,
+  buildInvestmentCrossSellReply,
+  shouldSuppressOutboundReply,
 };

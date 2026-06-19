@@ -17,6 +17,11 @@ const {
   looksLikeVaaniIntroOpen,
   stripRepeatedHiOpener,
   enforceCallIntentReply,
+  isSoftAcknowledgment,
+  isInvestmentIntent,
+  shouldOverrideWithInvestmentCrossSell,
+  buildInvestmentCrossSellReply,
+  shouldSuppressOutboundReply,
 } = guards;
 
 const metaLead = {
@@ -175,6 +180,60 @@ const cases = [
       );
       assert.ok(!/^Hi\s+Drbhupendra/i.test(out));
       assert.match(out, /Budget range/i);
+    },
+  },
+  {
+    name: "bunty soft ack trio suppresses reply",
+    fn: () => {
+      const buntyLead = {
+        name: "buntyrathore282",
+        primary_project_name: "Singapore Miracle",
+        message_body: "Main dekh leta hu",
+      };
+      const buntyThread = [
+        "Customer: Investment ke liye bataiye",
+        "Vaani: Miracle investment acha hai flats ke liye.",
+        "Customer: Ok",
+        "Customer: Thanks",
+        "Customer: Main dekh leta hu",
+      ].join("\n");
+      assert.equal(isSoftAcknowledgment("Ok"), true);
+      assert.equal(isSoftAcknowledgment("Thanks"), true);
+      assert.equal(isSoftAcknowledgment("Main dekh leta hu"), true);
+      assert.equal(shouldSuppressOutboundReply(buntyLead, buntyThread), true);
+      const out = applyInboundReplyGuards(
+        "Bunty, site visit confirm kar lete hain! Saturday ya Sunday?",
+        buntyLead,
+        buntyThread,
+        8,
+      );
+      assert.equal(out, "", "soft ack should produce no outbound text");
+    },
+  },
+  {
+    name: "investment ask triggers portfolio cross-sell",
+    fn: () => {
+      const buntyLead = {
+        name: "buntyrathore282",
+        primary_project_name: "Singapore Miracle",
+        message_body: "Investment ke liye bataiye",
+      };
+      const weak =
+        "Singapore Miracle investment angle mein bahut acha hai, Bunty! Flats bhi appreciation mein achche hain.";
+      assert.equal(isInvestmentIntent("Investment ke liye bataiye"), true);
+      assert.equal(shouldOverrideWithInvestmentCrossSell(buntyLead, "", weak), true);
+      const cross = buildInvestmentCrossSellReply(buntyLead);
+      assert.match(cross, /One Street/i);
+      assert.match(cross, /Marina/i);
+      assert.match(cross, /Miracle/i);
+      assert.match(cross, /commercial/i);
+    },
+  },
+  {
+    name: "details request is not soft ack",
+    fn: () => {
+      assert.equal(isSoftAcknowledgment("Mujhe details dijiye"), false);
+      assert.equal(shouldSuppressOutboundReply({ message_body: "Mujhe details dijiye" }, ""), false);
     },
   },
 ];

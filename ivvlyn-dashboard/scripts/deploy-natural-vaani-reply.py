@@ -102,6 +102,16 @@ def _patch_vaani_engagement_gate(w: dict) -> dict:
     return mod.patch_vaani_engagement_gate(w)
 
 
+def _patch_zoho_lead_sync(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_zoho_lead_sync.py"
+    spec = importlib.util.spec_from_file_location("patch_zoho_lead_sync", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_zoho_lead_sync.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_zoho_lead_sync(w)
+
+
 def _patch_interakt_integration(w: dict) -> dict:
     """Interakt inbound webhook + dual-provider outbound send (Graph or Interakt API)."""
     path = ROOT / "scripts" / "patch_interakt_integration.py"
@@ -279,10 +289,16 @@ SYSTEM_EXPR = """={{ (() => {
     'If the CRM snapshot in the user message shows stage is not \"new\" and/or brochure was already sent, treat this as an ongoing lead—do not deliver the long first-contact intro even if the pasted thread looks short.' +
     '\\nSalesperson contact: When confirming a site visit, ALWAYS include the salesperson FULL NAME from CRM snapshot '
     '(Salesperson name field) plus their phone (format +91 XXXXX XXXXX). Example: Hamare team member Sunita aapko receive karenge. Unka number hai: +91 96443 25000. '
-    'Never say only "team member" without the name when CRM snapshot has a name. Also share Project location and Project map link.' +
-    '\\nLocation / map rule (mandatory): When the customer asks for location, Google Maps link, directions, where the project is, or address on map — paste the exact Project map link from CRM on its own line (🗺️), plus Project location text. Never tell them to search Google Maps without the link. Also share salesperson name + phone from CRM when they ask for location.' +
+    'Never say only "team member" without the name when CRM snapshot has a name.' +
+    '\\nSite visit details bundle (mandatory ONCE): The FIRST time the conversation moves toward a site visit (you ask weekday vs weekend, customer mentions visit/weekend/Sunday, or you invite them to site), send ONE complete message that includes ALL of: Project location text, Google Maps link (🗺️ on its own line), salesperson full name + phone (+91 XXXXX XXXXX). This is the only time to stack map + specialist together. After that bundle has been sent in the chat, keep follow-up messages short — do NOT repeat map/specialist unless they ask again.' +
+    '\\nLocation / map rule: When the customer explicitly asks for location, Google Maps link, directions, or address — paste the exact Project map link from CRM on its own line (🗺️), plus Project location text. Also share salesperson name + phone if not already sent in the visit bundle.' +
     '\\nAddressing rule: Greet by first name when the CRM name is a real name (e.g. Hi Harshit). Do NOT use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead — omit the name or say Hi there.' +
     '\\nVaani is female: use feminine Hindi/Hinglish for herself (karti hoon, bheji, karungi, sakti hoon — never karta/bheja/sakta when Vaani speaks).' +
+    '\\nLength (mandatory): WhatsApp replies must feel human and concise. First assistant turn after templates: max 70 words. Every later turn: max 45 words (about 2–4 short lines). Exception: the one-time site visit details bundle (map + location + specialist) may be longer (~5–7 lines). One question max per message on short follow-ups.' +
+    '\\nAnti-repeat (mandatory): Read the thread. Do NOT repeat facts already sent — project tagline, brochure link, map link, Navlakha/footfall pitch, or salesperson name+phone. Exception: send the full visit bundle once when site visit intent starts (see Site visit details bundle rule). After that, if specialist contact or map was shared, do not paste again unless customer asks.' +
+    '\\nSoft acknowledgments: If the customer only says Ok, Thanks, or main dekh leta hu (no new question), do NOT push site visit again — either stay silent or one brief line max; never send multiple bubbles.' +
+    '\\nInvestment questions: When they ask about investment/ROI/rental, mention SSP portfolio breadth — primary project PLUS commercial options (Singapore One Street showrooms/shops, Marina commercial+residential, Miracle mixed-use). Do not pitch only flats on one project.' +
+    '\\nTone: Warm, not salesy. Do not start every reply with Perfect/Great/Wonderful + name. Vary openers or jump straight to the answer. Never repeat the customer budget/size back in a long paragraph — acknowledge briefly and move to the next step.' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
     'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.' +
     '\\nLanguage quality: Use natural Hindi/Hinglish grammar. Prefer \"hamara project\" (not \"hamare project\") when referring to one project.';
@@ -370,6 +386,7 @@ MESSAGES_EXPR = """={{ (() => {
     (msg || '(empty)') +
     '\\n\\nName greeting rule: If Lead name above is a real first name, greet with that first name only (e.g. Hi Harshit). Never use Mr./Mrs./Ms. with a single word or placeholder like Test.\\n' +
     '\\nWrite exactly one WhatsApp reply: only the customer-visible message text (no JSON, no markdown). ' +
+    'Keep it medium-length — complete but not verbose. Ongoing chats: 2–4 lines max. ' +
     'No internal monologue, no preamble, no lines about your goals or plan—start as if the customer will read the first character.';
 
   return [{ role: 'user', content: userText }];
@@ -541,6 +558,8 @@ def _patch_claude_enhanced_in_node_list(nodes: list) -> int:
                 par["value"] = SYSTEM_EXPR
             elif par.get("name") == "messages":
                 par["value"] = MESSAGES_EXPR
+            elif par.get("name") == "max_tokens":
+                par["value"] = "={{ Number(420) }}"
         patched += 1
     return patched
 
@@ -1184,6 +1203,8 @@ def patch_send_enhanced_wa_reply(w: dict) -> None:
         "var to = raw.replace(/\\D/g, ''); "
         "if (to.length === 10) to = '91' + to; "
         "var msg = String($json.reply_text || '').trim(); "
+        "if ($json.suppress_send === true || String($json.suppress_send).toLowerCase() === 'true') "
+        "  throw new Error('wa_send_suppressed'); "
         "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
         "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "
         "if (msg.length > 4096) msg = msg.substring(0, 4096); "
@@ -1300,6 +1321,18 @@ def patch_client_id_defaults(w: dict) -> None:
         raise SystemExit("Normalize Lead Data node not found")
 
 
+def _patch_normalize_city_field(c: str) -> str:
+    loc_marker = "[ivvlyn] meta city/location fields"
+    if loc_marker in c:
+        return c
+    return c.replace(
+        "      location_preference: item.location_preference ?? null,",
+        "      location_preference: clean(item.location_preference || item.city || body.location_preference || body.city || '') || null,\n"
+        f"      // {loc_marker}",
+        1,
+    )
+
+
 def patch_normalize_lead_data_context(w: dict) -> None:
     """
     Ensure Normalize Lead Data reads demo/meta webhook fields for name/project/budget so
@@ -1314,17 +1347,16 @@ def patch_normalize_lead_data_context(w: dict) -> None:
             raise SystemExit("Normalize Lead Data: missing jsCode")
         if marker in c:
             overwrite_marker = "[ivvlyn] meta project overwrite fix"
-            if overwrite_marker in c:
-                return
-            c = c.replace(
-                "      primary_project_name: clean(item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
-                "      property_interest: clean(item.property_interest || item.ad_project || item.primary_project_name || ''),",
-                f"      // {overwrite_marker}\n"
-                "      primary_project_name: clean(project || item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
-                "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
-                1,
-            )
-            n["parameters"]["jsCode"] = c
+            if overwrite_marker not in c:
+                c = c.replace(
+                    "      primary_project_name: clean(item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                    "      property_interest: clean(item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                    f"      // {overwrite_marker}\n"
+                    "      primary_project_name: clean(project || item.primary_project_name || item.ad_project || item.property_interest || ''),\n"
+                    "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
+                    1,
+                )
+            n["parameters"]["jsCode"] = _patch_normalize_city_field(c)
             return
         if "const name = clean(" in c:
             c = c.replace(
@@ -1386,7 +1418,7 @@ def patch_normalize_lead_data_context(w: dict) -> None:
                 "      property_interest: clean(project || item.property_interest || item.ad_project || item.primary_project_name || ''),",
                 1,
             )
-        n["parameters"]["jsCode"] = c
+        n["parameters"]["jsCode"] = _patch_normalize_city_field(c)
         return
     raise SystemExit("Normalize Lead Data node not found for context patch")
     if not pls_done:
@@ -1580,6 +1612,7 @@ def main() -> None:
     w = _patch_visit_followup(w)
     w = _patch_visit_manager(w)
     w = _patch_sync_lead_score(w)
+    w = _patch_zoho_lead_sync(w)
     import importlib.util
     sp_path = ROOT / "scripts" / "patch_salesperson_from_supabase.py"
     sp_spec = importlib.util.spec_from_file_location("patch_salesperson", sp_path)
