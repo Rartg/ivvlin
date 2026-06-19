@@ -185,7 +185,7 @@ function enforceCallIntentReply(text, lead) {
   return `Bilkul! Hamare specialist ${name} aapko call karenge — ${phone}. Aap chahein to abhi bhi inhe call kar sakte hain.`;
 }
 
-/** Ok / Thanks / main dekh leta hu — not a question; do not spam site-visit pushes. */
+/** Ok / Thanks / main dekh leta hu — deferrals only; Haa/Yes after a question still get a reply. */
 function isSoftAcknowledgment(messageBody) {
   const s = String(messageBody || "").trim();
   if (!s) return true;
@@ -194,7 +194,7 @@ function isSoftAcknowledgment(messageBody) {
     .replace(/[!.,?]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|ji|hmm|hm)$/.test(low)) {
+  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|haa|ha|ji|hmm|hm)$/.test(low)) {
     return true;
   }
   if (/^(main|mein)\s+dekh\s+let[ai]\s+hu$/.test(low)) return true;
@@ -202,6 +202,124 @@ function isSoftAcknowledgment(messageBody) {
   if (/^(baad mein|kal|phir)\s+(?:baat|dekhenge|batana)/.test(low)) return true;
   if (s.length <= 28 && /^(ok|thanks|thik)[\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;
   return false;
+}
+
+function isDeferralAck(messageBody) {
+  const s = String(messageBody || "").trim();
+  if (!s) return false;
+  const low = s
+    .toLowerCase()
+    .replace(/[!.,?]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/^(main|mein)\s+dekh\s+let[ai]\s+hu$/.test(low)) return true;
+  if (/^(main|mein)\s+soch(?:ta|ti)\s+hu$/.test(low)) return true;
+  if (/^(baad mein|kal|phir)\s+(?:baat|dekhenge|batana)/.test(low)) return true;
+  if (s.length <= 28 && /^(ok|thanks|thik)[\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;
+  return false;
+}
+
+function parseInboundDisplay(raw) {
+  const s = String(raw || "").trim();
+  if (!s.startsWith("{")) return s;
+  try {
+    const j = JSON.parse(s);
+    return j.button_reply?.title || j.list_reply?.title || j.interactive?.button_reply?.title || s;
+  } catch (e) {
+    return s;
+  }
+}
+
+function isExplicitCustomerRequest(inbound) {
+  const t = String(inbound || "").toLowerCase();
+  if (!t) return false;
+  return (
+    /\b(brochure|broucer|broucher|brochur|pdf|pamphlet)\b/.test(t) ||
+    /\b(map|location|address|kahan|kidhar|mujhe map)\b/.test(t) ||
+    /\b(details|detail|chahiye|bhej|dijiye|batao|bataiye|saari)\b/.test(t) ||
+    /\b(one\s*street|lig|mahalaxmi|commercial)\b/.test(t) ||
+    (/\b(maam|meri bat|pehle)\b/.test(t) && /\b(bat|details|project|lig)\b/.test(t))
+  );
+}
+
+function isAffirmativeToRecentAsk(threadNorm, inbound) {
+  const low = String(inbound || "")
+    .toLowerCase()
+    .replace(/[!.,?]/g, "")
+    .trim();
+  if (!/^(haa|haan|ha|ji|yes|yeah|yep|ok|okay)$/.test(low)) return false;
+  const recent = extractRecentAssistantBodies(threadNorm, 2).join("\n").toLowerCase();
+  return /\?|chahiye\?|bhej du|batao|prefer karoge|dono ke liye|brochure|map|details/.test(recent);
+}
+
+const ASSET_BROCHURES = {
+  "singapore-one-street": "https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing",
+  "singapore-marina": "https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing",
+  "singapore-miracle": "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing",
+  "oracle-city": "https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing",
+  luxuria: "https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing",
+};
+
+const ASSET_MAPS = {
+  "singapore-one-street": "https://maps.app.goo.gl/LIGSquarePlaceholder",
+  "singapore-miracle": "https://maps.app.goo.gl/3eH1ySeSxVbbxaVp6",
+  "oracle-city": "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
+  luxuria: "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
+};
+
+function buildMandatoryAssetReply(lead, threadNorm) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const low = inbound.toLowerCase();
+  const threadLow = String(threadNorm || "").toLowerCase();
+  const project = String(lead?.primary_project_name || "Singapore Miracle").trim();
+  const brochure =
+    String(lead?.primary_brochure_url || "").trim() ||
+    ASSET_BROCHURES["singapore-miracle"];
+  const mapLink = String(lead?.primary_map_url || lead?.maps_link || "").trim();
+
+  if (/\blig\b|one\s*street|mahalaxmi/.test(low + " " + threadLow)) {
+    const osBrochure = ASSET_BROCHURES["singapore-one-street"];
+    return `${who}, bilkul! Singapore One Street (LIG Square) ka brochure:\n${osBrochure}\n\nYahan 62 showrooms, 149 shops aur 171 offices hain — commercial ke liye bahut strong option hai. Koi specific size ya budget batayein?`;
+  }
+
+  if (isAffirmativeToRecentAsk(threadNorm, inbound)) {
+    if (/commercial|one street|dono/.test(threadLow)) {
+      const os = ASSET_BROCHURES["singapore-one-street"];
+      const mir = ASSET_BROCHURES["singapore-miracle"];
+      return `Perfect ${who}! 😊 Dono brochures:\n\n**Singapore One Street (LIG):**\n${os}\n\n**Singapore Miracle (Navlakha):**\n${mir}\n\nKoi sawaal ho toh batayein!`;
+    }
+    if (brochure) {
+      return `Perfect ${who}! 😊 Yeh lo brochure:\n${brochure}\n\nKoi sawaal ho toh batayein!`;
+    }
+  }
+
+  if (/\b(map|location|kahan|kidhar)\b/.test(low)) {
+    const map =
+      mapLink ||
+      (/\boracle\b/.test(low + " " + threadLow)
+        ? ASSET_MAPS["oracle-city"]
+        : /\bluxuria\b/.test(low + " " + threadLow)
+          ? ASSET_MAPS.luxuria
+          : ASSET_MAPS["singapore-miracle"]);
+    if (map) {
+      return `Bilkul ${who}! 📍 ${project} ka map:\n🗺️ ${map}\n\nAur kuch chahiye toh batayein!`;
+    }
+  }
+
+  if (/\b(brochure|broucer|broucher|details)\b/.test(low) && brochure) {
+    return `Bilkul ${who}! 😊 Yeh lo ${project} ka brochure:\n${brochure}\n\nKoi sawaal ho toh batayein!`;
+  }
+
+  if (/\b(chahiye|details|batao|bataiye|lig)\b/.test(low)) {
+    return `${who}, main yahan hoon! 😊 Aapko kaunsa project chahiye — Miracle (Navlakha), One Street (LIG commercial), ya koi aur? Brochure turant bhej dungi.`;
+  }
+
+  if (/\b(maam|meri bat)\b/.test(low)) {
+    return `Hi ${who}! 😊 Haan bilkul, main yaad karti hoon. Bataiye aapko kis project ki details chahiye — main turant brochure aur saari info bhej deti hoon.`;
+  }
+
+  return "";
 }
 
 function isInvestmentIntent(messageBody) {
@@ -249,9 +367,13 @@ function recentAssistantPushedSiteVisit(threadNorm) {
 }
 
 function shouldSuppressOutboundReply(lead, threadNorm) {
-  const inbound = String(lead?.message_body || lead?.message || "").trim();
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (isExplicitCustomerRequest(inbound)) return false;
+  if (isAffirmativeToRecentAsk(threadNorm, inbound)) return false;
   if (!isSoftAcknowledgment(inbound)) return false;
-  return true;
+  if (isDeferralAck(inbound)) return true;
+  if (recentAssistantPushedSiteVisit(threadNorm) && isSoftAcknowledgment(inbound)) return true;
+  return false;
 }
 
 /** Apply meta-echo override + greeting/call guards (post-Claude safety net). */
@@ -267,7 +389,15 @@ function applyInboundReplyGuards(text, lead, threadNorm, threadMsgCount) {
   }
   out = enforceCallIntentReply(out, lead);
   out = stripRepeatedHiOpener(out, lead, threadNorm, threadMsgCount);
+  if (!out.trim()) {
+    const mandatory = buildMandatoryAssetReply(lead, threadNorm);
+    if (mandatory) out = mandatory;
+  }
   if (shouldSuppressOutboundReply(lead, threadNorm)) {
+    if (isExplicitCustomerRequest(parseInboundDisplay(lead?.message_body || lead?.message))) {
+      const mandatory = buildMandatoryAssetReply(lead, threadNorm);
+      if (mandatory) return mandatory;
+    }
     return "";
   }
   if (recentAssistantPushedSiteVisit(threadNorm) && isSoftAcknowledgment(lead?.message_body || lead?.message)) {
@@ -294,4 +424,9 @@ module.exports = {
   shouldOverrideWithInvestmentCrossSell,
   buildInvestmentCrossSellReply,
   shouldSuppressOutboundReply,
+  isExplicitCustomerRequest,
+  isAffirmativeToRecentAsk,
+  buildMandatoryAssetReply,
+  parseInboundDisplay,
+  isDeferralAck,
 };

@@ -23,6 +23,7 @@ const {
   buildInvestmentCrossSellReply,
   shouldSuppressOutboundReply,
   shouldSuppressMetaFormEchoAfterWelcome,
+  isAffirmativeToRecentAsk,
 } = guards;
 
 const metaLead = {
@@ -261,10 +262,50 @@ const cases = [
     },
   },
   {
-    name: "details request is not soft ack",
+    name: "Haa after brochure question is not suppressed",
     fn: () => {
-      assert.equal(isSoftAcknowledgment("Mujhe details dijiye"), false);
-      assert.equal(shouldSuppressOutboundReply({ message_body: "Mujhe details dijiye" }, ""), false);
+      const thread = [
+        "Customer: View Commercial",
+        "Vaani: Ya dono ke liye brochure chahiye?",
+        "Customer: Haa",
+      ].join("\n");
+      assert.equal(isAffirmativeToRecentAsk(thread, "Haa"), true);
+      assert.equal(shouldSuppressOutboundReply({ message_body: "Haa" }, thread), false);
+      const out = applyInboundReplyGuards("", { name: "rishi", message_body: "Haa" }, thread, 4);
+      assert.ok(out.includes("brochure") || out.includes("drive.google"), out);
+    },
+  },
+  {
+    name: "LIG details request is not suppressed",
+    fn: () => {
+      assert.equal(
+        shouldSuppressOutboundReply({ message_body: "Mujhe LIG wale project ki bhi details chahiye" }, ""),
+        false,
+      );
+      const out = applyInboundReplyGuards(
+        "",
+        { name: "shivi", message_body: "Mujhe LIG wale project ki bhi details chahiye" },
+        "Customer: Interested in Miracle\nVaani: brochure sent",
+        3,
+      );
+      assert.match(out, /One Street|LIG/i);
+    },
+  },
+  {
+    name: "broucer typo triggers mandatory brochure",
+    fn: () => {
+      const out = applyInboundReplyGuards(
+        "",
+        {
+          name: "baba",
+          message_body: "Broucer",
+          primary_brochure_url: "https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view",
+          primary_project_name: "Oracle City",
+        },
+        "",
+        1,
+      );
+      assert.match(out, /brochure|drive\.google/i);
     },
   },
 ];

@@ -16,21 +16,20 @@ import re
 import uuid
 from pathlib import Path
 
-MARKER = "[ivvlyn] outbound cooldown v6"
+MARKER = "[ivvlyn] outbound cooldown v7"
 
 OUTBOUND_COOLDOWN_JS = f"""// {MARKER}
-const BURST_MS = 120000;
+const RAPID_BURST_MS = 4000;
 
 function unwrapRow(raw) {{
   if (Array.isArray(raw)) return raw[0] || {{}};
   return raw && typeof raw === 'object' ? raw : {{}};
 }}
 
-function isSoftAcknowledgment(text) {{
+function isDeferralAck(text) {{
   const s = String(text || '').trim();
-  if (!s) return true;
+  if (!s) return false;
   const low = s.toLowerCase().replace(/[!.,?]/g, '').replace(/\\s+/g, ' ').trim();
-  if (/^(ok|okay|thanks|thank you|thnx|thx|sure|fine|got it|noted|theek|thik hai|accha|achha|haan|ji|hmm|hm)$/.test(low)) return true;
   if (/^(main|mein)\\s+dekh\\s+let[ai]\\s+hu$/.test(low)) return true;
   if (/^(main|mein)\\s+soch(?:ta|ti)\\s+hu$/.test(low)) return true;
   if (/^(baad mein|kal|phir)\\s+(?:baat|dekhenge|batana)/.test(low)) return true;
@@ -142,14 +141,8 @@ async function postIdempotency(eventId) {{
 }}
 
 async function tryClaimOutbound(leadUuid, inboundEventId, inboundText) {{
-  if (isSoftAcknowledgment(inboundText)) {{
+  if (isDeferralAck(inboundText)) {{
     return {{ claimed: false, reason: 'soft_ack_skip' }};
-  }}
-
-  const burstId = `outbound:${{leadUuid}}:burst:${{Math.floor(Date.now() / BURST_MS)}}`;
-  const burst = await postIdempotency.call(this, burstId);
-  if (!burst.claimed) {{
-    return {{ claimed: false, reason: 'burst_coalesce', event_id: burst.event_id || burstId }};
   }}
 
   if (inboundEventId) {{
@@ -158,8 +151,14 @@ async function tryClaimOutbound(leadUuid, inboundEventId, inboundText) {{
     if (!msgClaim.claimed) {{
       return {{ claimed: false, reason: 'duplicate_outbound', event_id: msgClaim.event_id || msgId }};
     }}
+    return {{ claimed: true, reason: 'claimed', event_id: msgClaim.event_id || msgId }};
   }}
 
+  const burstId = `outbound:${{leadUuid}}:rapid:${{Math.floor(Date.now() / RAPID_BURST_MS)}}`;
+  const burst = await postIdempotency.call(this, burstId);
+  if (!burst.claimed) {{
+    return {{ claimed: false, reason: 'burst_coalesce', event_id: burst.event_id || burstId }};
+  }}
   return {{ claimed: true, reason: 'claimed', event_id: burst.event_id || burstId }};
 }}
 
