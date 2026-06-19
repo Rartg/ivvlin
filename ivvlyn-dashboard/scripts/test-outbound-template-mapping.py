@@ -17,12 +17,17 @@ def main() -> int:
     assert "ivvIsRealBrochureUrl" in wa
     assert "ivvTplLang" in wa
     assert (
-        "leadFormDefaults = [ivvFirstName(leadName), ivvWelcomePitch(bm), ivvWelcomeBrochureTemplate(bm)]"
+        "var leadFormDefaults = isBroker "
         in wa
     )
+    assert "ivvWelcomeBrochureTemplate(bm)];" in wa
     assert "var useSession = !isLeadForm && (isInbound || ivvSessionOpen(nl) || !!claudeRaw)" in wa
     assert "forceTpl = isLeadForm && !isInbound" in intro
     assert "bodyValues: [tplSanitize(link)]" in intro
+    assert "INTRO_SESSION_BODY_SUFFIX" in intro
+    assert "INTRO_SESSION_BODY_PREFIX" in intro
+    assert "+ link + '" in intro and "INTRO_SESSION_BODY_SUFFIX" in intro
+    assert "🎥 ' + link" not in intro
     assert "String(lead.message || lead.message_body || '').substring(0, 220)" in notify
     assert "String(lead.lead_id || bm.lead_id || '')" in notify
 

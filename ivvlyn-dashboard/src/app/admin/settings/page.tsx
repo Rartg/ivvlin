@@ -10,7 +10,11 @@ export default async function AdminSettingsPage() {
   const flags = [
     { key: "META_VERIFY_TOKEN", label: "Meta webhook verify token", ok: envOk("META_VERIFY_TOKEN") },
     { key: "META_APP_SECRET", label: "Meta app secret (signature)", ok: envOk("META_APP_SECRET") },
-    { key: "SUPABASE_SERVICE_ROLE_KEY", label: "Supabase service role", ok: envOk("SUPABASE_SERVICE_ROLE_KEY") },
+    {
+      key: "SUPABASE_SERVICE_ROLE_KEY",
+      label: "Supabase service role",
+      ok: envOk("SUPABASE_SERVICE_ROLE_KEY") || envOk("SUPABASE_SERVICE_KEY"),
+    },
     { key: "CRON_SECRET", label: "Cron / internal job auth", ok: envOk("CRON_SECRET") },
     { key: "INTERNAL_INGEST_SECRET", label: "Internal ingest (n8n forward)", ok: envOk("INTERNAL_INGEST_SECRET") },
     { key: "REDIS_URL", label: "Redis (queue fast-lane + webhook RL)", ok: envOk("REDIS_URL") },

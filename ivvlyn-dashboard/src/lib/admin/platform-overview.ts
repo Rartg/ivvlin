@@ -3,18 +3,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DashboardStat } from "@/lib/mock-data";
 import { sparklineToward } from "@/lib/dashboard/sparkline";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
+import { clientPlanRevenueINR } from "@/lib/admin/client-billing";
+import { summarizeCreditLogs, type CreditLogLike } from "@/lib/admin/credit-log-summary";
 
 export const CLAUDE_COST_PER_TOKEN_INR = 0.0008;
 export const WA_COST_PER_MESSAGE_INR = 0.5;
 export const SMS_COST_PER_MESSAGE_INR = 0.2;
 
+/** @deprecated Use clientPlanRevenueINR({ lead_credit_limit }) — default was wrong at ₹29,999. */
 export function planPriceINR(plan: string | null | undefined): number {
-  if (!plan) return 29999;
-  const p = plan.toLowerCase();
-  if (p.includes("starter")) return 19999;
-  if (p.includes("growth")) return 39999;
-  if (p.includes("enterprise")) return 79999;
-  return 29999;
+  if (plan) {
+    const p = plan.toLowerCase();
+    if (p.includes("starter")) return 19999;
+    if (p.includes("growth")) return 39999;
+    if (p.includes("enterprise")) return 79999;
+  }
+  return clientPlanRevenueINR({ lead_credit_limit: 200 });
 }
 
 export function estimateClaudeCostInr(tokens: number): number {
@@ -34,8 +38,8 @@ type ClientRow = {
   id: string;
   business_name: string | null;
   status: string | null;
-  plan: string | null;
   lead_credit_limit: number | null;
+  plan_revenue_inr: number | null;
   whatsapp_phone_id: string | null;
   instagram_page_id: string | null;
 };
@@ -101,7 +105,7 @@ export type PlatformOverview = {
 };
 
 function emptyUsage(client: ClientRow): Omit<ClientCostRow, "clientId" | "businessName" | "status" | "plan" | "hasWhatsApp" | "hasInstagram"> {
-  const planPriceInr = planPriceINR(client.plan);
+  const planPriceInr = clientPlanRevenueINR(client);
   return {
     leadsToday: 0,
     leadsMtd: 0,
@@ -153,7 +157,7 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
   ] = await Promise.all([
     supabase
       .from("clients")
-      .select("id, business_name, status, plan, lead_credit_limit, whatsapp_phone_id, instagram_page_id")
+      .select("id, business_name, status, lead_credit_limit, plan_revenue_inr, whatsapp_phone_id, instagram_page_id")
       .order("business_name", { ascending: true }),
     supabase
       .from("credit_logs")
@@ -213,7 +217,7 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
       clientId: c.id,
       businessName: c.business_name?.trim() || "Client",
       status: c.status ?? "active",
-      plan: c.plan,
+      plan: null,
       hasWhatsApp: !!c.whatsapp_phone_id,
       hasInstagram: !!c.instagram_page_id,
       ...base,
@@ -258,26 +262,20 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
     const row = clientMap.get(log.client_id);
     if (!row) continue;
 
-    const logType = (log.log_type ?? "").toLowerCase();
-    if (logType.includes("claude")) {
-      row.claudeCalls += 1;
-      const tokens = Number(log.tokens_used ?? 0);
-      row.tokens += tokens;
-      const stored = Number(log.cost_inr ?? 0);
-      row.claudeCostInr += stored > 0 ? stored : estimateClaudeCostInr(tokens);
+    const summary = summarizeCreditLogs([log as CreditLogLike]);
+    row.claudeCalls += summary.claudeCalls;
+    row.tokens += summary.tokens;
+    row.claudeCostInr += summary.claudeCostInr;
+    row.waMessages += summary.waMessages;
+    row.waCostInr += summary.waCostInr;
+    row.smsMessages += summary.smsMessages;
+    row.smsCostInr += summary.smsCostInr;
 
+    if (summary.claudeCalls > 0) {
       const dayKey = format(new Date(log.created_at), "yyyy-MM-dd");
       if (claudeByDay.has(dayKey)) {
-        claudeByDay.set(dayKey, (claudeByDay.get(dayKey) ?? 0) + tokens);
+        claudeByDay.set(dayKey, (claudeByDay.get(dayKey) ?? 0) + summary.tokens);
       }
-    }
-    if (log.channel === "whatsapp") {
-      row.waMessages += 1;
-      row.waCostInr += WA_COST_PER_MESSAGE_INR;
-    }
-    if (log.channel === "sms") {
-      row.smsMessages += 1;
-      row.smsCostInr += SMS_COST_PER_MESSAGE_INR;
     }
   }
 
@@ -339,7 +337,7 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
       label: "Platform cost (MTD)",
       value: Math.round(totals.totalCostInr),
       suffix: " ₹",
-      trend: `Claude ₹${Math.round(totals.claudeCostInr).toLocaleString("en-IN")} · ${totals.claudeCalls.toLocaleString("en-IN")} calls`,
+      trend: `Month-to-date · Claude ₹${Math.round(totals.claudeCostInr).toLocaleString("en-IN")} · ${totals.claudeCalls.toLocaleString("en-IN")} calls`,
       trendUp: totals.totalCostInr < totals.revenueInr,
       valueColor: "#f472b6",
       href: "/admin/credits",
@@ -361,7 +359,7 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
       label: "Estimated margin",
       value: Math.round(totals.marginInr),
       suffix: " ₹",
-      trend: `${totals.marginPct}% of ₹${Math.round(totals.revenueInr).toLocaleString("en-IN")} revenue`,
+      trend: `${totals.marginPct}% of ${formatInr(totals.revenueInr, 0)} client revenue`,
       trendUp: totals.marginInr >= 0,
       valueColor: totals.marginInr >= 0 ? "#34d399" : "#f87171",
       href: "/admin/credits",

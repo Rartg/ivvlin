@@ -343,7 +343,7 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   const brochure =
     String(lead?.primary_brochure_url || "").trim() ||
     ASSET_BROCHURES["singapore-miracle"];
-  const mapLink = String(lead?.primary_map_url || lead?.maps_link || "").trim();
+  const mapLink = String(lead?.primary_map_link || lead?.primary_map_url || lead?.maps_link || "").trim();
 
   const multi = buildMultiBrochureBundle(lead, threadNorm);
   if (multi) return multi;
@@ -365,15 +365,16 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   }
 
   if (/\b(map|location|kahan|kidhar)\b/.test(low)) {
-    const map =
-      mapLink ||
-      (/\boracle\b/.test(low + " " + threadLow)
-        ? ASSET_MAPS["oracle-city"]
-        : /\bluxuria\b/.test(low + " " + threadLow)
-          ? ASSET_MAPS.luxuria
-          : ASSET_MAPS["singapore-miracle"]);
+    let map = mapLink;
+    if (!map) {
+      const projHay = String(lead?.primary_project_name || "").toLowerCase() + " " + low + " " + threadLow;
+      if (/oracle|rau bypass/.test(projHay)) map = ASSET_MAPS["oracle-city"];
+      else if (/miracle|navlakha/.test(projHay)) map = ASSET_MAPS["singapore-miracle"];
+      else if (/luxuria/.test(projHay)) map = ASSET_MAPS.luxuria;
+      else map = ASSET_MAPS["singapore-miracle"];
+    }
     if (map) {
-      return `Bilkul ${who}! 📍 ${project} ka map:\n🗺️ ${map}\n\nAur kuch chahiye toh batayein!`;
+      return `Bilkul ${who}! 📍 ${project}\n\n🗺️ Google Maps:\n${map}\n\nAur kuch chahiye toh batayein!`;
     }
   }
 

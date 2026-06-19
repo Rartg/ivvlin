@@ -20,7 +20,7 @@ export default async function AdminClientOverview({ clientId }: Props) {
 
   const { data: clientRow, error: clientErr } = await supabase
     .from("clients")
-    .select("id, name, business_name, industry, status, city, whatsapp_phone_id, created_at, plan")
+    .select("id, agent_name, business_name, industry, status, city, whatsapp_phone_id, created_at, lead_credit_limit, plan_revenue_inr")
     .eq("id", clientId)
     .maybeSingle();
 
@@ -38,14 +38,15 @@ export default async function AdminClientOverview({ clientId }: Props) {
 
   const client = clientRow as {
     id: string;
-    name: string;
+    agent_name: string | null;
     business_name: string;
     industry: string;
     status: string | null;
     city: string | null;
     whatsapp_phone_id: string | null;
     created_at: string;
-    plan: string | null;
+    lead_credit_limit: number | null;
+    plan_revenue_inr: number | null;
   };
 
   const startOfToday = new Date();
@@ -91,14 +92,14 @@ export default async function AdminClientOverview({ clientId }: Props) {
   const visitsCount = visitsUpcoming.error ? 0 : num(visitsUpcoming.count);
 
   const qs = `?clientId=${encodeURIComponent(clientId)}`;
-  const usage = await fetchTenantUsageSummary(supabase, clientId, client.plan);
+  const usage = await fetchTenantUsageSummary(supabase, clientId, client);
 
   return (
     <div className="p-8 pt-0 space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#888]">Tenant overview</p>
-          <h1 className="text-[#0A0A0A] text-[22px] font-medium">{client.business_name || client.name}</h1>
+          <h1 className="text-[#0A0A0A] text-[22px] font-medium">{client.business_name || client.agent_name || "Client"}</h1>
           <p className="mt-1 text-[13px] text-[#555]">
             {client.industry}
             {client.city ? ` · ${client.city}` : ""}
@@ -161,7 +162,10 @@ export default async function AdminClientOverview({ clientId }: Props) {
           <UsageStat label="WA msgs" value={String(usage.waMessages)} />
           <UsageStat label="SMS" value={String(usage.smsMessages)} />
           <UsageStat label="Total cost" value={`₹${usage.totalCostInr.toFixed(2)}`} />
-          <UsageStat label="Plan" value={`₹${usage.planPriceInr.toLocaleString("en-IN")}`} />
+          <UsageStat
+            label="Contract"
+            value={`₹${usage.planPriceInr.toLocaleString("en-IN")} · ${client.lead_credit_limit ?? 200} credits`}
+          />
           <UsageStat
             label="Margin"
             value={`₹${usage.marginInr.toFixed(2)}`}

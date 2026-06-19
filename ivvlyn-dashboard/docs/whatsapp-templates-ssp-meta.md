@@ -71,7 +71,7 @@ You **must** create and approve **both** templates before running lead-form ads:
 
 | Order | Template | What Vaani sends |
 |-------|----------|------------------|
-| 1st bubble | `ssp_lead_intro_1` | Namaste + brand line + `{{1}}` YouTube URL + 🎥 |
+| 1st bubble | `ssp_lead_intro_1` | Namaste + brand line + `{{1}}` YouTube URL on its own line, then 🎥 on next line |
 | 2nd bubble | `ssp_lead_intro_2` | Hi name + `{{2}}` project pitch + `{{3}}` brochure + static site-visit question |
 
 **Code:** `patch_intro_video_interakt.py` (intro template) + `patch_whatsapp_templates.py` (welcome template).  
@@ -110,7 +110,9 @@ Namaste! 🙏
 
 Welcome to Sarthak Singapore Group — where trust meets excellence.
 
-{{1}}🎥
+{{1}}
+
+🎥
 ```
 
 ### COPY → Meta sample values
@@ -129,7 +131,9 @@ Namaste! 🙏
 
 Welcome to Sarthak Singapore Group — where trust meets excellence.
 
-https://youtu.be/-6t81PuwAYw🎥
+https://youtu.be/-6t81PuwAYw
+
+🎥
 ```
 
 ---

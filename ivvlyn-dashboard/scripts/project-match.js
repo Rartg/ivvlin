@@ -231,8 +231,12 @@ const SSP_DISPLAY_BY_SLUG = {
 };
 
 const SSP_SALESPERSON_BY_SLUG = {
+  "the-grand-virasat": { name: "Sunita", phone: "919644325000" },
+  "singapore-one-street": { name: "Priyanka", phone: "917471144333" },
   "singapore-miracle": { name: "Nayan Vagrecha", phone: "917471185956" },
   "singapore-marina": { name: "Pooja Joshi", phone: "917471170193" },
+  "oracle-city": { name: "Nandan Kumar", phone: "917471173293" },
+  luxuria: { name: "Dinesh", phone: "919644327000" },
 };
 
 function alignLeadSalespersonWithThread(lead, text, threadNorm) {

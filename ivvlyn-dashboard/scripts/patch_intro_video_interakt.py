@@ -7,8 +7,12 @@ import json
 import sys
 from pathlib import Path
 
-MARKER = "[ivvlyn] intro video interakt v6 tpl-intro-1"
+MARKER = "[ivvlyn] intro video interakt v7 tpl-intro-1-emoji-line"
 DEFAULT_INTRO_LINK = "https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT"
+INTRO_SESSION_BODY_PREFIX = (
+    "Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n"
+)
+INTRO_SESSION_BODY_SUFFIX = "\\n\\n🎥"
 
 USE_INTERAKT_JS = (
     "(function(){ "
@@ -60,7 +64,7 @@ INTRO_BODY_EXPR = (
     "  } catch (e) {} "
     "} "
     f"if (!link) link = '{DEFAULT_INTRO_LINK}'; "
-    "var body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n🎥 ' + link; "
+    f"var body = '{INTRO_SESSION_BODY_PREFIX}' + link + '{INTRO_SESSION_BODY_SUFFIX}'; "
     "var forceTpl = isLeadForm && !isInbound; "
     "var tplName = String($env.SSP_WA_TPL_LEAD_INTRO || 'ssp_lead_intro_1').trim(); "
     "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "

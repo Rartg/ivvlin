@@ -1,5 +1,9 @@
 import Link from "next/link";
-import { createAdminDataClient } from "@/lib/admin/clients-query";
+import {
+  adminDataClientMode,
+  createAdminDataClient,
+  fetchAdminClients,
+} from "@/lib/admin/clients-query";
 import { fetchPlatformOverview, formatInr } from "@/lib/admin/platform-overview";
 
 export const dynamic = "force-dynamic";
@@ -7,26 +11,23 @@ export const dynamic = "force-dynamic";
 export default async function AdminClientsPage() {
   const supabase = await createAdminDataClient();
   if (!supabase) {
-    return <div className="p-8 text-[#737373]">Configure Supabase env vars to load clients.</div>;
+    return (
+      <div className="p-8 text-[#737373]">
+        Configure <code className="text-violet-300">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+        <code className="text-violet-300">SUPABASE_SERVICE_ROLE_KEY</code> in{" "}
+        <code className="text-violet-300">.env.local</code>, then restart{" "}
+        <code className="text-violet-300">npm run dev</code>.
+      </div>
+    );
   }
 
-  const [{ data: clientsRows }, overview] = await Promise.all([
-    supabase
-      .from("clients")
-      .select("id, business_name, email, status, created_at, plan")
-      .order("created_at", { ascending: false }),
+  const mode = adminDataClientMode();
+  const [clients, overview] = await Promise.all([
+    fetchAdminClients(supabase),
     fetchPlatformOverview(supabase),
   ]);
 
   const costById = new Map(overview.clients.map((c) => [c.clientId, c]));
-
-  const clients = (clientsRows ?? []) as Array<{
-    id: string;
-    business_name: string;
-    email: string;
-    status: string | null;
-    plan: string | null;
-  }>;
 
   return (
     <div className="space-y-6">
@@ -44,9 +45,26 @@ export default async function AdminClientsPage() {
         </Link>
       </div>
 
+      {mode === "session" ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-[13px] text-amber-100">
+          Admin is using your login session, not the Supabase service role. Add{" "}
+          <code className="text-amber-50">SUPABASE_SERVICE_ROLE_KEY</code> to{" "}
+          <code className="text-amber-50">.env.local</code> and restart the dev server if this list stays empty.
+        </div>
+      ) : null}
+
       <div className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D]">
         {clients.length === 0 ? (
-          <div className="p-8 text-center text-[13px] text-[#737373]">No clients found.</div>
+          <div className="space-y-3 p-8 text-center text-[13px] text-[#737373]">
+            <p>No clients found.</p>
+            <p>
+              Restart dev on the latest code: <code className="text-violet-300">npm run dev</code> and open the port
+              shown in the terminal (close old localhost tabs).
+            </p>
+            <Link href="/admin/credits" className="inline-block font-medium text-violet-300 hover:text-violet-200">
+              Open Costs &amp; Credits →
+            </Link>
+          </div>
         ) : (
           <table className="w-full text-[13px]">
             <thead>

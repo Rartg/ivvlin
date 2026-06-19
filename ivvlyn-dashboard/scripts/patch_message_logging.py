@@ -83,7 +83,7 @@ LOG_INTRO_VIDEO_EXPR = f"""={{{{ (() => {{
     }} catch (e2) {{}}
   }}
   if (!link) link = 'https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT';
-  const body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n🎥 ' + link;
+  const body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n' + link + '\\n\\n🎥';
   return {{
     lead_id: leadKey || null,
     channel: 'whatsapp',

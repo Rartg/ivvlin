@@ -138,7 +138,7 @@ function enforceCallIntentReply(text, lead) {
   const hasName = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
   const hasPhone = tail && t.replace(/\D/g, "").includes(tail);
   if (hasName && hasPhone) return stripRepeatedHiOpener(t, lead, "", 99);
-  return `Bilkul! Hamare specialist ${name} aapko call karenge — ${phone}. Aap chahein to abhi bhi inhe call kar sakte hain.`;
+  return `Bilkul!\nHamare specialist *${name}* aapko call karenge.\n📞 ${phone}\n\nAap chahein to abhi bhi inhe call kar sakte hain.`;
 }
 
 function isSoftAcknowledgment(messageBody) {
@@ -205,6 +205,9 @@ const ASSET_BROCHURES = {
   "singapore-marina": "https://drive.google.com/file/d/1ktab6kgQSJqD2nFhlKThlQB6p-j7m5YN/view?usp=sharing",
   "singapore-miracle": "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing",
   "oracle-city": "https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing",
+  "the-grand-virasat": "https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing",
+  "the-grand-riyasat": "https://drive.google.com/file/d/10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI/view",
+  "king-estate-maharaja": "https://drive.google.com/file/d/1SRzOvboNKWzffp4hXt4gwPgC8s3nYqRJ/view",
 };
 
 const ASSET_MAPS = {
@@ -212,6 +215,170 @@ const ASSET_MAPS = {
   "oracle-city": "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
   luxuria: "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
 };
+
+const ASSET_LOCATIONS = {
+  "the-grand-virasat": "AB Bypass, Balya Kheda (near Emerald Heights), Indore",
+  "the-grand-riyasat": "Super Corridor, Indore",
+  "king-estate-maharaja": "Super Corridor, Indore",
+  "singapore-miracle": "Navlakha Square, Indore",
+  "singapore-marina": "Vijay Nagar, Indore",
+  "singapore-one-street": "LIG Square, Mahalaxmi Nagar, Indore",
+  "oracle-city": "Rau Bypass, Indore",
+  luxuria: "Gari Pipalya, Indore",
+};
+
+const PROJECT_HINTS_ORDERED = [
+  [/grand\s*virasat|\bvirasat\b/i, "the-grand-virasat"],
+  [/grand\s*riyasat|\briyasat\b/i, "the-grand-riyasat"],
+  [/king\s*estate|maharaja/i, "king-estate-maharaja"],
+  [/oracle\s*city|\boracle\b/i, "oracle-city"],
+  [/one\s*street|\blig\s*square|\blig\b/i, "singapore-one-street"],
+  [/navlakha|singapore\s*miracle|\bmiracle\b/i, "singapore-miracle"],
+  [/singapore\s*marina|\bmarina\b/i, "singapore-marina"],
+  [/luxuria|gari\s*pipalya/i, "luxuria"],
+];
+
+const SSP_DISPLAY_BY_SLUG = {
+  "the-grand-virasat": "The Grand Virasat",
+  "the-grand-riyasat": "The Grand Riyasat",
+  "king-estate-maharaja": "King Estate Maharaja",
+  "singapore-miracle": "Singapore Miracle",
+  "singapore-marina": "Singapore Marina",
+  "singapore-one-street": "Singapore One Street",
+  "oracle-city": "Singapore Oracle City",
+  luxuria: "Luxuria",
+};
+
+/** Per-project specialist — must match Supabase `projects.salesperson_*` (source of truth). */
+const SSP_SALESPERSON_BY_SLUG = {
+  "the-grand-virasat": { name: "Sunita", phone: "919644325000" },
+  "singapore-one-street": { name: "Priyanka", phone: "917471144333" },
+  "singapore-miracle": { name: "Nayan Vagrecha", phone: "917471185956" },
+  "singapore-marina": { name: "Pooja Joshi", phone: "917471170193" },
+  "oracle-city": { name: "Nandan Kumar", phone: "917471173293" },
+  luxuria: { name: "Dinesh", phone: "919644327000" },
+};
+
+function inferProjectSlugFromHayFull(hay) {
+  const t = String(hay || "");
+  for (const [re, slug] of PROJECT_HINTS_ORDERED) {
+    if (re.test(t)) return slug;
+  }
+  return "";
+}
+
+/** Reply text wins over stale CRM / older thread (fixes Virasat pitch + Miracle map blunder). */
+function inferActiveProjectSlug(text, threadNorm, lead) {
+  const replySlug = inferProjectSlugFromHayFull(String(text || "").slice(-2000));
+  if (replySlug) return replySlug;
+  const threadTail = String(threadNorm || "").split("\n").slice(-10).join("\n");
+  const threadSlug = inferProjectSlugFromHayFull(threadTail);
+  if (threadSlug) return threadSlug;
+  return inferProjectSlugFromHayFull(
+    String(lead?.primary_project_name || lead?.property_interest || lead?.ad_project || ""),
+  );
+}
+
+function slugToDisplay(slug) {
+  return SSP_DISPLAY_BY_SLUG[slug] || String(slug || "").replace(/-/g, " ");
+}
+
+function isDedicatedProjectSpPhone(phone) {
+  const tail = String(phone || "").replace(/\D/g, "").slice(-10);
+  if (!tail) return false;
+  return Object.values(SSP_SALESPERSON_BY_SLUG).some((s) => s.phone.endsWith(tail));
+}
+
+function applyProjectAssetsToLead(lead, slug) {
+  if (!slug) return lead || {};
+  const display = slugToDisplay(slug);
+  const mapFromCatalog = ASSET_MAPS[slug] || "";
+  const locFromCatalog = ASSET_LOCATIONS[slug] || "";
+  const brochureFromCatalog = ASSET_BROCHURES[slug] || "";
+  const crmMapSlug = inferProjectSlugFromHayFull(
+    String(lead?.primary_map_link || "") + " " + String(lead?.primary_location_text || ""),
+  );
+  const keepCrmMap = crmMapSlug === slug && String(lead?.primary_map_link || "").trim();
+
+  let updated = {
+    ...(lead || {}),
+    primary_project_name: display,
+    primary_location_text: locFromCatalog || String(lead?.primary_location_text || "").trim(),
+    primary_brochure_url: brochureFromCatalog || String(lead?.primary_brochure_url || "").trim(),
+    primary_map_link: keepCrmMap ? String(lead.primary_map_link).trim() : mapFromCatalog,
+  };
+
+  const dedicatedSp = SSP_SALESPERSON_BY_SLUG[slug];
+  if (dedicatedSp) {
+    updated.primary_salesperson_name = dedicatedSp.name;
+    updated.primary_salesperson_phone = dedicatedSp.phone;
+    updated.salesperson_phone = dedicatedSp.phone;
+    updated.assigned_to = dedicatedSp.name;
+  } else if (isDedicatedProjectSpPhone(lead?.primary_salesperson_phone)) {
+    updated.primary_salesperson_name = "";
+    updated.primary_salesperson_phone = "";
+    updated.salesperson_phone = "";
+  }
+  return updated;
+}
+
+function alignLeadProjectWithReply(lead, text, threadNorm) {
+  const activeSlug = inferActiveProjectSlug(text, threadNorm, lead);
+  if (!activeSlug) return lead || {};
+  const crmSlug = inferProjectSlugFromHayFull(
+    String(lead?.primary_project_name || "") +
+      " " +
+      String(lead?.primary_location_text || "") +
+      " " +
+      String(lead?.primary_map_link || ""),
+  );
+  if (crmSlug === activeSlug && !inferProjectSlugFromHayFull(String(text || ""))) {
+    return lead || {};
+  }
+  return applyProjectAssetsToLead(lead, activeSlug);
+}
+
+function stripMisalignedProjectMedia(text, lead, activeSlug) {
+  let t = String(text || "").trim();
+  if (!t || !activeSlug) return t;
+  const crmSlug = inferProjectSlugFromHayFull(
+    String(lead?.primary_project_name || "") +
+      " " +
+      String(lead?.primary_location_text || "") +
+      " " +
+      String(lead?.primary_map_link || ""),
+  );
+  if (!crmSlug || crmSlug === activeSlug) return t;
+
+  const wrongDisplay = slugToDisplay(crmSlug);
+  const wrongMap = ASSET_MAPS[crmSlug] || String(lead?.primary_map_link || "").trim();
+  if (wrongDisplay && new RegExp(wrongDisplay.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t)) {
+    t = t.replace(
+      new RegExp(
+        `📍\\s*${wrongDisplay.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*(?:\\n[^\\n]*)*`,
+        "gi",
+      ),
+      "",
+    );
+  }
+  if (wrongMap) {
+    t = t.replace(new RegExp(wrongMap.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
+  }
+  for (const sp of Object.values(SSP_SALESPERSON_BY_SLUG)) {
+    const spSlug = Object.keys(SSP_SALESPERSON_BY_SLUG).find((s) => SSP_SALESPERSON_BY_SLUG[s] === sp);
+    if (spSlug === activeSlug) continue;
+    const esc = sp.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    t = t.replace(new RegExp(`Hamare specialist \\*?${esc}\\*?[^\\n]*`, "gi"), "");
+    t = t.replace(new RegExp(`\\*?${esc}\\*?[^\\n]*`, "gi"), (m) => (m.includes("specialist") ? "" : m));
+    const tail = sp.phone.slice(-10);
+    t = t.replace(new RegExp(`\\+91\\s*${tail.slice(0, 5)}\\s*${tail.slice(5)}`, "g"), "");
+    t = t.replace(new RegExp(`\\b${tail}\\b`, "g"), "");
+  }
+  if (/navlakha/i.test(t) && activeSlug === "the-grand-virasat") {
+    t = t.replace(/[^\n]*navlakha[^\n]*/gi, "");
+  }
+  return t.replace(/\n{3,}/g, "\n\n").trim();
+}
 
 function wantsMultipleBrochures(inbound, threadNorm) {
   const hay = (String(inbound || "") + "\n" + String(threadNorm || "")).toLowerCase();
@@ -287,7 +454,7 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   const threadLow = String(threadNorm || "").toLowerCase();
   const project = String(lead?.primary_project_name || "Singapore Miracle").trim();
   const brochure = String(lead?.primary_brochure_url || "").trim() || ASSET_BROCHURES["singapore-miracle"];
-  const mapLink = String(lead?.primary_map_url || lead?.maps_link || "").trim();
+  const mapLink = String(lead?.primary_map_link || lead?.primary_map_url || lead?.maps_link || "").trim();
 
   const multi = buildMultiBrochureBundle(lead, threadNorm);
   if (multi) return multi;
@@ -297,13 +464,21 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   }
   if (isAffirmativeToRecentAsk(threadNorm, inbound)) {
     if (/commercial|one street|dono/.test(threadLow)) {
-      return `Perfect ${who}! 😊 Dono brochures:\n\n**Singapore One Street (LIG):**\n${ASSET_BROCHURES["singapore-one-street"]}\n\n**Singapore Miracle (Navlakha):**\n${ASSET_BROCHURES["singapore-miracle"]}\n\nKoi sawaal ho toh batayein!`;
+      return `Perfect ${who}! 😊 Dono brochures:\n\n*Singapore One Street (LIG):*\n${ASSET_BROCHURES["singapore-one-street"]}\n\n*Singapore Miracle (Navlakha):*\n${ASSET_BROCHURES["singapore-miracle"]}\n\nKoi sawaal ho toh batayein!`;
     }
     if (brochure) return `Perfect ${who}! 😊 Yeh lo brochure:\n${brochure}\n\nKoi sawaal ho toh batayein!`;
   }
   if (/\b(map|location|kahan|kidhar)\b/.test(low)) {
-    const map = mapLink || (/\boracle\b/.test(low + " " + threadLow) ? ASSET_MAPS["oracle-city"] : ASSET_MAPS.luxuria);
-    if (map) return `Bilkul ${who}! 📍 ${project} ka map:\n🗺️ ${map}\n\nAur kuch chahiye toh batayein!`;
+    let map = mapLink;
+    if (!map) {
+      const projHay = String(lead?.primary_project_name || "").toLowerCase() + " " + low + " " + threadLow;
+      if (/oracle|rau bypass/.test(projHay)) map = ASSET_MAPS["oracle-city"];
+      else if (/virasat|grand virasat|kanadiya|balya kheda|emerald heights/.test(projHay))
+        map = ASSET_MAPS["the-grand-virasat"] || "";
+      else if (/miracle|navlakha/.test(projHay)) map = ASSET_MAPS["singapore-miracle"];
+      else map = ASSET_MAPS.luxuria;
+    }
+    if (map) return `Bilkul ${who}! 📍 ${project}\n\n🗺️ Google Maps:\n${map}\n\nAur kuch chahiye toh batayein!`;
   }
   if (/\b(brochure|broucer|broucher|details)\b/.test(low) && brochure) {
     return `Bilkul ${who}! 😊 Yeh lo ${project} ka brochure:\n${brochure}\n\nKoi sawaal ho toh batayein!`;
@@ -708,43 +883,52 @@ function isVisitDetailsBundleTurn(lead, threadNorm, text) {
 }
 
 function enforceSiteVisitDetailsBundle(text, lead) {
-  let t = String(text || "").trim();
-  const mapLink = String(lead?.primary_map_link || "").trim();
-  const locText = String(lead?.primary_location_text || "").trim();
-  const projName = String(lead?.primary_project_name || lead?.property_interest || "").trim() || "Project";
-  const spName = String(lead?.primary_salesperson_name || "").trim();
-  const spPhone = formatSpPhone(lead?.primary_salesperson_phone || "");
-  const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+  const activeSlug = inferActiveProjectSlug(text, "", lead);
+  let effectiveLead = activeSlug ? applyProjectAssetsToLead(lead, activeSlug) : lead || {};
+  let t = stripMisalignedProjectMedia(String(text || "").trim(), lead, activeSlug);
+  const mapLink = String(effectiveLead?.primary_map_link || "").trim();
+  const locText = String(effectiveLead?.primary_location_text || "").trim();
+  const projName =
+    String(effectiveLead?.primary_project_name || effectiveLead?.property_interest || "").trim() || "Project";
+  const spName = String(effectiveLead?.primary_salesperson_name || "").trim();
+  const spPhone = formatSpPhone(effectiveLead?.primary_salesperson_phone || "");
+  const tail = String(effectiveLead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
 
-  const hasMap = (mapLink && t.includes(mapLink)) || /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(t);
+  const mapSlug = inferProjectSlugFromHayFull(mapLink);
+  if (activeSlug && mapSlug && mapSlug !== activeSlug) {
+    effectiveLead = { ...effectiveLead, primary_map_link: ASSET_MAPS[activeSlug] || "" };
+  }
+
+  const finalMap = String(effectiveLead?.primary_map_link || "").trim();
+  const hasMap = (finalMap && t.includes(finalMap)) || /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(t);
   const hasPhone = !!(tail && t.replace(/\D/g, "").includes(tail));
   const hasName =
     spName && new RegExp(spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
 
   const extras = [];
   if (locText && !t.includes(locText)) {
-    extras.push("📍 " + projName + " — " + locText);
+    extras.push("📍 " + projName + "\n" + locText);
   }
-  if (mapLink && !hasMap) {
-    extras.push("🗺️ Google Maps: " + mapLink);
+  if (finalMap && !hasMap) {
+    extras.push("🗺️ Google Maps:\n" + finalMap);
   }
   if (spName && spPhone && (!hasName || !hasPhone)) {
     extras.push(
-      "Hamare specialist " +
+      "Hamare specialist *" +
         spName +
-        " aapko site par meet karenge — " +
+        "* site par milenge.\n📞 " +
         spPhone +
-        ". Aap directly inhe call kar sakte ho apna time fix karne ke liye.",
+        "\nCall karke apna time fix kar sakte ho.",
     );
   }
-  if (extras.length) t = (t ? t + "\n\n" : "") + extras.join("\n");
+  if (extras.length) t = (t ? t + "\n\n" : "") + extras.join("\n\n");
   return t.trim();
 }
 
 function protectUrls(text) {
   const urls = [];
-  const t = String(text || "").replace(/https?:\/\/[^\s]+(?:\s+[^\s]+)*/gi, (m) => {
-    urls.push(m.replace(/\s+/g, ""));
+  const t = String(text || "").replace(/https?:\/\/[^\s\n]+(?:[ \t]+[^\s\n]+)*/gi, (m) => {
+    urls.push(m.replace(/[ \t]+/g, ""));
     return `__URL${urls.length - 1}__`;
   });
   return { text: t, urls };
@@ -876,21 +1060,11 @@ function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
 }
 
 function inferProjectSlugFromHay(hay) {
-  const t = String(hay || "").toLowerCase();
-  if (/navlakha|singapore\s*miracle|\bmiracle\b/.test(t)) return "singapore-miracle";
-  if (/singapore\s*marina|\bmarina\b/.test(t) && !/miracle/.test(t)) return "singapore-marina";
-  if (/navlakha/.test(t) && /\b(shop|shops|commercial)\b/.test(t)) return "singapore-miracle";
-  return "";
+  return inferProjectSlugFromHayFull(hay);
 }
 
-const SSP_SALESPERSON_BY_SLUG = {
-  "singapore-miracle": { name: "Nayan Vagrecha", phone: "917471185956" },
-  "singapore-marina": { name: "Pooja Joshi", phone: "917471170193" },
-};
-
 function alignLeadSalespersonWithThread(lead, text, threadNorm) {
-  const hay = [text, threadNorm, lead?.message_body, lead?.message].join("\n");
-  const slug = inferProjectSlugFromHay(hay);
+  const slug = inferActiveProjectSlug(text, threadNorm, lead);
   if (!slug || !SSP_SALESPERSON_BY_SLUG[slug]) return lead || {};
   const expected = SSP_SALESPERSON_BY_SLUG[slug];
   const current = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "");
@@ -901,8 +1075,7 @@ function alignLeadSalespersonWithThread(lead, text, threadNorm) {
     primary_salesperson_phone: expected.phone,
     salesperson_phone: expected.phone,
     assigned_to: expected.name,
-    primary_project_name:
-      slug === "singapore-miracle" ? "Singapore Miracle" : slug === "singapore-marina" ? "Singapore Marina" : lead?.primary_project_name || "",
+    primary_project_name: slugToDisplay(slug),
   };
 }
 
@@ -970,7 +1143,7 @@ function enforceProjectSalesperson(text, lead, threadNorm) {
   } else if (/address and contact/i.test(t)) {
     t = t.replace(/address and contact:([^.!\n]+)/i, "address and contact:$1 Our specialist " + name + " will meet you — " + display);
   } else if (visitConfirm) {
-    t += "\n\nHamare specialist " + name + " aapko site par receive karenge — " + display + ".";
+    t += "\n\nHamare specialist *" + name + "* site par receive karenge.\n📞 " + display + ".";
   }
   return t;
 }
@@ -995,12 +1168,15 @@ function enforceProjectLocation(text, lead) {
   const inbound = String(lead?.message_body || lead?.message || "");
   if (!wantsLocation(inbound)) return String(text || "").trim();
 
-  let t = String(text || "").trim();
-  const mapLink = String(lead?.primary_map_link || "").trim();
-  const locText = String(lead?.primary_location_text || "").trim();
-  const projName = String(lead?.primary_project_name || lead?.property_interest || "Project").trim();
-  const spName = String(lead?.primary_salesperson_name || "").trim();
-  const spPhone = formatSpPhone(lead?.primary_salesperson_phone || "");
+  const activeSlug = inferActiveProjectSlug(text, "", lead);
+  const effectiveLead = activeSlug ? applyProjectAssetsToLead(lead, activeSlug) : lead || {};
+  let t = stripMisalignedProjectMedia(String(text || "").trim(), lead, activeSlug);
+  const mapLink = String(effectiveLead?.primary_map_link || "").trim();
+  const locText = String(effectiveLead?.primary_location_text || "").trim();
+  const projName =
+    String(effectiveLead?.primary_project_name || effectiveLead?.property_interest || "Project").trim();
+  const spName = String(effectiveLead?.primary_salesperson_name || "").trim();
+  const spPhone = formatSpPhone(effectiveLead?.primary_salesperson_phone || "");
 
   if (mapLink) {
     t = t
@@ -1010,12 +1186,12 @@ function enforceProjectLocation(text, lead) {
       .trim();
     if (!t.includes(mapLink)) {
       const block = [
-        "📍 " + projName + " — site location",
+        "📍 " + projName,
         locText || "",
-        "🗺️ Google Maps: " + mapLink,
+        "🗺️ Google Maps:\n" + mapLink,
       ]
         .filter(Boolean)
-        .join("\n");
+        .join("\n\n");
       t = (t ? t + "\n\n" : "") + block;
     }
     t = t.replace(/\s*—\s*\.\s*$/m, "").trim();
@@ -1024,18 +1200,79 @@ function enforceProjectLocation(text, lead) {
   }
 
   if (spName && spPhone) {
-    const tail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+    const tail = String(effectiveLead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
     const hasPhone = tail && t.replace(/\D/g, "").includes(tail);
     const hasName = new RegExp(spName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(t);
     if (!hasPhone || !hasName) {
       t +=
-        "\n\nSite visit ke liye aap hamare specialist " +
+        "\n\nHamare specialist *" +
         spName +
-        " se directly baat kar sakte hain: " +
+        "* se baat kar sakte hain.\n📞 " +
         spPhone;
     }
   }
   return t.trim();
+}
+
+function highlightFlatAndFloor(text) {
+  let t = String(text || "");
+  t = t.replace(/(\d[\d,]*)\s*(?:sq\.?\s*ft|SqFt|SQFT|sqft)/gi, (_, n) => `*${n.replace(/,/g, "")} sq ft*`);
+  t = t.replace(/(\d+)\s*(?:BHK|bhk)/g, (_, n) => `*${n} BHK*`);
+  t = t.replace(
+    /\b(ground\s+floor|basement|upper\s+ground|(?:\d+(?:st|nd|rd|th))\s+floor)\b/gi,
+    (m) => `*${m.replace(/\s+/g, " ")}*`,
+  );
+  return t.replace(/\*(\*([^*]+)\*)\*/g, "*$2*").replace(/\*\*([^*]+)\*\*/g, "*$1*");
+}
+
+function boldSalespersonInText(text, lead) {
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  if (!name || name.length < 3) return String(text || "");
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return String(text || "").replace(new RegExp(`(?<!\\*)\\b${esc}\\b(?!\\*)`, "gi"), `*${name}*`);
+}
+
+function splitProseLines(block) {
+  return block
+    .replace(/([.!?])\s+(?=[A-Z\u0900-\u097F*😊👍])/g, "$1\n")
+    .replace(/,\s+(?=Main |Aap |Yeh |Hamare |Site |Kya |Kab |Exact |Perfect |Great )/g, ",\n")
+    .trim();
+}
+
+function polishWhatsAppLayout(text, lead) {
+  let t = fixBrokenUrls(String(text || "").trim());
+  if (!t) return t;
+
+  const urlProt = protectUrls(t);
+  t = urlProt.text;
+  t = highlightFlatAndFloor(t);
+  t = boldSalespersonInText(t, lead);
+  t = restoreUrls(t, urlProt.urls);
+
+  const blocks = t.split(/\n\n+/).map((b) => b.trim()).filter(Boolean);
+  const out = [];
+  for (const block of blocks) {
+    if (/^(📍|🗺️|🎥|https?:\/\/|Bilkul!|Hamare specialist|Site visit)/i.test(block)) {
+      if (block.startsWith("🗺️") && /https?:\/\//.test(block) && !block.includes("\n")) {
+        out.push(block.replace(/(🗺️[^:\n]*:?)\s+(https?:\/\/\S+)/i, "$1\n$2"));
+      } else if (block.startsWith("📍") && block.includes(" — ") && !block.includes("\n")) {
+        out.push(block.replace(/\s*—\s*/, "\n"));
+      } else {
+        out.push(block);
+      }
+      continue;
+    }
+    if (/drive\.google\.com|maps\.app\.goo\.gl|youtu\.be/i.test(block)) {
+      out.push(block);
+      continue;
+    }
+    out.push(splitProseLines(block));
+  }
+  t = out.join("\n\n");
+  t = t.replace(/([^\n]) (https?:\/\/\S+)/g, "$1\n$2");
+  t = t.replace(/(?<!📞\s)(\n|^)(\+91\s[\d\s]{10,14})(?!\n)/g, "$1📞 $2");
+  t = t.replace(/(📞\s\+91[\d\s]{10,14})\s*([A-Za-z\u0900-\u097F])/g, "$1\n\n$2");
+  return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function enforceProjectMedia(text, lead, threadNorm) {
@@ -1090,8 +1327,12 @@ try {
 } catch (e) {
   /* node not in this execution */
 }
+lead = alignLeadProjectWithReply(lead, text, threadNorm);
 lead = alignLeadSalespersonWithThread(lead, text, threadNorm);
 text = swapWrongSalespersonPhonesInText(text, lead);
+const activeProjectSlug = inferActiveProjectSlug(text, threadNorm, lead);
+text = stripMisalignedProjectMedia(text, lead, activeProjectSlug);
+lead = activeProjectSlug ? applyProjectAssetsToLead(lead, activeProjectSlug) : lead;
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 const suppressMetaEcho = shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount);
 if (suppressMetaEcho) {
@@ -1121,6 +1362,7 @@ if (!String(text || "").trim()) {
 if (wantsMultipleBrochures(inboundDisplay, threadNorm) && countDistinctBrochureUrls(text) < 2) {
   text = buildMultiBrochureBundle(lead, threadNorm) || text;
 }
+text = polishWhatsAppLayout(text, lead);
 const suppressSend =
   suppressMetaEcho || (shouldSuppressOutboundReply(lead, threadNorm) && !String(text || "").trim());
 if (suppressSend) {

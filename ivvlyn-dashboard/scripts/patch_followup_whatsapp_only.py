@@ -836,9 +836,10 @@ def _ensure_wa_comparison_nodes(w: dict) -> None:
 def _patch_comparison_branch_wiring(w: dict) -> None:
     _ensure_wa_comparison_nodes(w)
     con = w.setdefault("connections", {})
+    gate = "Gate Email Comparison" if _nodes_named(w, "Gate Email Comparison") else "Claude - Email Comparison"
     con["WA Enabled Check - Comparison"] = {
         "main": [
-            [{"node": "Claude - Email Comparison", "type": "main", "index": 0}],
+            [{"node": gate, "type": "main", "index": 0}],
             [{"node": "NoOp - Skip WA Comparison", "type": "main", "index": 0}],
         ]
     }

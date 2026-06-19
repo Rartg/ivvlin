@@ -3,9 +3,17 @@ import type { AgentType, Client } from "@/lib/types";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
-/** Verified against live `public.clients` — do not add `name` or `agent_type`. */
+/** Verified against live `public.clients` — do not add `name`, `plan`, `email`, or `agent_type`. */
 export const ADMIN_CLIENT_LIST_SELECT =
   "id, business_name, agent_name, industry, status, city, whatsapp_phone_id, instagram_page_id";
+
+/** Billing / admin table rows — `owner_email` not `email`; no `plan` column on clients. */
+export const ADMIN_CLIENT_BILLING_SELECT =
+  "id, business_name, owner_email, status, created_at, lead_credit_limit, lead_credits_used, whatsapp_phone_id, instagram_page_id";
+
+/** Credits rollup — same as billing minus created_at / owner_email. */
+export const ADMIN_CLIENT_CREDITS_SELECT =
+  "id, business_name, status, lead_credit_limit, lead_credits_used, plan_revenue_inr, whatsapp_phone_id, instagram_page_id";
 
 type ClientRow = {
   id: string;
@@ -42,6 +50,12 @@ export function mapAdminClientRow(row: ClientRow): Client {
     onboarded_at: null,
     notes: null,
   };
+}
+
+export type AdminDataClientMode = "service_role" | "session";
+
+export function adminDataClientMode(): AdminDataClientMode {
+  return createServiceRoleClient() ? "service_role" : "session";
 }
 
 export async function createAdminDataClient(): Promise<SupabaseClient | null> {

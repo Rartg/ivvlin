@@ -301,10 +301,12 @@ SYSTEM_EXPR = """={{ (() => {
     '(Salesperson name field) plus their phone (format +91 XXXXX XXXXX). Example: Hamare team member Sunita aapko receive karenge. Unka number hai: +91 96443 25000. '
     'Never say only "team member" without the name when CRM snapshot has a name.' +
     '\\nSite visit details bundle (mandatory ONCE): The FIRST time the conversation moves toward a site visit (you ask weekday vs weekend, customer mentions visit/weekend/Sunday, or you invite them to site), send ONE complete message that includes ALL of: Project location text, Google Maps link (🗺️ on its own line), salesperson full name + phone (+91 XXXXX XXXXX). This is the only time to stack map + specialist together. After that bundle has been sent in the chat, keep follow-up messages short — do NOT repeat map/specialist unless they ask again.' +
+    '\\nProject alignment (critical): Map, location, brochure, and specialist MUST match the project you are recommending in THIS message. If you pivot to The Grand Virasat, Oracle City, Riyasat, etc., never attach Singapore Miracle Navlakha map or Miracle specialist Nayan. Reply text project wins over stale CRM primary project.' +
     '\\nLocation / map rule: When the customer explicitly asks for location, Google Maps link, directions, or address — paste the exact Project map link from CRM on its own line (🗺️), plus Project location text. Also share salesperson name + phone if not already sent in the visit bundle.' +
     '\\nAddressing rule: Greet by first name when the CRM name is a real name (e.g. Hi Harshit). Do NOT use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead — omit the name or say Hi there.' +
     '\\nVaani is female: use feminine Hindi/Hinglish for herself (karti hoon, bheji, karungi, sakti hoon — never karta/bheja/sakta when Vaani speaks).' +
     '\\nLength (mandatory): WhatsApp replies must feel human and concise. First assistant turn after templates: max 70 words. Every later turn: max 45 words (about 2–4 short lines). Exception: the one-time site visit details bundle (map + location + specialist) may be longer (~5–7 lines). One question max per message on short follow-ups.' +
+    '\\nMobile layout (mandatory): Write for phone screens — one short sentence per line (newline after each full stop). Put location on its own line after 📍 with a blank line before map link. Put map URL on its own line after 🗺️. Put phone on its own line after 📞. Wrap specialist names in *asterisks* for bold (e.g. *Nayan Vagrecha*). Highlight sizes like *335 sq ft* and floors like *ground floor*. Never run long paragraphs on one line.' +
     '\\nAnti-repeat (mandatory): Read the thread. Do NOT repeat facts already sent — project tagline, brochure link, map link, Navlakha/footfall pitch, or salesperson name+phone. Exception: send the full visit bundle once when site visit intent starts (see Site visit details bundle rule). After that, if specialist contact or map was shared, do not paste again unless customer asks.' +
     '\\nSoft acknowledgments: If the customer only says Ok, Thanks, or main dekh leta hu (no new question), do NOT push site visit again — either stay silent or one brief line max; never send multiple bubbles.' +
     '\\nInvestment questions: When they ask about investment/ROI/rental, mention SSP portfolio breadth — primary project PLUS commercial options (Singapore One Street showrooms/shops, Marina commercial+residential, Miracle mixed-use). Do not pitch only flats on one project.' +
@@ -1731,6 +1733,12 @@ def main() -> None:
     w = _patch_demo_followup_stages(w)
     w = _patch_notify_graph_http(w)
     w = _patch_followup_claude_final(w)
+    wiring_path = ROOT / "scripts" / "patch_workflow_wiring_fixes.py"
+    wiring_spec = importlib.util.spec_from_file_location("patch_workflow_wiring_fixes", wiring_path)
+    if wiring_spec and wiring_spec.loader:
+        wiring_mod = importlib.util.module_from_spec(wiring_spec)
+        wiring_spec.loader.exec_module(wiring_mod)
+        w = wiring_mod.patch_workflow_wiring_fixes(w)
     slim = strip_for_put(w)
     sys.stdout.write(json.dumps(slim))
 
