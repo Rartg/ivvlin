@@ -24,6 +24,9 @@ const {
   shouldSuppressOutboundReply,
   shouldSuppressMetaFormEchoAfterWelcome,
   isAffirmativeToRecentAsk,
+  buildMultiBrochureBundle,
+  wantsMultipleBrochures,
+  countDistinctBrochureUrls,
 } = guards;
 
 const metaLead = {
@@ -289,6 +292,27 @@ const cases = [
         3,
       );
       assert.match(out, /One Street|LIG/i);
+    },
+  },
+  {
+    name: "dono projects sends two distinct brochure URLs",
+    fn: () => {
+      const thread = [
+        "Customer: View Commercial",
+        "Vaani: One Street aur Miracle dono mein premium options. Ya dono ke liye brochure chahiye?",
+        "Customer: Haa brochure bhej do dono projects ka",
+      ].join("\n");
+      const lead = {
+        name: "rishi Bhargave",
+        message_body: "Haa brochure bhej do dono projects ka",
+        primary_brochure_url: "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing",
+      };
+      assert.equal(wantsMultipleBrochures(lead.message_body, thread), true);
+      const bundle = buildMultiBrochureBundle(lead, thread);
+      assert.equal(countDistinctBrochureUrls(bundle), 2, bundle);
+      assert.match(bundle, /1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/);
+      assert.match(bundle, /194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/);
+      assert.doesNotMatch(bundle, /Marina|Oracle/i);
     },
   },
   {

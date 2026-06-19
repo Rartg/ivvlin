@@ -267,6 +267,73 @@ const ASSET_MAPS = {
   luxuria: "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
 };
 
+function wantsMultipleBrochures(inbound, threadNorm) {
+  const hay = (String(inbound || "") + "\n" + String(threadNorm || "")).toLowerCase();
+  if (/\bdono\b/.test(hay) && /\b(brochure|brochures|project|projects)\b/.test(hay)) return true;
+  if (/\bboth\b/.test(hay) && /\bbrochure/.test(hay)) return true;
+  if (/\bdono ke liye brochure/.test(hay)) return true;
+  return false;
+}
+
+function resolveMultiBrochureProjects(inbound, threadNorm) {
+  const inboundLow = String(inbound || "").toLowerCase();
+  const recentHay = (
+    inboundLow +
+    "\n" +
+    String(threadNorm || "")
+      .split("\n")
+      .slice(-10)
+      .join("\n")
+  ).toLowerCase();
+  const projects = [];
+  const add = (slug, label) => {
+    if (!projects.some((p) => p.slug === slug)) {
+      projects.push({ slug, label, url: ASSET_BROCHURES[slug] });
+    }
+  };
+  if (/one street|lig square|\blig\b|mahalaxmi/.test(recentHay)) {
+    add("singapore-one-street", "Singapore One Street (LIG Square)");
+  }
+  if (/miracle|navlakha/.test(recentHay)) add("singapore-miracle", "Singapore Miracle (Navlakha)");
+  if (/marina|vijay nagar/.test(inboundLow)) add("singapore-marina", "Singapore Marina (Vijay Nagar)");
+  if (/oracle|rau bypass/.test(inboundLow)) add("oracle-city", "Singapore Oracle City (Rau Bypass)");
+  if (projects.length >= 2) return projects.slice(0, 2).filter((p) => p.url);
+  if (/\bdono\b/.test(recentHay)) {
+    return [
+      {
+        slug: "singapore-one-street",
+        label: "Singapore One Street (LIG Square)",
+        url: ASSET_BROCHURES["singapore-one-street"],
+      },
+      {
+        slug: "singapore-miracle",
+        label: "Singapore Miracle (Navlakha)",
+        url: ASSET_BROCHURES["singapore-miracle"],
+      },
+    ].filter((p) => p.url);
+  }
+  return projects.filter((p) => p.url);
+}
+
+function countDistinctBrochureUrls(text) {
+  const urls = String(text || "").match(/https?:\/\/drive\.google\.com\/[^\s)\]]+/gi) || [];
+  return new Set(urls.map((u) => u.replace(/\s/g, ""))).size;
+}
+
+function buildMultiBrochureBundle(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (!wantsMultipleBrochures(inbound, threadNorm)) return "";
+  const projects = resolveMultiBrochureProjects(inbound, threadNorm);
+  if (projects.length < 2) return "";
+  const who = toDisplayName(lead?.name) || "aap";
+  const parts = [`Bilkul ${who}! 😊 Dono projects ke brochure:`];
+  for (const p of projects) {
+    parts.push(`\n\n${p.label}:\n${p.url}`);
+  }
+  parts.push("\n\nKoi sawaal ho toh batayein!");
+  return parts.join("");
+}
+
 function buildMandatoryAssetReply(lead, threadNorm) {
   const who = toDisplayName(lead?.name) || "aap";
   const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
@@ -278,7 +345,10 @@ function buildMandatoryAssetReply(lead, threadNorm) {
     ASSET_BROCHURES["singapore-miracle"];
   const mapLink = String(lead?.primary_map_url || lead?.maps_link || "").trim();
 
-  if (/\blig\b|one\s*street|mahalaxmi/.test(low + " " + threadLow)) {
+  const multi = buildMultiBrochureBundle(lead, threadNorm);
+  if (multi) return multi;
+
+  if (/\blig\b|one\s*street|mahalaxmi/.test(low + " " + threadLow) && !/\bdono\b/.test(low)) {
     const osBrochure = ASSET_BROCHURES["singapore-one-street"];
     return `${who}, bilkul! Singapore One Street (LIG Square) ka brochure:\n${osBrochure}\n\nYahan 62 showrooms, 149 shops aur 171 offices hain — commercial ke liye bahut strong option hai. Koi specific size ya budget batayein?`;
   }
@@ -429,4 +499,7 @@ module.exports = {
   buildMandatoryAssetReply,
   parseInboundDisplay,
   isDeferralAck,
+  wantsMultipleBrochures,
+  buildMultiBrochureBundle,
+  countDistinctBrochureUrls,
 };

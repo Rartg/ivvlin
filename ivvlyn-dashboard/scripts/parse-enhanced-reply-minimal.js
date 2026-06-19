@@ -213,6 +213,73 @@ const ASSET_MAPS = {
   luxuria: "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
 };
 
+function wantsMultipleBrochures(inbound, threadNorm) {
+  const hay = (String(inbound || "") + "\n" + String(threadNorm || "")).toLowerCase();
+  if (/\bdono\b/.test(hay) && /\b(brochure|brochures|project|projects)\b/.test(hay)) return true;
+  if (/\bboth\b/.test(hay) && /\bbrochure/.test(hay)) return true;
+  if (/\bdono ke liye brochure/.test(hay)) return true;
+  return false;
+}
+
+function resolveMultiBrochureProjects(inbound, threadNorm) {
+  const inboundLow = String(inbound || "").toLowerCase();
+  const recentHay = (
+    inboundLow +
+    "\n" +
+    String(threadNorm || "")
+      .split("\n")
+      .slice(-10)
+      .join("\n")
+  ).toLowerCase();
+  const projects = [];
+  const add = (slug, label) => {
+    if (!projects.some((p) => p.slug === slug)) {
+      projects.push({ slug, label, url: ASSET_BROCHURES[slug] });
+    }
+  };
+  if (/one street|lig square|\blig\b|mahalaxmi/.test(recentHay)) {
+    add("singapore-one-street", "Singapore One Street (LIG Square)");
+  }
+  if (/miracle|navlakha/.test(recentHay)) add("singapore-miracle", "Singapore Miracle (Navlakha)");
+  if (/marina|vijay nagar/.test(inboundLow)) add("singapore-marina", "Singapore Marina (Vijay Nagar)");
+  if (/oracle|rau bypass/.test(inboundLow)) add("oracle-city", "Singapore Oracle City (Rau Bypass)");
+  if (projects.length >= 2) return projects.slice(0, 2).filter((p) => p.url);
+  if (/\bdono\b/.test(recentHay)) {
+    return [
+      {
+        slug: "singapore-one-street",
+        label: "Singapore One Street (LIG Square)",
+        url: ASSET_BROCHURES["singapore-one-street"],
+      },
+      {
+        slug: "singapore-miracle",
+        label: "Singapore Miracle (Navlakha)",
+        url: ASSET_BROCHURES["singapore-miracle"],
+      },
+    ].filter((p) => p.url);
+  }
+  return projects.filter((p) => p.url);
+}
+
+function countDistinctBrochureUrls(text) {
+  const urls = String(text || "").match(/https?:\/\/drive\.google\.com\/[^\s)\]]+/gi) || [];
+  return new Set(urls.map((u) => u.replace(/\s/g, ""))).size;
+}
+
+function buildMultiBrochureBundle(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (!wantsMultipleBrochures(inbound, threadNorm)) return "";
+  const projects = resolveMultiBrochureProjects(inbound, threadNorm);
+  if (projects.length < 2) return "";
+  const who = toDisplayName(lead?.name) || "aap";
+  const parts = [`Bilkul ${who}! 😊 Dono projects ke brochure:`];
+  for (const p of projects) {
+    parts.push(`\n\n${p.label}:\n${p.url}`);
+  }
+  parts.push("\n\nKoi sawaal ho toh batayein!");
+  return parts.join("");
+}
+
 function buildMandatoryAssetReply(lead, threadNorm) {
   const who = toDisplayName(lead?.name) || "aap";
   const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
@@ -222,7 +289,10 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   const brochure = String(lead?.primary_brochure_url || "").trim() || ASSET_BROCHURES["singapore-miracle"];
   const mapLink = String(lead?.primary_map_url || lead?.maps_link || "").trim();
 
-  if (/\blig\b|one\s*street|mahalaxmi/.test(low + " " + threadLow)) {
+  const multi = buildMultiBrochureBundle(lead, threadNorm);
+  if (multi) return multi;
+
+  if (/\blig\b|one\s*street|mahalaxmi/.test(low + " " + threadLow) && !/\bdono\b/.test(low)) {
     return `${who}, bilkul! Singapore One Street (LIG Square) ka brochure:\n${ASSET_BROCHURES["singapore-one-street"]}\n\nYahan 62 showrooms, 149 shops aur 171 offices hain. Koi specific size ya budget batayein?`;
   }
   if (isAffirmativeToRecentAsk(threadNorm, inbound)) {
@@ -728,7 +798,7 @@ function stripDuplicateBlocks(text, threadNorm, opts) {
       .trim();
   }
 
-  t = t.replace(/\s{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  t = t.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   t = t.replace(/^[,.\-:\s]+/, "").trim();
   t = t.replace(/\bapp\.goo\.gl\/\S*/gi, "");
   t = t.replace(/(?:—\s*)?(?:yeh raha map|location ka map)\s*:?\s*/gi, "");
@@ -744,7 +814,7 @@ function stripDuplicateBlocks(text, threadNorm, opts) {
     t = original
       .replace(/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\S+/gi, "")
       .replace(/(?:Hamare|Our)\s+specialist[^.!?]*[.!?]?\s*/gi, "")
-      .replace(/\s{2,}/g, " ")
+      .replace(/[ \t]{2,}/g, " ")
       .trim();
   }
   return t;
@@ -762,6 +832,9 @@ function isVisitConfirmReply(text) {
 function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
   let t = String(text || "").trim();
   if (!t) return t;
+  if (countDistinctBrochureUrls(t) >= 2) {
+    return fixBrokenUrls(t);
+  }
   const bundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, t);
   t = stripDuplicateBlocks(t, threadNorm, { preserveVisitBundle: bundleTurn });
   const ongoing = shouldApplyIntroStrip(lead, threadNorm, threadMsgCount);
@@ -965,22 +1038,32 @@ function enforceProjectLocation(text, lead) {
   return t.trim();
 }
 
-function enforceProjectMedia(text, lead) {
+function enforceProjectMedia(text, lead, threadNorm) {
   let t = String(text || "").trim();
+  const inboundRaw = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const inbound = inboundRaw.toLowerCase();
+  const threadNormStr = String(threadNorm || "");
+
+  if (wantsMultipleBrochures(inboundRaw, threadNormStr)) {
+    const bundle = buildMultiBrochureBundle(lead, threadNormStr);
+    if (bundle) return bundle;
+  }
+
   const brochure = String(lead?.primary_brochure_url || "").trim();
   const video = String(lead?.primary_video_url || "").trim();
-  const inbound = String(lead?.message_body || lead?.message || "").toLowerCase();
   const wantsVideo = /\b(video|वीडियो|vedio|youtube|clip)\b/i.test(inbound);
   const wantsBrochure = /\b(brochure|broucer|broucher|brochur|pdf|photo|photos|details|detail)\b/i.test(inbound);
 
-  if (brochure && (wantsBrochure || /drive\.google\.com/i.test(t) || /drive\.\s*google/i.test(t))) {
-    t = t.replace(/https?:\/\/drive(?:\.\s*google\s*\.com|\.google\.com)\/[^\s)]+/gi, brochure);
+  if (brochure && wantsBrochure && countDistinctBrochureUrls(t) <= 1) {
+    if (/drive\.google\.com/i.test(t) || /drive\.\s*google/i.test(t)) {
+      t = t.replace(/https?:\/\/drive(?:\.\s*google\s*\.com|\.google\.com)\/[^\s)\]]+/gi, brochure);
+    }
     if (!/https?:\/\/drive\.google\.com/i.test(t)) {
       t += (t ? "\n\n" : "") + brochure;
     }
   }
   if (video && wantsVideo) {
-    t = t.replace(/https?:\/\/(?:youtu\.be\/|youtube\.com\/)[^\s)]+/gi, video);
+    t = t.replace(/https?:\/\/(?:youtu\.be\/|youtube\.com\/)[^\s)\]]+/gi, video);
     if (!/(?:youtu\.be\/|youtube\.com\/)/i.test(t)) {
       t += (t ? "\n\n" : "") + "🎥 " + video;
     }
@@ -1020,7 +1103,7 @@ if (suppressMetaEcho) {
 }
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
-text = enforceProjectMedia(text, lead);
+text = enforceProjectMedia(text, lead, threadNorm);
 text = enforceProjectLocation(text, lead);
 const visitBundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, text);
 text = applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount);
@@ -1034,6 +1117,9 @@ text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
 const inboundDisplay = parseInboundDisplay(lead?.message_body || lead?.message || "");
 if (!String(text || "").trim()) {
   text = buildMandatoryAssetReply(lead, threadNorm) || "";
+}
+if (wantsMultipleBrochures(inboundDisplay, threadNorm) && countDistinctBrochureUrls(text) < 2) {
+  text = buildMultiBrochureBundle(lead, threadNorm) || text;
 }
 const suppressSend =
   suppressMetaEcho || (shouldSuppressOutboundReply(lead, threadNorm) && !String(text || "").trim());
