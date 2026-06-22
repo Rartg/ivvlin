@@ -1,32 +1,34 @@
-export type InboxQueueFilter =
-  | "all"
-  | "unassigned"
-  | "mine"
-  | "pinned"
-  | "open"
-  | "resolved"
-  | "unread"
-  | "human"
-  | "automation";
+export type InboxQueueFilter = "all" | "pinned" | "follow_up" | "site_visit";
 
-const INBOX_FILTER_VALUES: InboxQueueFilter[] = [
-  "all",
+/** Legacy URL values from older inbox chips — map to "all". */
+const LEGACY_INBOX_FILTERS = new Set([
   "unassigned",
   "mine",
-  "pinned",
   "open",
   "resolved",
   "unread",
   "human",
   "automation",
-];
+]);
+
+const INBOX_FILTER_VALUES: InboxQueueFilter[] = ["all", "pinned", "follow_up", "site_visit"];
+
+export function leadIsInFollowUpInbox(
+  followUpStep: number | null | undefined,
+  followUpPaused: boolean | null | undefined,
+): boolean {
+  const step =
+    typeof followUpStep === "number" && !Number.isNaN(followUpStep)
+      ? followUpStep
+      : Number(followUpStep ?? 0);
+  if (step < 1 || step > 6) return false;
+  return !followUpPaused;
+}
 
 export function parseInboxFilter(raw: string | undefined): InboxQueueFilter {
-  const legacyHidden = new Set<InboxQueueFilter>(["unassigned", "mine", "open", "resolved"]);
+  if (raw && LEGACY_INBOX_FILTERS.has(raw)) return "all";
   if (raw && INBOX_FILTER_VALUES.includes(raw as InboxQueueFilter)) {
-    const f = raw as InboxQueueFilter;
-    if (legacyHidden.has(f)) return "all";
-    return f;
+    return raw as InboxQueueFilter;
   }
   return "all";
 }

@@ -9,14 +9,18 @@ import ConversationThread from "@/components/dashboard/ConversationThread";
 import InboxTeamPanel, { type TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { isLatestConversationResolved } from "@/lib/inbox/lead-filters";
 import {
   markLeadChatOpened,
   readOpenedLeadIds,
   showInboxUnreadDot,
 } from "@/lib/inbox/opened-leads";
 import { cn } from "@/lib/utils";
-import { buildConversationsPath, type InboxQueueFilter } from "@/lib/conversations/inbox-filter";
+import {
+  buildConversationsPath,
+  leadIsInFollowUpInbox,
+  type InboxQueueFilter,
+} from "@/lib/conversations/inbox-filter";
+import type { InboxListItem } from "@/lib/conversations/load-inbox-list";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { compareInboxItems, isInboxNoiseMessage } from "@/lib/inbox/inbox-surface-message";
@@ -26,33 +30,9 @@ import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type Conv
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
 export { parseInboxFilter, buildConversationsPath } from "@/lib/conversations/inbox-filter";
 
-type LeadThreadListItem = {
-  lead_id: string;
-  /** `leads.id` uuid for n8n `messages` live subscription */
-  lead_uuid?: string | null;
-  lead_name: string | null;
-  phone: string | null;
-  email: string | null;
-  channel: Channel;
-  preview: string | null;
-  created_at: string;
-  lead_created_at?: string;
-  score: number | null;
-  mode: "ai" | "human";
-  assigned_to_user_id: string | null;
-  inbox_starred: boolean;
-  first_response_due_at: string | null;
-  inbox_locked_until: string | null;
-  inbox_locked_by: string | null;
-  last_customer_message_at: string | null;
-  last_agent_response_at: string | null;
-  latest_conversation_status: string | null;
-  inbox_status: string | null;
-};
-
 type Props = {
   clientId: string;
-  items: LeadThreadListItem[];
+  items: InboxListItem[];
   activeLeadId: string | null;
   threadMessages: ThreadMessage[];
   team: TeamMember[];
@@ -67,12 +47,43 @@ const CHANNEL_OPTIONS = [
 ];
 
 const QUEUE_CHIPS: { value: InboxQueueFilter; label: string }[] = [
-  { value: "all", label: "All" },
+  { value: "all", label: "All leads" },
   { value: "pinned", label: "Pinned" },
-  { value: "unread", label: "Unread" },
-  { value: "human", label: "Human" },
-  { value: "automation", label: "AI" },
+  { value: "follow_up", label: "Follow up" },
+  { value: "site_visit", label: "Site visit" },
 ];
+
+function stubInboxItem(leadId: string, overrides: Partial<InboxListItem> = {}): InboxListItem {
+  const now = new Date().toISOString();
+  return {
+    lead_id: leadId,
+    lead_uuid: null,
+    lead_name: null,
+    phone: null,
+    email: null,
+    channel: "whatsapp",
+    preview: null,
+    created_at: now,
+    lead_created_at: now,
+    score: null,
+    mode: "ai",
+    assigned_to_user_id: null,
+    inbox_starred: false,
+    first_response_due_at: null,
+    inbox_locked_until: null,
+    inbox_locked_by: null,
+    last_customer_message_at: null,
+    last_agent_response_at: null,
+    latest_conversation_status: null,
+    inbox_status: null,
+    follow_up_step: 0,
+    follow_up_paused: false,
+    stage: null,
+    status: null,
+    has_site_visit: false,
+    ...overrides,
+  };
+}
 
 export default function ConversationsClient({
   clientId,
@@ -264,27 +275,12 @@ export default function ConversationsClient({
             const idx = prev.findIndex((i) => i.lead_id === row.lead_id);
             if (idx === -1) {
               return [
-                {
-                  lead_id: row.lead_id!,
-                  lead_uuid: null,
-                  lead_name: null,
-                  phone: null,
-                  email: null,
+                stubInboxItem(row.lead_id!, {
                   channel: row.channel ?? "whatsapp",
                   preview,
                   created_at,
-                  score: null,
-                  mode: "ai",
-                  assigned_to_user_id: null,
-                  inbox_starred: false,
-                  first_response_due_at: null,
-                  inbox_locked_until: null,
-                  inbox_locked_by: null,
-                  last_customer_message_at: null,
-                  last_agent_response_at: null,
                   latest_conversation_status: row.conversation_status ?? null,
-                  inbox_status: null,
-                },
+                }),
                 ...prev,
               ];
             }
@@ -419,23 +415,11 @@ export default function ConversationsClient({
     const q = query.trim().toLowerCase();
     let list = listItems;
     if (channelTab !== "all") list = list.filter((i) => i.channel === channelTab);
-    if (queueFilter === "unassigned") list = list.filter((i) => !i.assigned_to_user_id);
-    if (queueFilter === "mine" && currentUserId) list = list.filter((i) => i.assigned_to_user_id === currentUserId);
-    if (queueFilter === "mine" && !currentUserId) list = [];
-    if (queueFilter === "open") {
-      list = list.filter((i) => !isLatestConversationResolved(i.latest_conversation_status, i.inbox_status));
+    if (queueFilter === "pinned") list = list.filter((i) => i.inbox_starred);
+    if (queueFilter === "follow_up") {
+      list = list.filter((i) => leadIsInFollowUpInbox(i.follow_up_step, i.follow_up_paused));
     }
-    if (queueFilter === "resolved") {
-      list = list.filter((i) => isLatestConversationResolved(i.latest_conversation_status, i.inbox_status));
-    }
-    if (queueFilter === "unread") {
-      list = list.filter((i) => showInboxUnreadDot(i, openedLeadIds));
-    }
-    if (queueFilter === "pinned") {
-      list = list.filter((i) => i.inbox_starred);
-    }
-    if (queueFilter === "human") list = list.filter((i) => i.mode === "human");
-    if (queueFilter === "automation") list = list.filter((i) => i.mode === "ai");
+    if (queueFilter === "site_visit") list = list.filter((i) => i.has_site_visit);
     if (!q.length) return list;
     return list.filter((i) => {
       const basic = (i.lead_name ?? "").toLowerCase().includes(q) || (i.preview ?? "").toLowerCase().includes(q);
@@ -447,29 +431,7 @@ export default function ConversationsClient({
 
   const activeLead =
     listItems.find((i) => i.lead_id === activeId) ??
-    (activeId
-      ? {
-          lead_id: activeId,
-          lead_uuid: null,
-          lead_name: "Lead",
-          phone: null,
-          email: null,
-          channel: "whatsapp" as Channel,
-          preview: null,
-          created_at: new Date().toISOString(),
-          score: null,
-          mode: "ai" as const,
-          assigned_to_user_id: null,
-          inbox_starred: false,
-          first_response_due_at: null,
-          inbox_locked_until: null,
-          inbox_locked_by: null,
-          last_customer_message_at: null,
-          last_agent_response_at: null,
-          latest_conversation_status: null,
-          inbox_status: null,
-        }
-      : null);
+    (activeId ? stubInboxItem(activeId, { lead_name: "Lead" }) : null);
   const activeThread = activeId ? threadByLead[activeId] ?? [] : [];
 
   useEffect(() => {
@@ -478,8 +440,9 @@ export default function ConversationsClient({
   }, [activeId, activeLead?.lead_uuid]);
 
   function navigateFilter(next: InboxQueueFilter) {
-    setQueueFilter(next);
-    router.replace(buildConversationsPath(activeId, next));
+    const resolved = queueFilter === next && next !== "all" ? "all" : next;
+    setQueueFilter(resolved);
+    router.replace(buildConversationsPath(activeId, resolved));
   }
 
   async function openLead(leadId: string) {
@@ -573,8 +536,15 @@ export default function ConversationsClient({
             </div>
 
             <div>
-              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
-                Filter
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5c5c5c]">
+                  Filter
+                </div>
+                <div className="text-[10px] text-[#777]">
+                  {filtered.length === listItems.length
+                    ? `${listItems.length} leads`
+                    : `${filtered.length} of ${listItems.length} leads`}
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {QUEUE_CHIPS.map(({ value, label }) => (
