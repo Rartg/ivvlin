@@ -236,17 +236,40 @@ function hmacSha256Hex(secret, message) {
   return sha256Hex(outer);
 }
 
-async function signInteraktBody(bodyStr, signingSecret) {
-  let secret = String(signingSecret || '').trim();
-  if (!secret) {
-    try {
-      secret = String(
-        (typeof $env !== 'undefined' && ($env.INTERAKT_WEBHOOK_SECRET || $env.INTERAKT_API_KEY)) || ''
-      ).trim();
-    } catch (e) {
-      secret = '';
-    }
+function looksLikeInteraktApiKey(secret) {
+  const s = String(secret || '').trim();
+  if (!s) return false;
+  if (/^bi1Q/i.test(s)) return true;
+  if (/^Basic\s+/i.test(s)) return true;
+  try {
+    const decoded = atob(s.replace(/^Basic\s+/i, ''));
+    if (/^[^:]+:[A-Za-z0-9_-]{10,}$/.test(decoded)) return true;
+  } catch (e) {
+    /* not base64 */
   }
+  return false;
+}
+
+function resolveInteraktSigningSecret(explicit) {
+  const direct = String(explicit || '').trim();
+  if (direct && !looksLikeInteraktApiKey(direct)) return direct;
+  try {
+    const zoho = String(
+      (typeof $env !== 'undefined' && $env.ZOHO_BOTHOOKS_SIGNING_SECRET) || ''
+    ).trim();
+    if (zoho && !looksLikeInteraktApiKey(zoho)) return zoho;
+    const wh = String(
+      (typeof $env !== 'undefined' && $env.INTERAKT_WEBHOOK_SECRET) || ''
+    ).trim();
+    if (wh && !looksLikeInteraktApiKey(wh)) return wh;
+  } catch (e) {
+    return '';
+  }
+  return '';
+}
+
+async function signInteraktBody(bodyStr, signingSecret) {
+  const secret = resolveInteraktSigningSecret(signingSecret);
   if (!secret || !bodyStr) return '';
 
   if (globalThis.crypto && crypto.subtle) {

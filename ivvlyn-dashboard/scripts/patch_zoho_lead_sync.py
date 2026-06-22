@@ -14,7 +14,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] zoho webhook-only v12 manual-backfill-self-sign"
+MARKER = "[ivvlyn] zoho webhook-only v13 raw-forward-fallback"
 META_VAANI_ONLY = "[ivvlyn] meta leadgen vaani-only no zoho"
 ZOHO_DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
 META_LEAD_CAPTURE_NODE = "Forward Meta Lead Capture"
@@ -74,22 +74,28 @@ const project = resolveCtwaProjectDisplay({{
   primary_project_name: parsed.ad_project || '',
 }});
 
+const originalBody = bodyIsString && typeof zohoBody === 'string' ? zohoBody : JSON.stringify(zohoBody || {{}});
+const signingSecret = resolveInteraktSigningSecret('');
 let zohoBodyEnriched = false;
-if (project) {{
-  const enriched = enrichInteraktBodyForZoho(zohoBody, project);
+let enrichedBody = '';
+if (project && signingSecret) {{
+  const enriched = enrichInteraktBodyForZoho(originalBody, project);
   if (enriched.enriched) {{
-    zohoBody = enriched.bodyStr;
-    bodyIsString = true;
+    enrichedBody = enriched.bodyStr;
     zohoBodyEnriched = true;
   }}
 }}
 
 return [{{ json: {{
   zoho_url: url,
-  zoho_body: zohoBody,
-  zoho_body_is_string: bodyIsString,
+  zoho_body: originalBody,
+  zoho_body_is_string: true,
   interakt_signature: sig,
+  zoho_original_body: originalBody,
+  zoho_original_signature: sig,
+  zoho_enriched_body: enrichedBody,
   zoho_body_enriched: zohoBodyEnriched,
+  zoho_can_resign: !!signingSecret,
   ivvlyn_project: project || '',
 }} }}];
 """
@@ -97,53 +103,98 @@ return [{{ json: {{
 FORWARD_TO_ZOHO_JS = rf"""// {MARKER} interakt http
 {_FORWARD_JS}
 
+async function postBothooks(url, bodyStr, sig, project, meta) {{
+  const headers = {{
+    'Content-Type': 'application/json',
+    'Interakt-Signature': sig,
+  }};
+  if (project) {{
+    headers['X-Ivvlyn-Project'] = project;
+    headers['X-Ivvlyn-Property-Interest'] = project;
+    headers['X-Ivvlyn-Primary-Project-Name'] = project;
+  }}
+  const out = await this.helpers.httpRequest({{
+    method: 'POST',
+    url,
+    headers,
+    timeout: 15000,
+    body: bodyStr,
+  }});
+  const sigBad = out?.message === 'Invalid webhook signature';
+  const ok = zohoResponseOk(out) && !sigBad;
+  return {{ out, ok, sigBad }};
+}}
+
 const prep = $input.first().json || {{}};
 const url = String(prep.zoho_url || '').trim();
-let sig = String(prep.interakt_signature || '').trim();
 const project = String(prep.ivvlyn_project || '').trim();
+const originalBody = String(prep.zoho_original_body || prep.zoho_body || '').trim();
+const originalSig = String(prep.zoho_original_signature || prep.interakt_signature || '').trim();
+const enrichedBody = String(prep.zoho_enriched_body || '').trim();
 
 if (!url) {{
   return [{{ json: {{ zoho_forward_ok: false, error: 'zoho_forward_missing_url' }} }}];
 }}
-
-let bodyStr = '';
-if (prep.zoho_body_is_string && typeof prep.zoho_body === 'string') {{
-  bodyStr = prep.zoho_body;
-}} else {{
-  bodyStr = JSON.stringify(prep.zoho_body || {{}});
-}}
-
-if (prep.zoho_body_enriched) {{
-  const secret = String($env.INTERAKT_WEBHOOK_SECRET || $env.INTERAKT_API_KEY || '').trim();
-  if (!secret) {{
-    return [{{ json: {{ zoho_forward_ok: false, error: 'missing_interakt_signing_secret_for_enriched_body', ivvlyn_project: project }} }}];
-  }}
-  sig = await signInteraktBody(bodyStr, secret);
-  if (!sig) {{
-    return [{{ json: {{ zoho_forward_ok: false, error: 'signing_failed_for_enriched_body', ivvlyn_project: project }} }}];
-  }}
-}} else if (!sig) {{
+if (!originalBody || !originalSig) {{
   return [{{ json: {{ zoho_forward_ok: false, error: 'missing_interakt_signature', skipped: true }} }}];
 }}
 
-const headers = {{
-  'Content-Type': 'application/json',
-  'Interakt-Signature': sig,
-}};
-if (project) headers['X-Ivvlyn-Project'] = project;
+let mode = 'bothooks_interakt_raw';
+let bodyStr = originalBody;
+let sig = originalSig;
+let triedEnriched = false;
 
-const req = {{ method: 'POST', url, headers, timeout: 15000, body: bodyStr }};
+if (prep.zoho_body_enriched && enrichedBody && prep.zoho_can_resign) {{
+  const secret = resolveInteraktSigningSecret('');
+  const newSig = secret ? await signInteraktBody(enrichedBody, secret) : '';
+  if (newSig) {{
+    triedEnriched = true;
+    try {{
+      const first = await postBothooks.call(this, url, enrichedBody, newSig, project, {{ enriched: true }});
+      if (first.ok) {{
+        return [{{ json: {{
+          ...first.out,
+          zoho_forward_ok: true,
+          zoho_url: url,
+          ivvlyn_project: project,
+          zoho_via: 'bothooks_interakt_enriched',
+          zoho_body_enriched: true,
+        }} }}];
+      }}
+    }} catch (e) {{
+      /* fall through to raw forward */
+    }}
+  }}
+}}
 
 try {{
-  const out = await this.helpers.httpRequest(req);
-  const dup = out?.details?.data?.[0]?.code === 'DUPLICATE_DATA';
-  const sigBad = out?.message === 'Invalid webhook signature';
-  const created = out?.status === 'success' || String(out?.message || '').toLowerCase().includes('created');
-  const ok = dup || (created && !sigBad);
-  return [{{ json: {{ ...out, zoho_forward_ok: ok, zoho_url: url, ivvlyn_project: project, zoho_via: 'bothooks_interakt', zoho_body_enriched: !!prep.zoho_body_enriched }} }}];
+  const raw = await postBothooks.call(this, url, bodyStr, sig, project, {{ enriched: false, triedEnriched }});
+  const hint = triedEnriched && raw.sigBad
+    ? 'Enriched Zoho body rejected — forwarded raw Interakt payload. Set INTERAKT_WEBHOOK_SECRET (Interakt Developer Settings webhook secret, not API key) for project traits injection.'
+    : (raw.sigBad ? 'Invalid webhook signature on raw Interakt payload' : '');
+  return [{{ json: {{
+    ...raw.out,
+    zoho_forward_ok: raw.ok,
+    zoho_url: url,
+    ivvlyn_project: project,
+    zoho_via: mode,
+    zoho_body_enriched: false,
+    zoho_forward_degraded: triedEnriched && raw.ok,
+    zoho_hint: hint,
+  }} }}];
 }} catch (e) {{
   const msg = e?.response?.body || e?.message || String(e);
-  return [{{ json: {{ zoho_forward_ok: false, error: msg, zoho_url: url, ivvlyn_project: project, zoho_via: 'bothooks_interakt', zoho_body_enriched: !!prep.zoho_body_enriched }} }}];
+  return [{{ json: {{
+    zoho_forward_ok: false,
+    error: msg,
+    zoho_url: url,
+    ivvlyn_project: project,
+    zoho_via: mode,
+    zoho_body_enriched: false,
+    zoho_hint: triedEnriched
+      ? 'Set INTERAKT_WEBHOOK_SECRET in n8n (Interakt Developer Settings — not the API key)'
+      : '',
+  }} }}];
 }}
 """
 
@@ -192,7 +243,7 @@ if (isCtwa) {{
 }}
 
 const row = $input.first().json || {{}};
-const secret = String(row.zoho_signing_secret || '').trim();
+const secret = resolveInteraktSigningSecret(row.zoho_signing_secret || '');
 const url = String(row.zoho_webhook_url || '{ZOHO_DEFAULT_URL}').trim();
 if (!url.startsWith('http')) {{
   return [{{ json: {{ zoho_forward_ok: false, error: 'invalid_zoho_webhook_url', zoho_url: url, source: src }} }}];
@@ -263,9 +314,9 @@ if (!project) {{
 if (!project) project = 'Singapore Miracle';
 
 const url = String($env.ZOHO_INTERAKT_WEBHOOK_URL || '{ZOHO_DEFAULT_URL}').trim();
-const secret = String($env.INTERAKT_WEBHOOK_SECRET || $env.INTERAKT_API_KEY || '').trim();
+const secret = resolveInteraktSigningSecret('');
 if (!url) return [{{ json: {{ ok: false, error: 'missing_zoho_webhook_url', lead_id: leadId }} }}];
-if (!secret) return [{{ json: {{ ok: false, error: 'missing_interakt_signing_secret', lead_id: leadId }} }}];
+if (!secret) return [{{ json: {{ ok: false, error: 'missing_interakt_webhook_secret_not_api_key', lead_id: leadId, zoho_hint: 'Set INTERAKT_WEBHOOK_SECRET in n8n (Interakt Developer Settings webhook secret)' }} }}];
 
 const lead = {{
   name,
@@ -432,7 +483,7 @@ NODE_SET_LEADGEN = "Attach Zoho Signing - Leadgen"
 NODE_SET_CAPTURE = "Attach Zoho Signing - Capture"
 
 ZOHO_SIGNING_SECRET_EXPR = (
-    "={{ String($env.INTERAKT_WEBHOOK_SECRET || $env.INTERAKT_API_KEY || '').trim() }}"
+    "={{ String($env.INTERAKT_WEBHOOK_SECRET || $env.ZOHO_BOTHOOKS_SIGNING_SECRET || '').trim() }}"
 )
 ZOHO_WEBHOOK_URL_EXPR = (
     "={{ String($env.ZOHO_INTERAKT_WEBHOOK_URL || '"
