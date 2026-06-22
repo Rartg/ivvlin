@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { addDays, format } from "date-fns";
+import { addDays } from "date-fns";
+import { formatSiteVisitDashboard } from "@/lib/site-visits/ist-time";
 import { buildConversationsPath } from "@/lib/conversations/inbox-filter";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
@@ -103,7 +104,7 @@ export async function GET() {
       status: string | null;
       created_at: string;
     };
-    const when = row.scheduled_at ? format(new Date(row.scheduled_at), "EEE d MMM · h:mm a") : "TBD";
+    const when = row.scheduled_at ? formatSiteVisitDashboard(row.scheduled_at) : "TBD";
     items.push({
       id: `visit-${row.id}`,
       title: "Site visit booked",

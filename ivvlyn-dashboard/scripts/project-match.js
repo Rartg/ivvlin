@@ -31,13 +31,20 @@ const SLUG_MAP = {
   onestreet: "singapore-one-street",
   grandvirasat: "the-grand-virasat",
   virasat: "the-grand-virasat",
+  grandriyasat: "the-grand-riyasat",
+  riyasat: "the-grand-riyasat",
+  riyasatmahal: "the-grand-riyasat",
+  kingestatemaharaja: "king-estate-maharaja",
+  maharaja: "king-estate-maharaja",
   oraclecity: "oracle-city",
   luxuria: "luxuria",
 };
 
 const PROJECT_HINTS = [
   [/navlakha|singapore\s*miracle|\bmiracle\b/i, "singapore-miracle"],
-  [/grand\s*virasat|virasat/i, "the-grand-virasat"],
+  [/grand\s*virasat|\bvirasat\b/i, "the-grand-virasat"],
+  [/grand\s*riyasat|\briyasat\b/i, "the-grand-riyasat"],
+  [/king\s*estate|maharaja/i, "king-estate-maharaja"],
   [/one\s*street|onestreet/i, "singapore-one-street"],
   [/singapore\s*marina|\bmarina\b/i, "singapore-marina"],
   [/luxuria/i, "luxuria"],
@@ -45,12 +52,14 @@ const PROJECT_HINTS = [
 ];
 
 function slugFromHash(msg) {
-  const hash = String(msg || "")
-    .toLowerCase()
-    .match(/#([a-z0-9_-]+)/);
-  if (!hash) return "";
-  const tag = hash[1].replace(/[^a-z0-9]/g, "");
-  return SLUG_MAP[tag] || "";
+  const re = /#([a-z0-9][a-z0-9 _-]*)/gi;
+  let m;
+  while ((m = re.exec(String(msg || "")))) {
+    const tag = m[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    const slug = SLUG_MAP[tag];
+    if (slug) return slug;
+  }
+  return "";
 }
 
 function slugFromInterestedIn(msg) {
@@ -214,6 +223,8 @@ function inferProjectFromMetaFieldData(fields) {
       "singapore-marina": "Singapore Marina",
       "singapore-one-street": "Singapore One Street",
       "the-grand-virasat": "The Grand Virasat",
+      "the-grand-riyasat": "The Grand Riyasat",
+      "king-estate-maharaja": "King Estate Maharaja",
       "oracle-city": "Singapore Oracle City",
       luxuria: "Luxuria",
     }[slug] || ""
@@ -226,17 +237,23 @@ const SSP_DISPLAY_BY_SLUG = {
   "singapore-marina": "Singapore Marina",
   "singapore-one-street": "Singapore One Street",
   "the-grand-virasat": "The Grand Virasat",
+  "the-grand-riyasat": "The Grand Riyasat",
+  "king-estate-maharaja": "King Estate Maharaja",
   "oracle-city": "Singapore Oracle City",
   luxuria: "Luxuria",
+  "brokers-form": "Brokers Form",
 };
 
 const SSP_SALESPERSON_BY_SLUG = {
   "the-grand-virasat": { name: "Sunita", phone: "919644325000" },
+  "the-grand-riyasat": { name: "Anil Sindhiya", phone: "919893412663" },
+  "king-estate-maharaja": { name: "Kamal Rathore", phone: "917471106617" },
   "singapore-one-street": { name: "Priyanka", phone: "917471144333" },
   "singapore-miracle": { name: "Nayan Vagrecha", phone: "917471185956" },
   "singapore-marina": { name: "Pooja Joshi", phone: "917471170193" },
   "oracle-city": { name: "Nandan Kumar", phone: "917471173293" },
   luxuria: { name: "Dinesh", phone: "919644327000" },
+  "brokers-form": { name: "Pooja Joshi", phone: "917471170193" },
 };
 
 function alignLeadSalespersonWithThread(lead, text, threadNorm) {

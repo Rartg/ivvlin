@@ -29,7 +29,15 @@ def main() -> int:
     assert _run({"message": "Interested in Miracle, send me details #miracle"}) == "Singapore Miracle"
     assert _run({"message": "Interested in One Street, send me details #onestreet"}) == "Singapore One Street"
     assert _run({"message": "Interested  Miracle, send me details #miracle."}) == "Singapore Miracle"
+    assert _run({"message": "Interested in Grand Riyasat, send details #grandriyasat"}) == "The Grand Riyasat"
+    assert _run({"message": "Interested in King Estate Maharaja #maharaja"}) == "King Estate Maharaja"
+    assert _run({"message": "Intrested in Riyasat Mahal #Riyasat Mahal"}) == "The Grand Riyasat"
+    assert _run({"message": "Intrested in Oracle city #Oracle city"}) == "Singapore Oracle City"
+    assert _run({"message": "Super Corridor Riyasat plots rate?"}) == "The Grand Riyasat"
+    assert _run({"message": "King Estate Maharaja 1000 sqft"}) == "King Estate Maharaja"
     assert _run({"primary_project_name": "Marina"}) == "Singapore Marina"
+    assert _run({"primary_project_name": "yes", "message": "Grand Riyasat brochure"}) == "The Grand Riyasat"
+    assert _run({"message": "Grand Virasat township"}) == "The Grand Virasat"
     assert _run({"message": "hi"}) == ""
     print("OK ctwa project resolve")
     return 0

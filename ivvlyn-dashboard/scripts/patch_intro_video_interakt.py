@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-MARKER = "[ivvlyn] intro video interakt v7 tpl-intro-1-emoji-line"
+MARKER = "[ivvlyn] intro video interakt v8 ctwa-no-wrong-video-fallback"
 DEFAULT_INTRO_LINK = "https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT"
 INTRO_SESSION_BODY_PREFIX = (
     "Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.\\n\\n"
@@ -63,8 +63,12 @@ INTRO_BODY_EXPR = (
     "    link = String(bm.primary_video_url || (bm.primary_project && bm.primary_project.video_url) || '').trim(); "
     "  } catch (e) {} "
     "} "
-    f"if (!link) link = '{DEFAULT_INTRO_LINK}'; "
+    "var isCtwa = src.indexOf('ctwa') >= 0 || String(nl.ctwa_matched || prep.ctwa_matched || '').toLowerCase() === 'true'; "
+    f"if (!link && !isCtwa) link = '{DEFAULT_INTRO_LINK}'; "
     f"var body = '{INTRO_SESSION_BODY_PREFIX}' + link + '{INTRO_SESSION_BODY_SUFFIX}'; "
+    "if (!link && isCtwa) { "
+    "  body = 'Namaste! 🙏\\n\\nWelcome to Sarthak Singapore Group — where trust meets excellence.'; "
+    "} "
     "var forceTpl = isLeadForm && !isInbound; "
     "var tplName = String($env.SSP_WA_TPL_LEAD_INTRO || 'ssp_lead_intro_1').trim(); "
     "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "

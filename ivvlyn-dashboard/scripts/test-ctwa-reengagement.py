@@ -51,32 +51,19 @@ def node_js(w: dict, name: str) -> str:
 
 
 def simulate_ctwa_route(text: str, *, has_lead: bool, vaani_managed: bool) -> tuple[str, str]:
-    """Mirror Vaani Engagement Router CTWA branch."""
-    prefill = "Interested in Miracle, send me details #miracle"
-    slug = "miracle"
-    project = "Miracle"
+    """Mirror Vaani Engagement Router CTWA branch via ctwa-prefill-match.js."""
+    import subprocess
 
-    def norm_msg(s: str) -> str:
-        s = s.lower().strip()
-        s = re.sub(r"\bhii+\b", "hi", s)
-        s = re.sub(r"\s+", " ", s)
-        return re.sub(r"[.!?,]+$", "", s)
-
-    nt = norm_msg(text)
-    ctwa_match = None
-    template = norm_msg(prefill)
-    if nt == template or "#" + slug in nt or nt.endswith(slug):
-        ctwa_match = {"project": project, "slug": slug}
-    elif "interested in" in nt and norm_msg(project) in nt:
-        ctwa_match = {"project": project, "slug": slug}
-
-    if ctwa_match:
-        if has_lead and vaani_managed:
-            return "incoming_reply", "ctwa_reengagement_reply"
-        return "lead_capture", "ctwa_welcome_resend" if has_lead else "ctwa_allowlist"
-    if has_lead and vaani_managed:
-        return "incoming_reply", "existing_vaani_lead"
-    return "silent", "unknown_phone_not_ctwa"
+    cfg = json.loads((ROOT / "ctwa-prefill-config.json").read_text(encoding="utf-8"))
+    payload = json.dumps({"text": text, "cfg": cfg, "hasLead": has_lead, "vaaniManaged": vaani_managed})
+    script = (
+        f"const m = require({json.dumps(str(ROOT / 'ctwa-prefill-match.js'))});\n"
+        f"const p = {payload};\n"
+        "const r = m.routeCtwaGate(p.text, p.cfg, { hasLead: p.hasLead, vaaniManaged: p.vaaniManaged });\n"
+        "console.log(JSON.stringify([r.route, r.reason]));\n"
+    )
+    route, reason = json.loads(subprocess.check_output(["node", "-e", script], text=True).strip())
+    return route, reason
 
 
 def simulate_cooldown_guard(
@@ -113,11 +100,25 @@ def test_router_ctwa_reengagement() -> None:
     assert route2 == "lead_capture"
 
     route3, reason3 = simulate_ctwa_route(
-        "Intrested in Maharaja , Share the brochure #Maharaja",
+        "Interested in Maharaja, send me details #Maharaja",
         has_lead=True,
         vaani_managed=True,
     )
-    assert route3 == "incoming_reply" and reason3 == "existing_vaani_lead"
+    assert route3 == "incoming_reply" and reason3 == "ctwa_reengagement_reply", (route3, reason3)
+
+    route4, reason4 = simulate_ctwa_route(
+        "Interested in Riyasat Mahal, send me details #Riyasat Mahal",
+        has_lead=False,
+        vaani_managed=False,
+    )
+    assert route4 == "lead_capture" and reason4 == "ctwa_allowlist", (route4, reason4)
+
+    route5, reason5 = simulate_ctwa_route(
+        "Interested in Oracle city, send me details #Oracle city",
+        has_lead=False,
+        vaani_managed=False,
+    )
+    assert route5 == "lead_capture" and reason5 == "ctwa_allowlist", (route5, reason5)
 
 
 def test_cooldown_dnd_inbound() -> None:
@@ -152,6 +153,9 @@ def test_workflow_wiring(w: dict) -> None:
 
     router = node_js(w, "Vaani Engagement Router")
     assert "ctwa_reengagement_reply" in router
+    assert "ctwaSlugHit" in router
+    assert "Riyasat Mahal" in router
+    assert "Oracle city" in router
 
     guard_js = node_js(w, "Outbound Cooldown Guard")
     assert "outbound cooldown v5" in guard_js

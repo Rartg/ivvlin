@@ -9,14 +9,23 @@ function resolveProject(lead) {
     if (h.includes('miracle')) return 'Singapore Miracle';
     if (h.includes('marina')) return 'Singapore Marina';
     if (h.includes('one street') || h.includes('onestreet')) return 'Singapore One Street';
+    if (h.includes('grand riyasat') || h.includes('riyasat mahal') || (h.includes('riyasat') && !h.includes('virasat')))
+      return 'The Grand Riyasat';
+    if (h.includes('king estate') || h.includes('maharaja')) return 'King Estate Maharaja';
     if (h.includes('grand virasat') || h.includes('virasat')) return 'The Grand Virasat';
     if (h.includes('oracle')) return 'Singapore Oracle City';
     if (h.includes('luxuria')) return 'Luxuria';
     return hint;
   }
-  const msg = String(lead.message || lead.text || '').toLowerCase();
+  const msg = String(lead.message || lead.message_body || lead.text || '').toLowerCase();
   if (msg.includes('miracle')) return 'Singapore Miracle';
   if (msg.includes('marina')) return 'Singapore Marina';
+  if (/grand\s*riyasat|riyasat\s*mahal|\briyasat\b/.test(msg) && !/virasat/.test(msg)) return 'The Grand Riyasat';
+  if (/king\s*estate|maharaja/.test(msg)) return 'King Estate Maharaja';
+  if (msg.includes('oracle')) return 'Singapore Oracle City';
+  if (msg.includes('luxuria')) return 'Luxuria';
+  if (msg.includes('virasat')) return 'The Grand Virasat';
+  if (msg.includes('one street') || msg.includes('onestreet')) return 'Singapore One Street';
   return '';
 }
 
@@ -24,6 +33,69 @@ function normalizePhone(raw) {
   let d = String(raw || '').replace(/\D/g, '');
   if (d.length === 10) d = '91' + d;
   return d;
+}
+
+/** Inject canonical CTWA project into Interakt-shaped webhook body for Zoho CRM. */
+function enrichInteraktBodyForZoho(bodyInput, project) {
+  const projectName = String(project || '').trim();
+  if (!projectName) {
+    const raw = typeof bodyInput === 'string' ? bodyInput : JSON.stringify(bodyInput || {});
+    return { bodyStr: raw, enriched: false };
+  }
+
+  let root;
+  if (typeof bodyInput === 'string') {
+    try {
+      root = JSON.parse(bodyInput);
+    } catch (e) {
+      return { bodyStr: bodyInput, enriched: false };
+    }
+  } else if (bodyInput && typeof bodyInput === 'object') {
+    root = JSON.parse(JSON.stringify(bodyInput));
+  } else {
+    return { bodyStr: String(bodyInput || ''), enriched: false };
+  }
+
+  const data = root.data || (root.body && root.body.data) || null;
+  if (!data || typeof data !== 'object') {
+    const raw = typeof bodyInput === 'string' ? bodyInput : JSON.stringify(root);
+    return { bodyStr: raw, enriched: false };
+  }
+
+  data.customer = data.customer || {};
+  data.customer.traits = data.customer.traits || {};
+  const traits = data.customer.traits;
+  traits.project = projectName;
+  traits.property_interest = projectName;
+  traits.primary_project_name = projectName;
+  traits.ad_project = projectName;
+
+  data.message = data.message || {};
+  const rawMsg = String(data.message.message || '').trim();
+  const projectLow = projectName.toLowerCase();
+  const msgLow = rawMsg.toLowerCase();
+  let nextMsg = rawMsg;
+
+  if (!/\binterested\s+in\b/i.test(msgLow)) {
+    nextMsg = nextMsg.replace(/\bintrested\s+in\b/gi, 'Interested in');
+  }
+
+  const normalizedLow = nextMsg.toLowerCase();
+  const hasCanonical =
+    normalizedLow.includes('interested in ' + projectLow) ||
+    normalizedLow.includes('intrested in ' + projectLow);
+
+  if (!hasCanonical) {
+    nextMsg = nextMsg
+      ? nextMsg + '. Interested in ' + projectName
+      : 'Interested in ' + projectName;
+  }
+
+  data.message.message = nextMsg;
+  if (root.data) root.data = data;
+  else if (root.body) root.body.data = data;
+
+  return { bodyStr: JSON.stringify(root), enriched: true };
 }
 
 function buildInteraktBody(lead, opts) {
@@ -64,6 +136,14 @@ function buildInteraktBody(lead, opts) {
             phone: channel,
             whatsapp_opted_in: true,
             _internal_lead_source: src.includes('meta') ? 'Meta Lead Form' : 'Whatsapp',
+            ...(project
+              ? {
+                  project,
+                  property_interest: project,
+                  primary_project_name: project,
+                  ad_project: project,
+                }
+              : {}),
             ...(email ? { email } : {}),
             ...(city ? { city } : {}),
           },

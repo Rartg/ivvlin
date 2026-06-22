@@ -288,26 +288,26 @@ export function parseSoftVisitWindowFromChat(
     const anchor = m.created_at ? new Date(m.created_at) : referenceIso ? new Date(referenceIso) : new Date();
     if (Number.isNaN(anchor.getTime())) continue;
 
-    const at11 = (days: number) => {
-      const d = new Date(anchor);
-      d.setDate(d.getDate() + days);
-      d.setHours(11, 0, 0, 0);
-      return d;
+    const at11Ist = (daysFromAnchor: number) => {
+      const parts = istDateParts(anchor);
+      const day = istAddDays(parts, daysFromAnchor);
+      return new Date(istWallClockToUtcIso(day.year, day.month, day.day, 11, 0));
     };
 
     if (
       (/din/i.test(t) && /(ek|एक|1[\s-]*2|do|दो)/i.test(t) && /\bdekh/i.test(t)) ||
       /din\s+mein\s+dekh/i.test(t)
     ) {
-      return at11(2);
+      return at11Ist(2);
     }
-    if (/\bparso\b/i.test(t) && /\b(dekh|visit|aa|aana|free)\b/i.test(t)) return at11(2);
-    if (/\bkal\b/i.test(t) && /\b(dekh|visit|aa|aana|free|site)\b/i.test(t)) return at11(1);
+    if (/\bparso\b/i.test(t) && /\b(dekh|visit|aa|aana|free)\b/i.test(t)) return at11Ist(2);
+    if (/\bkal\b/i.test(t) && /\b(dekh|visit|aa|aana|free|site)\b/i.test(t)) return at11Ist(1);
     if (/\bweekend\b/i.test(t) && /\b(dekh|visit|free|aa)\b/i.test(t)) {
-      const d = at11(0);
-      const toSat = (6 - d.getDay() + 7) % 7 || 7;
-      d.setDate(d.getDate() + toSat);
-      return d;
+      const parts = istDateParts(anchor);
+      const weekday = istWeekday(anchor);
+      const toSat = (6 - weekday + 7) % 7 || 7;
+      const sat = istAddDays(parts, toSat);
+      return new Date(istWallClockToUtcIso(sat.year, sat.month, sat.day, 11, 0));
     }
   }
 
@@ -318,10 +318,9 @@ export function parseSoftVisitWindowFromChat(
     const body = String(m.message_body ?? "").toLowerCase();
     if (!/site visit confirm|visit confirm ho jayega|receive karenge|site par receive/i.test(body)) continue;
     const anchor = m.created_at ? new Date(m.created_at) : new Date();
-    const d = new Date(anchor);
-    d.setDate(d.getDate() + 2);
-    d.setHours(11, 0, 0, 0);
-    return d;
+    const parts = istDateParts(anchor);
+    const day = istAddDays(parts, 2);
+    return new Date(istWallClockToUtcIso(day.year, day.month, day.day, 11, 0));
   }
 
   return null;

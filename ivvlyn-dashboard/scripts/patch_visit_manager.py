@@ -14,7 +14,7 @@ import json
 import uuid
 from typing import Any
 
-MARKER = "[ivvlyn] visit manager v2"
+MARKER = "[ivvlyn] visit manager v4-schedule-resolve"
 
 ENRICH_NODE = "Enrich Visit From Site Visits"
 CALC_NODE = "Visit Action Calculator"
@@ -55,7 +55,7 @@ if (leadIds.length) {{
     supabaseUrl +
     '/rest/v1/site_visits?lead_id=in.(' + inList + ')' +
     '&status=in.(confirmed,booked,scheduled)' +
-    '&select=id,lead_id,scheduled_at,status,project_name,maps_link,reminder_24hr_sent,reminder_2hr_sent,no_show_message_sent,completed_at,feedback' +
+    '&select=id,lead_id,scheduled_at,status,project_name,maps_link,reminder_24hr_sent,reminder_2hr_sent,no_show_message_sent,completed_at,feedback,created_at,reschedule_history' +
     '&order=scheduled_at.desc';
   const rows = await this.helpers.httpRequest({{
     method: 'GET',
@@ -74,7 +74,39 @@ for (const item of items) {{
   const lead = item.json || {{}};
   const lid = String(lead.lead_id || '').trim();
   const visit = visitByLead[lid] || null;
-  const scheduledAt = visit?.scheduled_at || lead.next_follow_up || null;
+
+  function looksLikeBookingTimestamp(scheduledAt, anchor) {{
+    const s = new Date(scheduledAt).getTime();
+    const c = new Date(anchor).getTime();
+    if (Number.isNaN(s) || Number.isNaN(c)) return false;
+    return Math.abs(s - c) < 3 * 60 * 1000;
+  }}
+
+  function resolveVisitScheduledAt() {{
+    const sv = visit?.scheduled_at ? String(visit.scheduled_at) : '';
+    const nfu = lead.next_follow_up ? String(lead.next_follow_up) : '';
+    const created = visit?.created_at ? String(visit.created_at) : '';
+    if (sv && created && !looksLikeBookingTimestamp(sv, created)) return sv;
+    const history = Array.isArray(visit?.reschedule_history) ? visit.reschedule_history : [];
+    for (let i = history.length - 1; i >= 0; i--) {{
+      const entry = history[i] || {{}};
+      const to = entry.to ? String(entry.to) : '';
+      const at = entry.at ? String(entry.at) : '';
+      if (!to) continue;
+      if (at && looksLikeBookingTimestamp(to, at)) continue;
+      if (created && looksLikeBookingTimestamp(to, created)) continue;
+      return to;
+    }}
+    if (nfu && (!created || !looksLikeBookingTimestamp(nfu, created))) return nfu;
+    return sv || nfu || null;
+  }}
+
+  const scheduledAt = resolveVisitScheduledAt();
+  const rawScheduledAt = visit?.scheduled_at ? String(visit.scheduled_at) : '';
+  const scheduleDrifted = Boolean(rawScheduledAt && scheduledAt && rawScheduledAt !== scheduledAt);
+  const visitMs = scheduledAt ? new Date(scheduledAt).getTime() : NaN;
+  const hoursUntilVisit = Number.isNaN(visitMs) ? 0 : Math.max(0, (visitMs - Date.now()) / 3600000);
+  const resetReminders = scheduleDrifted && hoursUntilVisit > 6;
   out.push({{
     json: {{
       ...lead,
@@ -83,9 +115,9 @@ for (const item of items) {{
       visit_project_name: visit?.project_name || lead.primary_project_name || lead.property_interest || '',
       visit_maps_link: visit?.maps_link || lead.maps_url || '',
       visit_completed_at: visit?.completed_at || null,
-      reminder_24hr_sent: !!(visit?.reminder_24hr_sent),
-      reminder_2hr_sent: !!(visit?.reminder_2hr_sent),
-      no_show_message_sent: !!(visit?.no_show_message_sent),
+      reminder_24hr_sent: resetReminders ? false : !!(visit?.reminder_24hr_sent),
+      reminder_2hr_sent: resetReminders ? false : !!(visit?.reminder_2hr_sent),
+      no_show_message_sent: resetReminders ? false : !!(visit?.no_show_message_sent),
       post_visit_sent: String(visit?.feedback || '') === 'vaani_post_sent',
       next_follow_up: scheduledAt || lead.next_follow_up,
       property_interest: lead.property_interest || visit?.project_name || lead.primary_project_name || '',
@@ -128,26 +160,32 @@ for (const item of items) {{
   const hoursUntil = hoursDiff > 0 ? hoursDiff : 0;
   const hoursSince = hoursDiff < 0 ? Math.abs(hoursDiff) : 0;
 
-  if (stage === 'site_visit_booked') {{
+  let effectiveStage = stage;
+  if (stage === 'site_visit_no_show' && hoursUntil > 0) {{
+    // Lead rescheduled after a no-show — resume reminder flow.
+    effectiveStage = 'site_visit_booked';
+  }}
+
+  if (effectiveStage === 'site_visit_booked') {{
     if (!lead.reminder_24hr_sent) {{
-      if (hoursUntil > 0 && hoursUntil <= 30) {{
+      if (hoursUntil > 0 && hoursUntil <= 48) {{
         action = 'reminder_24hr';
-      }} else if (hoursUntil > 0 && hoursUntil <= 48) {{
-        // Catch-up: visit soon but hourly cron missed the narrow window
+      }} else if (hoursSince > 0 && hoursSince <= 168) {{
+        // Catch-up: hourly cron missed the window or visit time drifted (up to 7 days)
         action = 'reminder_24hr';
       }}
     }}
     if (action === 'none' && !lead.reminder_2hr_sent) {{
-      if (hoursUntil > 0 && hoursUntil <= 3.5) {{
+      if (hoursUntil > 0 && hoursUntil <= 6) {{
         action = 'reminder_2hr';
-      }} else if (hoursUntil > 0 && hoursUntil <= 6) {{
+      }} else if (hoursSince > 0 && hoursSince <= 6) {{
         action = 'reminder_2hr';
       }}
     }}
-    if (action === 'none' && !lead.no_show_message_sent && hoursSince >= 1 && hoursSince <= 12) {{
+    if (action === 'none' && !lead.no_show_message_sent && hoursSince >= 1 && hoursSince <= 168) {{
       action = 'no_show';
     }}
-  }} else if (stage === 'site_visit_completed') {{
+  }} else if (effectiveStage === 'site_visit_completed') {{
     const doneMs = new Date(completedAtRaw).getTime();
     const hoursSinceComplete = Number.isNaN(doneMs) ? hoursSince : (now - doneMs) / 3600000;
     if (!lead.post_visit_sent && hoursSinceComplete >= 20 && hoursSinceComplete <= 72) {{
@@ -283,6 +321,12 @@ def _ensure_mark_node(w: dict, name: str, patch: dict[str, Any], after_send: str
     tail = _visit_tail_targets(w, after_send, name)
     con[after_send] = {"main": [[{"node": name, "type": "main", "index": 0}]]}
     con[name] = {"main": [tail]}
+
+
+def repatch_visit_action_calculator(w: dict) -> dict:
+    """Force visit reminder catch-up timing — must run last in deploy."""
+    _patch_calc(w)
+    return w
 
 
 def patch_visit_manager(w: dict) -> dict:

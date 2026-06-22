@@ -21,6 +21,7 @@ import type { RescheduleHistoryEntry } from "@/lib/site-visits/reschedule-histor
 import VisitReschedulePicker from "@/components/dashboard/visits/VisitReschedulePicker";
 import VisitRescheduleHistorySheet from "@/components/dashboard/visits/VisitRescheduleHistorySheet";
 import { formatSiteVisitIst } from "@/lib/site-visits/ist-time";
+import { isUpcomingSiteVisit } from "@/lib/site-visits/load-client-site-visits";
 import type { SiteVisitRow } from "@/lib/site-visits/load-client-site-visits";
 
 export type { SiteVisitRow };
@@ -87,9 +88,7 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
 
   const stats = useMemo(() => {
     const now = nowTs;
-    const upcoming = visits.filter(
-      (v) => new Date(v.scheduled_at).getTime() >= now && !["completed", "no_show"].includes(v.status ?? ""),
-    );
+    const upcoming = visits.filter((v) => isUpcomingSiteVisit(v, new Date(now)));
     const done = visits.filter((v) => v.status === "completed" || Boolean(v.completed_at));
     return { upcoming: upcoming.length, done: done.length, total: visits.length };
   }, [visits, nowTs]);
@@ -106,9 +105,7 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
   const scoped = useMemo(() => {
     const now = nowTs;
     if (view === "upcoming") {
-      return filtered.filter(
-        (v) => new Date(v.scheduled_at).getTime() >= now && !["completed", "no_show"].includes(v.status ?? ""),
-      );
+      return filtered.filter((v) => isUpcomingSiteVisit(v, new Date(now)));
     }
     if (view === "past") {
       return filtered.filter(

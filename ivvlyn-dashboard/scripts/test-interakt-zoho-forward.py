@@ -99,7 +99,7 @@ def simulate_parse(webhook_json: dict) -> dict:
     meta = msg.get("meta_data") or {}
     ctwa_prefill = bool(
         __import__("re").search(
-            r"\b(interested in|i am interested|i saw your ad|from your ad|please share brochure)\b",
+            r"\b(interested in|intrested in|i am interested|i saw your ad|from your ad|please share brochure)\b",
             text,
             __import__("re").I,
         )
@@ -115,7 +115,7 @@ def simulate_parse(webhook_json: dict) -> dict:
     source = "ctwa_whatsapp" if (has_referral or ctwa_prefill) else "interakt_inbound"
 
     ad_project = ""
-    m = __import__("re").search(r"interested in\s+(.+?)(?:[,#]|\.|$)", text, __import__("re").I)
+    m = __import__("re").search(r"(?:interested|intrested)\s+in\s+(.+?)(?:[,#]|\.|$)", text, __import__("re").I)
     if m:
         ad_project = m.group(1).strip()
 
@@ -215,6 +215,23 @@ def main() -> None:
     parsed_status = simulate_parse(wh_status)
     assert parsed_status.get("ack_only") is True
     assert zoho_forward_body(wh_status) == DEMO_STATUS_PAYLOAD
+
+    # CTWA typo prefill (user ad copy)
+    wh_riyasat = {
+        "body": {
+            "type": "message_received",
+            "data": {
+                "customer": {"channel_phone_number": "9876543210", "traits": {"name": "Lead"}},
+                "message": {
+                    "message": "Intrested in Riyasat Mahal, Share the brochure and location #Riyasat Mahal",
+                    "meta_data": {"source_type": "ad"},
+                },
+            },
+        }
+    }
+    parsed_riyasat = simulate_parse(wh_riyasat)
+    assert parsed_riyasat["source"] == "ctwa_whatsapp"
+    assert "riyasat" in parsed_riyasat["ad_project"].lower()
 
     print("OK interakt-zoho-forward patch")
     print(f"  zoho default url: {ZOHO_DEFAULT_URL}")

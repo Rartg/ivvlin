@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-MARKER = "[ivvlyn] site visit upsert v1"
+MARKER = "[ivvlyn] site visit upsert v2"
 
 VISIT_RECORD_GATE_JS = f"""
 // {MARKER}
@@ -146,17 +146,6 @@ function pickMapLink() {{
 const leadKey = String(st.lead_id || st.id || '').trim();
 if (!leadKey) throw new Error('site_visit_missing_lead_id');
 
-const scheduledAt = parseScheduledAt() || new Date().toISOString();
-const project = pickProject();
-const mapsLink = pickMapLink() || null;
-const salespersonPhone = String(
-  enrich.primary_salesperson_phone || st.primary_salesperson_phone || st.salesperson_phone || ''
-).replace(/\\D/g, '');
-const assignedTo = String(enrich.primary_salesperson_name || st.primary_salesperson_name || '').trim() || null;
-const assignedPhone = String(
-  enrich.primary_salesperson_phone || st.primary_salesperson_phone || st.salesperson_phone || ''
-).replace(/\\D/g, '') || null;
-
 const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
 const supabaseKey = $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY;
 if (!supabaseUrl || !supabaseKey) throw new Error('site_visit_missing_supabase');
@@ -180,6 +169,21 @@ const existingRows = await http.call(this, {{
 }});
 const existing = Array.isArray(existingRows) ? existingRows[0] : null;
 const wasBooked = String(st.stage || '').toLowerCase() === 'site_visit_booked';
+
+const parsedSchedule = parseScheduledAt();
+const scheduledAt =
+  parsedSchedule ||
+  String(existing?.scheduled_at || '').trim() ||
+  new Date().toISOString();
+const project = pickProject();
+const mapsLink = pickMapLink() || null;
+const salespersonPhone = String(
+  enrich.primary_salesperson_phone || st.primary_salesperson_phone || st.salesperson_phone || ''
+).replace(/\\D/g, '');
+const assignedTo = String(enrich.primary_salesperson_name || st.primary_salesperson_name || '').trim() || null;
+const assignedPhone = String(
+  enrich.primary_salesperson_phone || st.primary_salesperson_phone || st.salesperson_phone || ''
+).replace(/\\D/g, '') || null;
 
 let visit;
 if (existing && existing.id) {{
@@ -281,6 +285,10 @@ def patch_create_site_visit_upsert(w: dict) -> None:
     if not n:
         raise SystemExit("Create Site Visit Record node not found")
     if MARKER in (n.get("parameters") or {}).get("jsCode", ""):
+        # v2: keep existing scheduled_at when message has no parseable slot
+        if "site visit upsert v2" in (n.get("parameters") or {}).get("jsCode", ""):
+            return
+        n["parameters"] = {"jsCode": UPSERT_SITE_VISIT_JS}
         return
     n["type"] = "n8n-nodes-base.code"
     n["typeVersion"] = 2

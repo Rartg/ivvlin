@@ -238,7 +238,7 @@ def test_workflow_meta_nodes(w: dict) -> None:
 
     bm = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Budget Matcher")
     assert "metaResolveProjectSlugFromFormId" in bm
-    assert "budget matcher ctwa video v6 meta-no-marina-fallback" in bm
+    assert "budget matcher ctwa video v7 router-slug-priority" in bm
 
     nld = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Normalize Lead Data")
     assert "meta form_id passthrough" in nld

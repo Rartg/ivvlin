@@ -57,12 +57,36 @@ PROJECT_TESTS = [
         "test_phone": "91999002004",
     },
     {
-        "label": "Oracle City",
+        "label": "Oracle city",
         "slug": "oracle-city",
-        "prefill": "Interested in Oracle City, send me details #oraclecity",
+        "prefill": "Interested in Oracle city, send me details #Oracle city",
         "brochure_id": "1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM",
         "video_id": "HVzU7ZxuI4M",
         "test_phone": "91999002005",
+    },
+    {
+        "label": "Luxuria",
+        "slug": "luxuria",
+        "prefill": "Interested in Luxuria, send me details #luxuria",
+        "brochure_id": "",
+        "video_id": "",
+        "test_phone": "91999002006",
+    },
+    {
+        "label": "Riyasat Mahal",
+        "slug": "the-grand-riyasat",
+        "prefill": "Interested in Riyasat Mahal, send me details #Riyasat Mahal",
+        "brochure_id": "10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI",
+        "video_id": "NQK_E1APFAI",
+        "test_phone": "91999002007",
+    },
+    {
+        "label": "Maharaja",
+        "slug": "king-estate-maharaja",
+        "prefill": "Interested in Maharaja, send me details #Maharaja",
+        "brochure_id": "1SRzOvboNKWzffp4hXt4gwPgC8s3nYqRJ",
+        "video_id": "",
+        "test_phone": "91999002008",
     },
 ]
 
@@ -78,8 +102,7 @@ def _norm(s: str) -> str:
 
 def slug_from_ctwa(msg: str) -> str:
     m = (msg or "").lower()
-    hm = re.search(r"#([a-z0-9_-]+)", m)
-    if hm:
+    for hm in re.finditer(r"#([a-z0-9][a-z0-9 _-]*)", m, re.I):
         tag = re.sub(r"[^a-z0-9]", "", hm.group(1))
         tag_map = {
             "miracle": "singapore-miracle",
@@ -87,6 +110,11 @@ def slug_from_ctwa(msg: str) -> str:
             "onestreet": "singapore-one-street",
             "grandvirasat": "the-grand-virasat",
             "virasat": "the-grand-virasat",
+            "grandriyasat": "the-grand-riyasat",
+            "riyasat": "the-grand-riyasat",
+            "riyasatmahal": "the-grand-riyasat",
+            "maharaja": "king-estate-maharaja",
+            "kingestatemaharaja": "king-estate-maharaja",
             "oraclecity": "oracle-city",
             "luxuria": "luxuria",
         }
@@ -99,6 +127,8 @@ def slug_from_ctwa(msg: str) -> str:
             (re.compile(r"miracle", re.I), "singapore-miracle"),
             (re.compile(r"oracle\s*city|singapore\s*oracle", re.I), "oracle-city"),
             (re.compile(r"grand\s*virasat|virasat", re.I), "the-grand-virasat"),
+            (re.compile(r"grand\s*riyasat|riyasat\s*mahal|\briyasat\b", re.I), "the-grand-riyasat"),
+            (re.compile(r"king\s*estate|maharaja", re.I), "king-estate-maharaja"),
             (re.compile(r"one\s*street|onestreet", re.I), "singapore-one-street"),
             (re.compile(r"marina", re.I), "singapore-marina"),
             (re.compile(r"luxuria", re.I), "luxuria"),

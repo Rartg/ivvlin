@@ -141,7 +141,7 @@ WA_HELPERS_JS = (
     "var brochure=ivvResolveBrochure(bm);"
     "if(brochure){"
     "return ('Yeh lo brochure — saari details isme hain: '+brochure).substring(0,1024);"
-    "}return 'Main aapko pricing aur floor plans jaldi share karti hoon.';} "
+    "}return 'Main aapko brochure aur project details jaldi share karti hoon.';} "
     "function ivvWelcomeBrochureBlock(bm){bm=bm||{};"
     "var brochure=ivvResolveBrochure(bm);"
     "var tpl=ivvWelcomeBrochureTemplate(bm);"
@@ -187,24 +187,29 @@ USE_INTERAKT_JS = (
 )
 
 MERGE_VISIT_CLIENT_JS = (
-    f"// {MARKER}\n"
-    "const lead = $input.first().json;\n"
+    f"// {MARKER} merge-all-items v2\n"
+    "const visitItems = $('Enrich Visit From Site Visits').all();\n"
+    "if (!visitItems.length) return [];\n"
     "const raw = $('Fetch Client Config Visit').first().json || {};\n"
     "const client = Array.isArray(raw) ? (raw[0] || {}) : raw;\n"
-    "const addr = lead.property_address || lead.property_interest || '';\n"
-    "const loc = lead.location_preference || '';\n"
-    "const maps = 'https://maps.google.com/?q=' + encodeURIComponent((addr + ' ' + loc).trim());\n"
     "const interaktKey = String($env.INTERAKT_API_KEY || '').trim();\n"
-    "return [{ json: {\n"
-    "  ...lead,\n"
-    "  client,\n"
-    "  wa_enabled: !!(client.whatsapp_enabled || interaktKey),\n"
-    "  wa_phone_id: client.whatsapp_phone_id || String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(),\n"
-    "  wa_token: client.whatsapp_access_token || String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(),\n"
-    "  maps_url: maps,\n"
-    "  msg91_key: client.msg91_auth_key || '',\n"
-    "  salesperson: client.salesperson_phone || ''\n"
-    "} }];"
+    "return visitItems.map((item) => {\n"
+    "  const lead = item.json || {};\n"
+    "  const addr = lead.property_address || lead.property_interest || lead.visit_project_name || '';\n"
+    "  const loc = lead.location_preference || '';\n"
+    "  const mapsLink = String(lead.visit_maps_link || lead.maps_url || '').trim();\n"
+    "  const maps = mapsLink || ('https://maps.google.com/?q=' + encodeURIComponent((addr + ' ' + loc).trim()));\n"
+    "  return { json: {\n"
+    "    ...lead,\n"
+    "    client,\n"
+    "    wa_enabled: !!(client.whatsapp_enabled || interaktKey),\n"
+    "    wa_phone_id: client.whatsapp_phone_id || String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(),\n"
+    "    wa_token: client.whatsapp_access_token || String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(),\n"
+    "    maps_url: maps,\n"
+    "    msg91_key: client.msg91_auth_key || '',\n"
+    "    salesperson: client.salesperson_phone || lead.primary_salesperson_phone || ''\n"
+    "  } };\n"
+    "});"
 )
 
 
@@ -556,6 +561,12 @@ def _patch_prepare_wa_request(w: dict) -> None:
         return
 
 
+def repatch_visit_merge_client(w: dict) -> dict:
+    """Force multi-item visit merge — must run last in deploy."""
+    _patch_visit_merge_client(w)
+    return w
+
+
 def patch_whatsapp_templates(w: dict) -> dict:
     if MARKER in json.dumps(w.get("nodes", [])[:1] if False else w.get("connections", {})):
         pass  # idempotent via node markers in jsonBody
@@ -578,7 +589,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
             defaults_js=(
                 "[ivvFirstName(lead.name), "
                 "'We have premium options in ' + String(lead.location_preference || 'Indore') + "
-                "+ ' matching your interest.']"
+                "' matching your interest.']"
             ),
             **_FOLLOWUP_TPL,
         ),
@@ -608,7 +619,7 @@ def patch_whatsapp_templates(w: dict) -> dict:
             defaults_js=(
                 "[ivvFirstName(lead.name), "
                 "'A family recently booked at ' + String(lead.property_interest || 'Singapore Marina') + "
-                "+ ' and loved the amenities.']"
+                "' and loved the amenities.']"
             ),
             **_FOLLOWUP_TPL,
         ),

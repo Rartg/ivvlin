@@ -97,6 +97,29 @@ function assert(cond, msg) {
   assert(pm.inferProjectFromMetaFieldData(fd) === "Singapore Miracle", "meta fields → Miracle");
 }
 
+// Riyasat thread → Anil Sindhiya
+{
+  const lead = {
+    primary_project_name: "Brokers Form",
+    message: "Grand Riyasat brochure chahiye",
+    thread_hay: "Customer: Riyasat plots ke baare mein batao",
+  };
+  const aligned = pm.alignLeadSalespersonWithThread(lead, "The Grand Riyasat Super Corridor plots", lead.thread_hay);
+  assert(aligned.primary_salesperson_name === "Anil Sindhiya", "Riyasat → Anil");
+  assert(String(aligned.primary_salesperson_phone).endsWith("12663"), "Riyasat → Anil phone");
+}
+
+// Maharaja → Kamal Rathore
+{
+  const lead = {
+    primary_project_name: "yes",
+    message: "King Estate Maharaja rate?",
+  };
+  const aligned = pm.alignLeadSalespersonWithThread(lead, "King Estate Maharaja plots Super Corridor", "");
+  assert(aligned.primary_salesperson_name === "Kamal Rathore", "Maharaja → Kamal");
+  assert(String(aligned.primary_salesperson_phone).endsWith("06617"), "Maharaja → Kamal phone");
+}
+
 // CTWA resolver ignores garbage hint
 {
   const ctwaSrc = readFileSync(join(root, "ctwa_project_resolve.js"), "utf8");
@@ -115,4 +138,4 @@ function assert(cond, msg) {
   );
 }
 
-console.log("OK salesperson project match (5 cases)");
+console.log("OK salesperson project match (7 cases)");

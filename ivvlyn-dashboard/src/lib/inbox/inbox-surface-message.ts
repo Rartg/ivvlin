@@ -1,16 +1,15 @@
 import { istDateParts } from "@/lib/site-visits/ist-time";
 import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { N8nMessageRow } from "@/lib/conversations/n8n-messages";
+import {
+  SSP_CTWA_PREFILLS,
+  normalizeCtwaMessage,
+} from "@/lib/automation/ctwa-allowlist";
 
-/** CTWA ad prefills — keep in sync with n8n engagement gate (`patch_vaani_engagement_gate.py`). */
-const CTWA_PREFILL_TEMPLATES = [
-  "interested in one street, send me details #onestreet",
-  "interested in the grand virasat, send me details #grandvirasat",
-  "interested in marina, send me details #marina",
-  "interested in miracle, send me details #miracle",
-  "interested in luxuria, send me details #luxuria",
-  "interested in oracle city, send me details #oraclecity",
-];
+/** CTWA ad prefills — keep in sync with scripts/ctwa-prefill-config.json */
+const CTWA_PREFILL_TEMPLATES = SSP_CTWA_PREFILLS.map((e) =>
+  normalizeCtwaMessage(e.prefill),
+);
 
 export type InboxSurfaceMessage = {
   preview: string;

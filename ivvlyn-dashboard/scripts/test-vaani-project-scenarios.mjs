@@ -23,7 +23,8 @@ const fn = new Function(
     isVisitDetailsBundleTurn, enforceProjectMedia, enforceProjectSalesperson,
     alignLeadSalespersonWithThread, alignLeadProjectWithReply, applyProjectAssetsToLead,
     inferActiveProjectSlug, stripMisalignedProjectMedia, swapWrongSalespersonPhonesInText,
-    fixBrokenUrls, countDistinctBrochureUrls,
+    fixBrokenUrls, countDistinctBrochureUrls, applyCustomerRequestedProjectFromInbound,
+    enforceNoPricePolicy,
   };`,
 );
 
@@ -45,10 +46,13 @@ const {
   swapWrongSalespersonPhonesInText,
   fixBrokenUrls,
   countDistinctBrochureUrls,
+  applyCustomerRequestedProjectFromInbound,
+  enforceNoPricePolicy,
 } = fn();
 
 function runPipeline(raw, lead, threadNorm, threadMsgCount) {
   let text = String(raw || "").trim();
+  lead = applyCustomerRequestedProjectFromInbound(lead, threadNorm);
   lead = alignLeadProjectWithReply(lead, text, threadNorm);
   lead = alignLeadSalespersonWithThread(lead, text, threadNorm);
   text = swapWrongSalespersonPhonesInText(text, lead);
@@ -63,8 +67,10 @@ function runPipeline(raw, lead, threadNorm, threadMsgCount) {
   if (visitBundleTurn) text = enforceSiteVisitDetailsBundle(text, lead);
   text = enforceProjectSalesperson(text, lead, threadNorm);
   text = enforceCallIntentReply(text, lead);
+  text = enforceNoPricePolicy(text, lead, threadNorm);
   if (!String(text || "").trim()) {
     text = buildMandatoryAssetReply(lead, threadNorm) || "";
+    text = enforceNoPricePolicy(text, lead, threadNorm);
   }
   text = polishWhatsAppLayout(text, lead);
   return { text, visitBundleTurn, activeSlug };

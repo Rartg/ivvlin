@@ -31,6 +31,14 @@ BROCHURE_FALLBACK = {
     "king-estate-maharaja": "https://drive.google.com/file/d/1SRzOvboNKWzffp4hXt4gwPgC8s3nYqRJ/view",
 }
 
+EXPECTED_SALESPERSON = {
+    "the-grand-riyasat": ("Anil Sindhiya", "919893412663"),
+    "king-estate-maharaja": ("Kamal Rathore", "917471106617"),
+    "brokers-form": ("Pooja Joshi", "917471170193"),
+}
+
+RIYASAT_VIDEO = "https://youtu.be/NQK_E1APFAI"
+
 
 def load_env() -> dict[str, str]:
     env: dict[str, str] = {}
@@ -48,7 +56,7 @@ def load_env() -> dict[str, str]:
 def supabase_projects(env: dict[str, str]) -> list[dict]:
     url = (
         f"{env['SUPABASE_URL'].rstrip('/')}/rest/v1/projects"
-        f"?client_id=eq.{SSP_CLIENT}&select=name,display_name,meta_form_ids,brochure_url,video_url,map_link,salesperson_phone,is_active"
+        f"?client_id=eq.{SSP_CLIENT}&select=name,display_name,meta_form_ids,brochure_url,video_url,map_link,salesperson_name,salesperson_phone,is_active"
     )
     req = urllib.request.Request(
         url,
@@ -112,11 +120,21 @@ def test_new_projects_assets(projects: list[dict]) -> None:
         assert head_ok(brochure), f"{slug} brochure URL not reachable: {brochure}"
         assert p.get("map_link"), f"{slug} missing map_link"
         assert head_ok(p["map_link"]), f"{slug} map not reachable"
-        assert not (p.get("salesperson_phone") or "").strip(), f"{slug} should use general SP for now"
+        exp_name, exp_phone = EXPECTED_SALESPERSON[slug]
+        assert p.get("salesperson_name") == exp_name, f"{slug} SP name"
+        phone = re.sub(r"\D", "", str(p.get("salesperson_phone") or ""))
+        assert phone.endswith(exp_phone[-10:]), f"{slug} SP phone expected {exp_phone}, got {p.get('salesperson_phone')}"
+
+    riyasat = by_name["the-grand-riyasat"]
+    assert RIYASAT_VIDEO in (riyasat.get("video_url") or ""), "Riyasat must have YouTube video in DB"
+    assert not (by_name["king-estate-maharaja"].get("video_url") or "").strip(), "Maharaja has no video"
 
     broker = by_name["brokers-form"]
     assert broker.get("meta_form_ids") == ["1545979390490154"]
     assert not broker.get("brochure_url"), "brokers-form should not have brochure"
+    b_name, b_phone = EXPECTED_SALESPERSON["brokers-form"]
+    assert broker.get("salesperson_name") == b_name
+    assert re.sub(r"\D", "", str(broker.get("salesperson_phone") or "")).endswith(b_phone[-10:])
 
 
 def test_broker_catalog_in_templates() -> None:
@@ -178,7 +196,7 @@ def test_workflow_patches() -> None:
     assert "the-grand-riyasat" in leadgen
 
     bm = next(n for n in w["nodes"] if n["name"] == "Budget Matcher")["parameters"]["jsCode"]
-    assert "budget matcher ctwa video v6 meta-no-marina-fallback" in bm
+    assert "budget matcher ctwa video v7 router-slug-priority" in bm
     assert "the-grand-riyasat" in bm
     assert "metaGeneralSalesPhone" in bm
     assert "meta_project_unresolved" in bm

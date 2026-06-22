@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Cutover gate: CTWA allowlist (5 project prefills + Hi/Hii openers) + Meta forms create Vaani leads.
+Cutover gate: CTWA allowlist (8 project prefills + Hi/Hii openers) + Meta forms create Vaani leads.
 Legacy / unknown phones → silent (no Workflow 1 welcome, no Workflow 3 Claude).
 
 Env: SSP_CTWA_PREFILL_JSON — optional override array [{\"project\",\"slug\",\"prefill\"}, ...]
@@ -12,44 +12,33 @@ import json
 import re
 import uuid
 from copy import deepcopy
+from pathlib import Path
 
 MARKER = "[ivvlyn] vaani engagement gate v1"
 CTWA_STRICT_MARKER = "ctwa_strict_v2"
+_CFG_PATH = Path(__file__).resolve().parent / "ctwa-prefill-config.json"
+DEFAULT_PREFILLS_JSON = _CFG_PATH.read_text(encoding="utf-8").strip()
 
-DEFAULT_PREFILLS_JSON = json.dumps(
-    [
-        {
-            "project": "One Street",
-            "slug": "onestreet",
-            "prefill": "Interested in One Street, send me details #onestreet",
-        },
-        {
-            "project": "The Grand Virasat",
-            "slug": "grandvirasat",
-            "prefill": "Interested in The Grand Virasat, send me details #grandvirasat",
-        },
-        {
-            "project": "Marina",
-            "slug": "marina",
-            "prefill": "Interested in Marina, send me details #marina",
-        },
-        {
-            "project": "Miracle",
-            "slug": "miracle",
-            "prefill": "Interested in Miracle, send me details #miracle",
-        },
-        {
-            "project": "Luxuria",
-            "slug": "luxuria",
-            "prefill": "Interested in Luxuria, send me details #luxuria",
-        },
-        {
-            "project": "Oracle City",
-            "slug": "oraclecity",
-            "prefill": "Interested in Oracle City, send me details #oraclecity",
-        },
-    ]
-)
+CTWA_MATCH_HELPERS = """
+function hashSlugsFromMsg(nt) {
+  const out = [];
+  const re = /#([a-z0-9][a-z0-9 _-]*)/gi;
+  let m;
+  while ((m = re.exec(nt))) {
+    out.push(String(m[1]).toLowerCase().replace(/[^a-z0-9]/g, ''));
+  }
+  return out;
+}
+function ctwaSlugHit(nt, slug) {
+  if (!slug) return false;
+  const s = String(slug).toLowerCase();
+  if (nt.includes('#' + s) || nt.endsWith(s)) return true;
+  const norm = s.replace(/[^a-z0-9]/g, '');
+  return hashSlugsFromMsg(nt).includes(norm);
+}
+"""
+
+_ROUTER_HELPERS_ESC = CTWA_MATCH_HELPERS.replace("{", "{{").replace("}", "}}")
 
 ROUTER_JS = rf"""// {MARKER}
 const norm = $input.first().json;
@@ -75,6 +64,7 @@ function normMsg(s) {{
     .trim()
     .replace(/[.!?,]+$/g, '');
 }}
+{_ROUTER_HELPERS_ESC}
 
 let cfg = {DEFAULT_PREFILLS_JSON};
 try {{
@@ -95,13 +85,13 @@ const nt = normMsg(text);
 for (const t of templates) {{
   if (!t.project) continue;
   if (nt === t.template) {{ ctwaMatch = t; break; }}
-  if (t.slug && (nt.includes('#' + t.slug) || nt.endsWith(t.slug))) {{ ctwaMatch = t; break; }}
+  if (ctwaSlugHit(nt, t.slug)) {{ ctwaMatch = t; break; }}
   if (nt.includes('interested in') && nt.includes(normMsg(t.project))) {{ ctwaMatch = t; break; }}
 }}
 if (!ctwaMatch && /^(hi|hello|hey|namaste)\\b/.test(nt) && nt.length <= 80) {{
   for (const t of templates) {{
     if (t.project && nt.includes(normMsg(t.project))) {{ ctwaMatch = t; break; }}
-    if (t.slug && nt.includes(t.slug)) {{ ctwaMatch = t; break; }}
+    if (t.slug && (nt.includes(t.slug) || ctwaSlugHit(nt, t.slug))) {{ ctwaMatch = t; break; }}
   }}
 }}
 
@@ -358,9 +348,13 @@ def _patch_wf3_gate(w: dict) -> None:
 
 
 def _ctwa_strict_block() -> str:
+    helpers = CTWA_MATCH_HELPERS.replace("hashSlugsFromMsg", "_hashSlugsFromMsg").replace(
+        "ctwaSlugHit", "_ctwaSlugHit"
+    )
     return (
         "function _nm(s){return String(s||'').toLowerCase().replace(/\\bhii+\\b/g,'hi').replace(/\\s+/g,' ').trim().replace(/[.!?,]+$/g,'');}\n"
-        "function _ctwaTpl(p){const proj=String(p.project||'').trim();const slug=String(p.slug||'').trim();"
+        + helpers
+        + "\nfunction _ctwaTpl(p){const proj=String(p.project||'').trim();const slug=String(p.slug||'').trim();"
         "const pf=String(p.prefill||'').trim();return _nm(pf||('Interested in '+proj+', send me details #'+slug));}\n"
         f"const _cfg = {DEFAULT_PREFILLS_JSON};\n"
         "const _nt = _nm(text);\n"
@@ -370,14 +364,14 @@ def _ctwa_strict_block() -> str:
         "  const slug = String(p.slug || '').trim();\n"
         "  const tpl = _ctwaTpl(p);\n"
         "  if (_nt === tpl) { _ctwa = true; break; }\n"
-        "  if (slug && (_nt.includes('#'+slug) || _nt.endsWith(slug))) { _ctwa = true; break; }\n"
+        "  if (_ctwaSlugHit(_nt, slug)) { _ctwa = true; break; }\n"
         "  if (_nt.includes('interested in') && _nt.includes(_nm(proj))) { _ctwa = true; break; }\n"
         "}\n"
         "if (!_ctwa && /^(hi|hello|hey|namaste)\\b/.test(_nt) && _nt.length <= 80) {\n"
         "  for (const p of _cfg) {\n"
         "    const slug = String(p.slug || '');\n"
         "    if (p.project && _nt.includes(_nm(p.project))) { _ctwa = true; break; }\n"
-        "    if (slug && _nt.includes(slug)) { _ctwa = true; break; }\n"
+        "    if (slug && (_nt.includes(slug) || _ctwaSlugHit(_nt, slug))) { _ctwa = true; break; }\n"
         "  }\n"
         "}\n"
         f"if (_ctwa) source = 'ctwa_whatsapp'; // {CTWA_STRICT_MARKER}"

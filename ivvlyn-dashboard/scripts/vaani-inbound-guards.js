@@ -123,7 +123,7 @@ function buildMetaFormEchoShortReply(lead) {
     lead?.primary_project_name || lead?.property_interest || lead?.ad_project || "",
   ).trim();
   if (proj) {
-    return `${who}, form receive ho gaya! ${proj} ke liye pricing, layout, ya site visit — kya pehle jaanna chahenge?`;
+    return `${who}, form receive ho gaya! ${proj} ke liye brochure, layout, ya site visit — kya pehle jaanna chahenge?`;
   }
   return `${who}, form mil gaya — shop, office, plot ya flat mein se kya dekh rahe hain?`;
 }

@@ -34,7 +34,7 @@ WA_COMPARISON_MARKER = "[ivvlyn] whatsapp comparison instead of email"
 TIMING_MARKER = "[ivvlyn] followup timing fix"
 TEMPLATES_READY_MARKER = "[ivvlyn] followup templates ready gate"
 SKIP_NO_UPDATE_MARKER = "[ivvlyn] skip noop no update"
-MERGE_CLIENT_MARKER = "[ivvlyn] merge client config fix"
+MERGE_CLIENT_MARKER = "[ivvlyn] merge client config fix v3-all-items"
 SUPABASE_KEY_EXPR = "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
 SUPABASE_AUTH_BEARER = "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
 READ_LEADS_URL = (
@@ -61,28 +61,31 @@ FOLLOWUP_SEND_WA_NODES = (
 
 MERGE_CLIENT_INTO_LEAD_JS = (
     f"// {MERGE_CLIENT_MARKER}\n"
-    "const lead = $input.first().json;\n"
-    "const calc = $('Smart Action Calculator').item.json;\n"
+    "const calcItems = $('Smart Action Calculator').all();\n"
+    "if (!calcItems.length) return [];\n"
     "const raw = $('Fetch Client Config 2').first().json || {};\n"
     "const client = Array.isArray(raw) ? (raw[0] || {}) : raw;\n"
     "const interaktKey = String($env.INTERAKT_API_KEY || '').trim();\n"
-    "return [{ json: {\n"
-    "  ...calc,\n"
-    "  client,\n"
-    "  wa_enabled: !!(client.whatsapp_enabled || interaktKey),\n"
-    "  sms_enabled: client.sms_enabled || false,\n"
-    "  ig_enabled: client.instagram_enabled || false,\n"
-    "  fb_enabled: client.facebook_enabled || false,\n"
-    "  msg91_key: client.msg91_auth_key || '',\n"
-    "  wa_phone_id: client.whatsapp_phone_id || "
+    "return calcItems.map((item) => {\n"
+    "  const calc = item.json || {};\n"
+    "  return { json: {\n"
+    "    ...calc,\n"
+    "    client,\n"
+    "    wa_enabled: !!(client.whatsapp_enabled || interaktKey),\n"
+    "    sms_enabled: client.sms_enabled || false,\n"
+    "    ig_enabled: client.instagram_enabled || false,\n"
+    "    fb_enabled: client.facebook_enabled || false,\n"
+    "    msg91_key: client.msg91_auth_key || '',\n"
+    "    wa_phone_id: client.whatsapp_phone_id || "
     "String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(),\n"
-    "  wa_token: client.whatsapp_access_token || "
+    "    wa_token: client.whatsapp_access_token || "
     "String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(),\n"
-    "  salesperson: calc.primary_salesperson_phone || '',\n"
-    "  primary_salesperson_name: calc.primary_salesperson_name || '',\n"
-    "  primary_salesperson_phone: calc.primary_salesperson_phone || '',\n"
-    "  system_prompt: client.system_prompt || ''\n"
-    "} }];"
+    "    salesperson: calc.primary_salesperson_phone || '',\n"
+    "    primary_salesperson_name: calc.primary_salesperson_name || '',\n"
+    "    primary_salesperson_phone: calc.primary_salesperson_phone || '',\n"
+    "    system_prompt: client.system_prompt || ''\n"
+    "  } };\n"
+    "});"
 )
 
 USE_INTERAKT_JS = (
@@ -222,7 +225,8 @@ CLAUDE_WA_URGENT_PROMPT = _claude_followup_messages_expr(
     "Fill template ssp_followup_urgent (3 params). "
     "params[0]=lead first name or 'there'. "
     "params[1]=project display name (e.g. Singapore Marina). "
-    "params[2]=one urgency sentence (limited units, price rise, or high demand) — 15-30 words."
+    "params[2]=one urgency sentence (limited units, high demand, or booking window) — 15-30 words. "
+    "Never mention price, rate, or rupee amounts."
 )
 
 CLAUDE_PROPERTIES_PROMPT = _claude_followup_messages_expr(
@@ -262,8 +266,9 @@ CLAUDE_COMPARISON_WA_JSON_BODY = (
     "var task = 'Fill template ssp_followup_comparison (2 params). "
     "params[0]=lead first name or there. "
     "params[1]=WhatsApp 3-property comparison body ONLY (template supplies Hi and closing): "
-    "for each property include name, location, BHK/size, price range, 3-4 positive highlights "
-    "(unique per project), approximate EMI. No cons or negatives. "
+    "for each property include name, location, BHK/size, 3-4 positive highlights "
+    "(unique per project), lifestyle and investment appeal. No cons or negatives. "
+    "Never mention price, rate, rupee amounts, lakh, crore, or per sq ft numbers. "
     "WhatsApp-friendly short lines, *bold* property names. 280-380 words. "
     "End with CTA to reply for site visit or call.';\n"
     "var prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n"
@@ -982,6 +987,16 @@ def _patch_route_connection_to_wa_urgent(w: dict) -> None:
         return
     target = SMS_TO_WA_RENAMES["SMS Enabled Check"]
     rb[1] = [{"node": target, "type": "main", "index": 0}]
+
+
+def repatch_merge_client_into_lead(w: dict) -> dict:
+    """Force multi-item merge — must run last in deploy."""
+    for n in w.get("nodes", []):
+        if n.get("name") != "Merge Client Into Lead":
+            continue
+        n.setdefault("parameters", {})["jsCode"] = MERGE_CLIENT_INTO_LEAD_JS
+        return w
+    raise SystemExit("Merge Client Into Lead node not found")
 
 
 def repatch_followup_claude_prompts(w: dict) -> dict:

@@ -18,6 +18,7 @@ import {
   isUpcomingSiteVisit,
   loadClientSiteVisits,
 } from "@/lib/site-visits/load-client-site-visits";
+import { formatSiteVisitDashboard, formatSiteVisitTimeIst } from "@/lib/site-visits/ist-time";
 import { temperatureFromScore } from "@/lib/leads/temperature";
 import { resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
 
@@ -541,7 +542,7 @@ export async function fetchLiveDashboardOverview(
   const siteVisits: VisitItem[] = upcomingSiteVisits.map((v) => ({
     leadName: v.lead_name?.trim() || "Lead",
     project: v.project_name?.trim() || "TBD",
-    time: format(new Date(v.scheduled_at), "EEE d MMM · h:mm a"),
+    time: formatSiteVisitDashboard(v.scheduled_at),
     salesperson: "Vaani",
     status: visitStatusLabel(v.status, v.scheduled_at),
   }));
@@ -783,7 +784,7 @@ export async function fetchLiveDashboardOverview(
     visitsTodayRows: visitsTodayRows.map((v) => ({
       leadName: v.lead_name?.trim() || "Lead",
       project: v.project_name?.trim() || "TBD",
-      time: format(new Date(v.scheduled_at), "h:mm a"),
+      time: formatSiteVisitTimeIst(v.scheduled_at),
     })),
     hotLeadRows: rows.filter(
       (l) => String(l.status ?? "").toLowerCase() === "hot" || (typeof l.score === "number" && l.score >= 70),

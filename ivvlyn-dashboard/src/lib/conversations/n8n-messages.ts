@@ -35,6 +35,7 @@ export function messageSenderLabel(
   if (direction === "inbound") return null;
   const st = String(senderType || "").toLowerCase();
   if (st === "vaani_ai" || st === "automated") return "Vaani";
+  if (st === "follow_up") return "Follow-up";
   if (st === "interakt_bot" || st === "chatbot" || st === "bot" || st === "automation") return "Chatbot";
   if (st === "agent" || st === "human" || st === "vaani_human") return "Agent";
   return null;
@@ -47,7 +48,12 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
   const st = String(row.sender_type || "").toLowerCase();
   const isAuto =
     direction === "outbound" &&
-    (st === "vaani_ai" || st === "automated" || st === "interakt_bot" || st === "chatbot" || st === "bot");
+    (st === "vaani_ai" ||
+      st === "automated" ||
+      st === "follow_up" ||
+      st === "interakt_bot" ||
+      st === "chatbot" ||
+      st === "bot");
   const created = row.created_at || new Date().toISOString();
   const body = String(row.message_body || "").trim();
   if (isInboxNoiseMessage(body)) return null;

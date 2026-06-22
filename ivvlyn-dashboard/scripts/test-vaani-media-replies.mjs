@@ -1,0 +1,215 @@
+/**
+ * Regression: price → no-price (not brochure), map/video for Luxuria & buttons.
+ * Run: node scripts/test-vaani-media-replies.mjs
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = dirname(fileURLToPath(import.meta.url));
+const src = readFileSync(join(root, "parse-enhanced-reply-minimal.js"), "utf8");
+const part1 = src.split("let response = $input.first().json")[0];
+const fnStart = src.indexOf("function formatSpPhone");
+const fnEnd = src.indexOf("text = stripLeadingPlannerMonologue");
+const fn = new Function(
+  `${part1}${src.slice(fnStart, fnEnd)}; return {
+    buildNoPriceReply, buildMandatoryAssetReply, buildLocationMapReply,
+    buildVideoOrMapFallbackReply, enforceNoPricePolicy, enforceProjectMedia,
+    enforceProjectLocation, wantsPricingInquiry, wantsLocation,
+    applyCustomerRequestedProjectFromInbound, applyProjectAssetsToLead,
+    inferProjectSlugFromHayFull, stripDuplicateBlocks, polishWhatsAppLayout,
+    repairGluedDriveUrls, buildBrochureResendReply, threadContainsBrochureUrl,
+    fixBrokenUrls, trimToMaxWords,
+    parseInboundDisplay, wantsMultipleBrochures, ensureMapLinkPresent,
+    textPromisesLocationWithoutMap,
+  };`,
+);
+
+const {
+  buildNoPriceReply,
+  buildMandatoryAssetReply,
+  buildLocationMapReply,
+  buildVideoOrMapFallbackReply,
+  enforceNoPricePolicy,
+  enforceProjectMedia,
+  enforceProjectLocation,
+  wantsPricingInquiry,
+  wantsLocation,
+  applyCustomerRequestedProjectFromInbound,
+  applyProjectAssetsToLead,
+  inferProjectSlugFromHayFull,
+  stripDuplicateBlocks,
+  polishWhatsAppLayout,
+  parseInboundDisplay,
+  wantsMultipleBrochures,
+  ensureMapLinkPresent,
+  textPromisesLocationWithoutMap,
+  repairGluedDriveUrls,
+  buildBrochureResendReply,
+  threadContainsBrochureUrl,
+  fixBrokenUrls,
+  trimToMaxWords,
+} = fn();
+
+const LUXURIA_MAP = "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9";
+const CLAUDE_BROCHURE_DUMP =
+  "Bilkul Adv! 😊 Dono projects ke brochure:\n\nSingapore One Street (LIG Square):\nhttps://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing\n\nSingapore Miracle (Navlakha):\nhttps://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing";
+
+let passed = 0;
+let failed = 0;
+
+function test(label, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${label}`);
+  } catch (e) {
+    failed++;
+    console.log(`  ✗ ${label}`);
+    console.log(`      ${e.message}`);
+  }
+}
+
+console.log("=== Media & price reply tests ===\n");
+
+test("Pricing details → no-price, not dual brochure", () => {
+  const lead = {
+    name: "Adv Kanhaiya Agrawal",
+    primary_project_name: "Singapore Miracle",
+    primary_salesperson_name: "Nayan Vagrecha",
+    primary_salesperson_phone: "917471185956",
+    message_body: "Pricing details",
+  };
+  const out = enforceNoPricePolicy(CLAUDE_BROCHURE_DUMP, lead, "");
+  assert.match(out, /rates hum WhatsApp par share nahi/i);
+  assert.doesNotMatch(out, /Dono projects ke brochure/i);
+  assert.doesNotMatch(out, /drive\.google\.com/i);
+});
+
+test("Rate? → no-price, not brochure", () => {
+  const lead = {
+    name: "ANUSHRI",
+    primary_project_name: "Singapore Miracle",
+    message_body: "Rate?",
+  };
+  const out = enforceNoPricePolicy(CLAUDE_BROCHURE_DUMP, lead, "");
+  assert.match(out, /brochure|site visit/i);
+  assert.doesNotMatch(out, /Dono projects/i);
+});
+
+test("wantsMultipleBrochures false on price ask", () => {
+  assert.equal(wantsMultipleBrochures("Pricing details", "Customer: Pricing details"), false);
+  assert.equal(wantsMultipleBrochures("Rate?", ""), false);
+});
+
+test("British Grand resolves to luxuria slug", () => {
+  assert.equal(inferProjectSlugFromHayFull("Map of British Grand"), "luxuria");
+  assert.equal(inferProjectSlugFromHayFull("British Grand"), "luxuria");
+});
+
+test("Loc button title triggers wantsLocation", () => {
+  assert.equal(wantsLocation("Loc of British Grand"), true);
+  assert.equal(wantsLocation(parseInboundDisplay('{"type":"button_reply","button_reply":{"title":"Loc of British Grand"}}')), true);
+});
+
+test("Map of British Grand → Luxuria map (not Miracle brochure)", () => {
+  const lead = {
+    name: "Test",
+    primary_project_name: "Luxuria",
+    property_interest: "Luxuria",
+    message_body: '{"type":"button_reply","button_reply":{"title":"Map of British Grand"}}',
+  };
+  const out = enforceProjectLocation(CLAUDE_BROCHURE_DUMP, lead);
+  assert.match(out, /Luxuria/i);
+  assert.match(out, new RegExp(LUXURIA_MAP.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(out, /Miracle \(Navlakha\)/i);
+});
+
+test("Location ask keeps full maps.app.goo.gl URL after dedupe", () => {
+  const withMap =
+    "Singapore Luxuria, Gari Pipalya mein located hai.\n\n🗺️ Google Maps:\n" + LUXURIA_MAP;
+  const out = stripDuplicateBlocks(withMap, "", { preserveVisitBundle: false });
+  assert.match(out, /maps\.app\.goo\.gl\/hXJTLmqDvYa5aTEG9/);
+  assert.doesNotMatch(out, /https:\/\/maps\.\s*$/m);
+});
+
+test("Luxuria video ask → map fallback (no fake video link text)", () => {
+  const lead = applyProjectAssetsToLead(
+    { name: "Test", primary_project_name: "Luxuria", message_body: "Laxuriya ki video" },
+    "luxuria",
+  );
+  const claude =
+    "Bilkul! 😊 Yeh lo Singapore Luxuria ki video link — Gari Pipalya mein affordable plots.";
+  const out = enforceProjectMedia(claude, lead, "");
+  assert.doesNotMatch(out, /video link/i);
+  assert.match(out, /maps\.app\.goo\.gl|Google Maps/i);
+});
+
+test("wantsMultipleBrochures ignores assistant Dono in thread when customer asks map", () => {
+  const thread =
+    "Customer: Luxuria ka map bhej do\nVaani: Dono projects ke brochure:\nhttps://drive.google.com/file/d/1Gz88lHK";
+  assert.equal(wantsMultipleBrochures("Luxuria ka map aur location bhej do", thread), false);
+});
+
+test("Oracle Rau map ask — Claude location text without URL gets map link", () => {
+  const lead = {
+    name: "Mahendra Barore",
+    primary_project_name: "Singapore Oracle City",
+    message_body: "Rau ka map aur site dewas road",
+  };
+  const claude =
+    "Mahendra, yeh lo exact location — Rau Bypass, Dewas road side:\n\nSite pe direct jaana chahte ho?\nYa main arrange kar dun?";
+  const slug = "oracle-city";
+  const enriched = applyProjectAssetsToLead(lead, slug);
+  const out = ensureMapLinkPresent(claude, enriched);
+  assert.match(out, /1t9YakrLZu9JdJKL7/);
+  assert.match(out, /Google Maps/i);
+});
+
+test("buildLocationMapReply includes map for luxuria", () => {
+  const lead = { name: "Test", primary_project_name: "Luxuria" };
+  const out = buildLocationMapReply(lead, "luxuria");
+  assert.ok(out.includes(LUXURIA_MAP), "map url present");
+  assert.match(out, /Gari Pipalya/i);
+});
+
+const RIYASAT_BROCHURE =
+  "https://drive.google.com/file/d/10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI/view";
+
+test("repairGluedDriveUrls splits viewIsme glue", () => {
+  const glued = `Yeh lo!\n${RIYASAT_BROCHURE}Isme saari details hain.`;
+  const out = repairGluedDriveUrls(glued);
+  assert.ok(out.includes(`${RIYASAT_BROCHURE}\n\nIsme`), `expected split URL:\n${out}`);
+  assert.ok(!out.includes("viewIsme"), "must not contain glued viewIsme");
+});
+
+test("trimToMaxWords preserves drive URL without swallowing prose", () => {
+  const long =
+    `Ruchita, brochure already bhej diya tha! ${RIYASAT_BROCHURE}\n\nIsme The Grand Riyasat ke saare details hain. ` +
+    "Aap next weekend ke liye confirm karwa du, ya pehle questions ho? Anil Sindhiya aapko receive karenge.";
+  const out = trimToMaxWords(long, 45);
+  assert.ok(out.includes("10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI"), `URL lost:\n${out}`);
+  assert.ok(!out.includes("viewIsme"), `URL glued:\n${out}`);
+});
+
+test("buildBrochureResendReply uses clean Riyasat link on own line", () => {
+  const lead = {
+    name: "Ruchita Nagar",
+    primary_project_name: "The Grand Riyasat",
+    primary_brochure_url: RIYASAT_BROCHURE,
+    message_body: "Brochure",
+  };
+  const out = buildBrochureResendReply(applyProjectAssetsToLead(lead, "the-grand-riyasat"));
+  assert.ok(out.includes(RIYASAT_BROCHURE));
+  assert.match(out, /Yeh lo brochure,\s*Ruchita/i);
+  assert.ok(!out.includes("viewIsme"));
+});
+
+test("threadContainsBrochureUrl detects prior send", () => {
+  const thread = `Vaani: Yeh lo brochure\n${RIYASAT_BROCHURE}`;
+  assert.equal(threadContainsBrochureUrl(thread, RIYASAT_BROCHURE), true);
+});
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 ? 1 : 0);

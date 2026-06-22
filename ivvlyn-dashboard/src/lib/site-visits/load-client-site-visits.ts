@@ -25,6 +25,7 @@ export type SiteVisitRow = {
   reschedule_count: number | null;
   reschedule_history?: ReturnType<typeof parseRescheduleHistory>;
   no_show_message_sent?: boolean | null;
+  lead_stage?: string | null;
   inferred?: boolean;
 };
 
@@ -40,23 +41,52 @@ type LeadMini = {
   status: string | null;
   score: number | null;
   created_at: string;
+  next_follow_up: string | null;
 };
 
 type ProjectMini = { name: string | null; display_name: string | null; map_link: string | null };
+
+function pickResolvedVisitTime(
+  candidate: string | null | undefined,
+  createdAt: string,
+): string | null {
+  if (!candidate) return null;
+  const t = new Date(candidate).getTime();
+  if (Number.isNaN(t)) return null;
+  if (looksLikeBookingTimestamp(candidate, createdAt)) return null;
+  return candidate;
+}
 
 function resolveScheduledAt(
   v: {
     scheduled_at: string;
     created_at: string;
     rescheduled_at?: string | null;
+    reschedule_history?: unknown;
   },
   chat: ChatLine[],
+  lead?: Pick<LeadMini, "next_follow_up" | "stage">,
 ): string {
   const stampLooksWrong =
     looksLikeBookingTimestamp(v.scheduled_at, v.created_at) ||
     Boolean(v.rescheduled_at && looksLikeBookingTimestamp(v.scheduled_at, v.rescheduled_at));
 
   if (!stampLooksWrong) return v.scheduled_at;
+
+  const history = parseRescheduleHistory(v.reschedule_history);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    const to = entry?.to;
+    if (!to) continue;
+    const t = new Date(to).getTime();
+    if (Number.isNaN(t)) continue;
+    if (entry?.at && looksLikeBookingTimestamp(to, entry.at)) continue;
+    if (looksLikeBookingTimestamp(to, v.created_at)) continue;
+    return to;
+  }
+
+  const fromLead = pickResolvedVisitTime(lead?.next_follow_up, v.created_at);
+  if (fromLead) return fromLead;
 
   const parsed = parseAnyVisitScheduleFromChat(chat, v.created_at);
   return parsed ? parsed.toISOString() : v.scheduled_at;
@@ -104,7 +134,7 @@ export async function loadClientSiteVisits(
   const { data: leadMini } = await db
     .from("leads")
     .select(
-      "lead_id, id, name, phone, ad_project, primary_project_name, property_interest, stage, status, score, created_at",
+      "lead_id, id, name, phone, ad_project, primary_project_name, property_interest, stage, status, score, created_at, next_follow_up",
     )
     .eq("client_id", clientId)
     .limit(8000);
@@ -121,10 +151,12 @@ export async function loadClientSiteVisits(
   const nameByLead = new Map<string, { name: string | null; phone: string | null }>();
   const uuidByLeadText = new Map<string, string>();
   const projectByLead = new Map<string, string | null>();
+  const leadMetaByText = new Map<string, Pick<LeadMini, "stage" | "next_follow_up">>();
   for (const r of leadMini ?? []) {
     const row = r as LeadMini;
     nameByLead.set(row.lead_id, { name: row.name, phone: row.phone });
     uuidByLeadText.set(row.lead_id, row.id);
+    leadMetaByText.set(row.lead_id, { stage: row.stage, next_follow_up: row.next_follow_up });
     projectByLead.set(
       row.lead_id,
       row.primary_project_name?.trim() ||
@@ -200,7 +232,7 @@ export async function loadClientSiteVisits(
       parseProjectFromChat(chat) ||
       null;
 
-    const scheduled_at = resolveScheduledAt(v, chat);
+    const scheduled_at = resolveScheduledAt(v, chat, leadMetaByText.get(v.lead_id));
 
     return {
       id: v.id,
@@ -217,6 +249,7 @@ export async function loadClientSiteVisits(
       reschedule_count: v.reschedule_count,
       reschedule_history: parseRescheduleHistory(v.reschedule_history),
       no_show_message_sent: v.no_show_message_sent,
+      lead_stage: leadMetaByText.get(v.lead_id)?.stage ?? null,
     };
   });
 
@@ -244,7 +277,11 @@ export async function loadClientSiteVisits(
     };
   });
 
-  const inferred = buildInferredSiteVisits(inferInputs, existingVisitLeadIds, mapForProject);
+  const inferredRaw = buildInferredSiteVisits(inferInputs, existingVisitLeadIds, mapForProject);
+  const inferred = inferredRaw.map((v) => ({
+    ...v,
+    lead_stage: leadMetaByText.get(v.lead_id)?.stage ?? null,
+  }));
 
   return [...visits, ...inferred].sort(
     (a, b) => new Date(b.scheduled_at).getTime() - new Date(a.scheduled_at).getTime(),
@@ -252,14 +289,26 @@ export async function loadClientSiteVisits(
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "no_show", "cancelled", "site_visit_no_show"]);
+const TERMINAL_LEAD_STAGES = new Set(["site_visit_completed", "lost", "closed", "junk"]);
 
 export function isUpcomingSiteVisit(
-  visit: Pick<SiteVisitRow, "scheduled_at" | "status" | "completed_at">,
+  visit: Pick<SiteVisitRow, "scheduled_at" | "status" | "completed_at" | "lead_stage">,
   now = new Date(),
 ): boolean {
   const status = String(visit.status ?? "").toLowerCase();
   if (TERMINAL_STATUSES.has(status) || visit.completed_at) return false;
-  return new Date(visit.scheduled_at).getTime() >= now.getTime();
+
+  const visitMs = new Date(visit.scheduled_at).getTime();
+  if (Number.isNaN(visitMs) || visitMs < now.getTime()) return false;
+
+  const leadStage = String(visit.lead_stage ?? "").toLowerCase();
+  if (leadStage === "site_visit_no_show") {
+    // Past no-show is terminal; a future slot means the lead rescheduled.
+    return true;
+  }
+  if (leadStage && TERMINAL_LEAD_STAGES.has(leadStage)) return false;
+
+  return true;
 }
 
 export function isSiteVisitToday(

@@ -63,6 +63,7 @@ VAANI_FOLLOWUP_TEMPLATE_JSON_RULES = (
     "\\n\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON — no markdown fences, no extra text: "
     '{\\"params\\":[\\"value1\\",\\"value2\\", ...]}. '
     "Vaani sends an approved WhatsApp template — params are variable values ONLY (not the full message). "
-    "The template already includes Hi {{1}}, closing lines, and signature. "
-    "Never put the lead's name in params[1+] unless that variable is the name field."
+    "The template already includes the Hi greeting, closing lines, and signature. "
+    "Never put the lead's name in params[1+] unless that variable is the name field. "
+    "Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param."
 )

@@ -471,6 +471,13 @@ def verify_workflow_templates() -> None:
         assert node, f"missing node {node_name}"
         body = str(node.get("parameters", {}).get("jsonBody", ""))
         assert tpl in body, f"{node_name} missing template {tpl}"
+        # Broken line-wrap once emitted `+ + '...'` → unary plus → NaN in template params.
+        assert "+ + '" not in body, f"{node_name} has double-unary-plus NaN bug in defaults"
+
+    props = next(n for n in w["nodes"] if n.get("name") == "Send WhatsApp - Properties")
+    props_body = str(props.get("parameters", {}).get("jsonBody", ""))
+    assert "IndoreNaN" not in props_body
+    assert "matching your interest" in props_body
 
     intro = next(n for n in w["nodes"] if n.get("name") == "Send Intro Video Link")
     assert "ssp_lead_intro_1" in str(intro.get("parameters", {}).get("jsonBody", ""))

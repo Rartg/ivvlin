@@ -144,6 +144,16 @@ def test_read_leads_filter() -> None:
     assert not read_leads_eligible({"follow_up_step": 2, "follow_up_paused": True, "dnd": False, "mode": "ai"})
 
 
+def test_merge_client_outputs_all_items(w: dict) -> None:
+    js = ""
+    for n in w.get("nodes", []):
+        if n.get("name") == "Merge Client Into Lead":
+            js = n.get("parameters", {}).get("jsCode", "")
+            break
+    assert "calcItems.map" in js, "Merge Client Into Lead must map all Smart Action items"
+    assert "$input.first()" not in js, "Merge Client Into Lead must not drop to first item only"
+
+
 def test_workflow_patches(w: dict) -> None:
     js = ""
     for n in w.get("nodes", []):
@@ -208,6 +218,30 @@ def test_l278544_state() -> None:
     assert simulate_smart_action(lead, hours_since=100, templates_ready=True) == "none"
 
 
+def test_claude_expressions_no_nested_mustache(w: dict) -> None:
+    """n8n breaks on {{ inside ={{ ... }} expressions (e.g. template {{1}} in rules text)."""
+    claude_nodes = [
+        "Claude - WhatsApp Urgent",
+        "Claude - Properties Message",
+        "Claude - Social Proof",
+        "Claude - Breakup Message",
+        "Claude - Email Comparison",
+    ]
+    for name in claude_nodes:
+        node = next((n for n in w["nodes"] if n.get("name") == name), None)
+        assert node, f"{name} missing"
+        expr = ""
+        for bp in (node.get("parameters", {}).get("bodyParameters") or {}).get("parameters") or []:
+            if bp.get("name") == "messages":
+                expr = str(bp.get("value") or "")
+        if not expr:
+            expr = str(node.get("parameters", {}).get("jsonBody") or "")
+        assert expr.startswith("={{"), f"{name} must use n8n expression"
+        inner = expr[3:-2] if expr.endswith("}}") else expr[3:]
+        assert "{{" not in inner, f"{name} has nested {{ which breaks n8n parser"
+        assert "{{1}}" not in expr, f"{name} still contains template mustache {{1}}"
+
+
 def main() -> None:
     w = apply_followup_patches(load_workflow())
 
@@ -217,8 +251,10 @@ def main() -> None:
     test_template_defaults_resolve()
     test_l278544_state()
     test_workflow_patches(w)
+    test_merge_client_outputs_all_items(w)
+    test_claude_expressions_no_nested_mustache(w)
 
-    print("OK followup-scenario tests (6 suites)")
+    print("OK followup-scenario tests (8 suites)")
     print("  Step timing: 1→4h, 2→24h, 3→72h, 4→120h, 5→192h, 6→336h")
     print("  Guards: paused, dnd, cold_locked, human, step 0/7, templates not ready")
     print("  Templates: defaults resolve; engine blocked until SSP_FOLLOWUP_TEMPLATES_READY=true")

@@ -1,0 +1,42 @@
+[
+  {
+    "project": "One Street",
+    "slug": "onestreet",
+    "prefill": "Interested in One Street, send me details #onestreet"
+  },
+  {
+    "project": "The Grand Virasat",
+    "slug": "grandvirasat",
+    "prefill": "Interested in The Grand Virasat, send me details #grandvirasat"
+  },
+  {
+    "project": "Marina",
+    "slug": "marina",
+    "prefill": "Interested in Marina, send me details #marina"
+  },
+  {
+    "project": "Miracle",
+    "slug": "miracle",
+    "prefill": "Interested in Miracle, send me details #miracle"
+  },
+  {
+    "project": "Luxuria",
+    "slug": "luxuria",
+    "prefill": "Interested in Luxuria, send me details #luxuria"
+  },
+  {
+    "project": "Riyasat Mahal",
+    "slug": "riyasatmahal",
+    "prefill": "Interested in Riyasat Mahal, send me details #Riyasat Mahal"
+  },
+  {
+    "project": "Maharaja",
+    "slug": "maharaja",
+    "prefill": "Interested in Maharaja, send me details #Maharaja"
+  },
+  {
+    "project": "Oracle city",
+    "slug": "oraclecity",
+    "prefill": "Interested in Oracle city, send me details #Oracle city"
+  }
+]

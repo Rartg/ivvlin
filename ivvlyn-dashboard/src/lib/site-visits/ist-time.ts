@@ -95,11 +95,10 @@ export function istWallClockToUtcIso(
   return new Date(utcMs).toISOString();
 }
 
-/** Human-readable slot for dashboard + WhatsApp prompts. */
-export function formatSiteVisitIst(isoOrDate: Date | string, withTz = false): string {
+function siteVisitIstParts(isoOrDate: Date | string) {
   const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
-  if (Number.isNaN(d.getTime())) return "";
-  const formatted = new Intl.DateTimeFormat("en-IN", {
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-IN", {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -107,6 +106,36 @@ export function formatSiteVisitIst(isoOrDate: Date | string, withTz = false): st
     minute: "2-digit",
     hour12: true,
     timeZone: SITE_VISIT_TZ,
-  }).format(d);
+  }).formatToParts(d);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    weekday: pick("weekday"),
+    day: pick("day"),
+    month: pick("month"),
+    hour: pick("hour"),
+    minute: pick("minute"),
+    period: pick("dayPeriod").toUpperCase(),
+  };
+}
+
+/** Human-readable slot for dashboard + WhatsApp prompts. */
+export function formatSiteVisitIst(isoOrDate: Date | string, withTz = false): string {
+  const p = siteVisitIstParts(isoOrDate);
+  if (!p) return "";
+  const formatted = `${p.weekday}, ${p.day} ${p.month}, ${p.hour}:${p.minute} ${p.period}`;
   return withTz ? `${formatted} IST` : formatted;
+}
+
+/** Compact label for dashboard tables: `Tue 23 Jun · 11:00 AM`. */
+export function formatSiteVisitDashboard(isoOrDate: Date | string): string {
+  const p = siteVisitIstParts(isoOrDate);
+  if (!p) return "";
+  return `${p.weekday} ${p.day} ${p.month} · ${p.hour}:${p.minute} ${p.period}`;
+}
+
+/** Time-only in IST for briefing rows. */
+export function formatSiteVisitTimeIst(isoOrDate: Date | string): string {
+  const p = siteVisitIstParts(isoOrDate);
+  if (!p) return "";
+  return `${p.hour}:${p.minute} ${p.period}`;
 }

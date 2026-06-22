@@ -237,6 +237,7 @@ if (ctwaProject) {{
   item.ad_project = ctwaProject;
 }}
 if (router.ctwa_matched) item.ctwa_matched = true;
+if (router.ctwa_project_slug) item.ctwa_project_slug = String(router.ctwa_project_slug).trim();
 if (dedup.ctwa_welcome_resend) {{
   const ex = dedup.existing_lead || {{}};
   if (ex.lead_id) item.lead_id = ex.lead_id;

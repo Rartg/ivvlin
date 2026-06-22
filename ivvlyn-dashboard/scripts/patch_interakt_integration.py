@@ -159,7 +159,7 @@ const meta = msg.meta_data || {};
 const campaignId = clean(msg.campaign_id || meta.campaign_id || meta.campaignId || '');
 
 // CTWA hints: referral metadata, campaign on first message, or ad pre-fill text
-const ctwaPrefill = /\b(interested in|i am interested|i saw your ad|from your ad|please share brochure)\b/i.test(text);
+const ctwaPrefill = /\b(interested in|intrested in|i am interested|i saw your ad|from your ad|please share brochure)\b/i.test(text);
 const hasReferral = !!(
   meta.referral ||
   meta.source_type === 'ad' ||
@@ -172,7 +172,7 @@ let source = 'interakt_inbound';
 if (hasReferral || ctwaPrefill) source = 'ctwa_whatsapp';
 
 let ad_project = '';
-const projMatch = text.match(/interested in\s+(.+?)(?:[,#]|\.|$)/i);
+const projMatch = text.match(/(?:interested|intrested)\s+in\s+(.+?)(?:[,#]|\.|$)/i);
 if (projMatch) ad_project = clean(projMatch[1]);
 
 const interaktMessageId = clean(msg.id || '');
@@ -218,7 +218,7 @@ if (ev.messaging_provider === 'interakt' || ev.extra?.messaging_provider === 'in
     ctwa_detected = true;
   }
   if (!ad_project && ev.text) {
-    const m = String(ev.text).match(/interested in\s+(.+?)(?:[,#]|\.|$)/i);
+    const m = String(ev.text).match(/(?:interested|intrested)\s+in\s+(.+?)(?:[,#]|\.|$)/i);
     if (m) ad_project = String(m[1] || '').trim();
   }
 } else {
@@ -322,6 +322,7 @@ return [{ json: {
   phone: ev.channel === 'whatsapp' ? ev.sid : (lead.phone || ''),
   messaging_provider: ev.messaging_provider || '',
   ctwa_matched: !!routed.ctwa_matched,
+  ctwa_project_slug: routed.ctwa_project_slug || '',
   ad_project: project,
   primary_project_name: project,
   property_interest: project || lead.property_interest || lead.primary_project_name || '',
@@ -347,7 +348,7 @@ if (isWA) {
 }
 const src = routed.source || ev.source || (isWA ? 'interakt_inbound' : 'meta_router');
 const displayName = ev.name || routed.name || (isWA ? 'WhatsApp Lead' : 'Social Media Lead');
-const project = routed.primary_project_name || ev.ad_project || '';
+const project = routed.primary_project_name || routed.ad_project || ev.ad_project || '';
 return [{ json: {
   channel: ev.channel,
   senderId: ev.sid,
@@ -366,6 +367,7 @@ return [{ json: {
   property_interest: project,
   ad_project: project,
   ctwa_matched: !!routed.ctwa_matched,
+  ctwa_project_slug: routed.ctwa_project_slug || '',
   messaging_provider: ev.messaging_provider || '',
 } }];
 """

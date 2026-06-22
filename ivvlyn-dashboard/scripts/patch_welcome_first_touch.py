@@ -64,7 +64,7 @@ CLAUDE_WELCOME_JSON_BODY = (
     "  const who = firstName(nd.name);"
     "  const leadMsg = String(nd.message || nd.message_text || 'property inquiry').trim();"
     "  const brokerCatalog ="
-    "    'SSP ke active projects — Aapke clients ke liye:\\n'"
+    "    'SSG ke active projects — Aapke clients ke liye:\\n'"
     "    + '1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n'"
     "    + '2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK apartments\\n'"
     "    + '3) Singapore Miracle — Navlakha mixed-use flats + commercial\\n'"
@@ -80,7 +80,7 @@ CLAUDE_WELCOME_JSON_BODY = (
     "      + 'Source: ' + String(nd.source || 'meta_lead_form') + '\\n\\n'"
     "      + 'Write ONE complete WhatsApp message (customer-visible only):\\n'"
     "      + '1) Open with exactly ONE greeting line: Hi ' + who + '! Main Vaani hoon, Sarthak Singapore Group se.\\n'"
-    "      + '2) One warm line that they are a valued broker/channel partner and SSP has multiple active projects for their clients.\\n'"
+    "      + '2) One warm line that they are a valued broker/channel partner and SSG (Sarthak Singapore Group) has multiple active projects for their clients.\\n'"
     "      + '3) Paste this project catalog (keep numbering, one line per project):\\n' + brokerCatalog + '\\n'"
     "      + '4) End asking which project their client is interested in (name the project).\\n'"
     "      + 'Rules: Hinglish OK. Feminine Hindi (karti, bheji). Do NOT send a single-project brochure yet. "
@@ -91,6 +91,11 @@ CLAUDE_WELCOME_JSON_BODY = (
     "    'Source: ' + String(nd.source || 'whatsapp') + '\\n' +"
     "    'Matched project: ' + projectName + '\\n' +"
     "    'Brochure URL (MUST paste on its own line when available): ' + (brochure || 'NOT_IN_DB') + '\\n\\n' +"
+    "    (String(nd.source || bm.source || '').toLowerCase().includes('ctwa') || nd.ctwa_matched || bm.ctwa_matched"
+    "      ? 'CTWA AD CLICK: Customer chose THIS project from the ad. Talk ONLY about ' + projectName + '. "
+    "Do NOT recommend or cross-sell other projects (no Marina/Miracle/Virasat pivot). "
+    "Use ONLY the brochure URL above — never another project brochure.\\n\\n'"
+    "      : '') +"
     "    'Write ONE complete WhatsApp message (customer-visible only):\\n' +"
     "    '1) Open with exactly ONE greeting line: Hi ' + who + '! Main Vaani hoon, Sarthak Singapore Group se.\\n' +"
     "    '2) 2–3 short lines about ' + projectName + ' (location, type, premium positioning).\\n' +"
@@ -169,7 +174,7 @@ function extractClaudeText(raw) {{
 function buildBrokerWelcomeMessage(lead) {{
   const who = toDisplayFirstName(lead?.name) || 'there';
   const catalog =
-    'SSP ke active projects — Aapke clients ke liye:\\n' +
+    'SSG ke active projects — Aapke clients ke liye:\\n' +
     '1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n' +
     '2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK apartments\\n' +
     '3) Singapore Miracle — Navlakha mixed-use flats + commercial\\n' +
@@ -180,7 +185,7 @@ function buildBrokerWelcomeMessage(lead) {{
     '8) Luxuria — Gari Pipalya affordable plots';
   return (
     'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' +
-    'Aap hamare valued broker / channel partner hain — neeche SSP ke saare active projects hain jo aap apne clients ko suggest kar sakte hain:\\n\\n' +
+    'Aap hamare valued channel partner ho — SSG ke paas aapke clients ke liye multiple active, RERA registered projects hain:\\n\\n' +
     catalog +
     '\\n\\nJis project par brochure ya site visit chahiye, project ka naam reply karein (jaise Marina / Riyasat / Virasat).'
   );

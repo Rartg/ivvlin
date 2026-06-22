@@ -309,7 +309,9 @@ SYSTEM_EXPR = """={{ (() => {
     '\\nMobile layout (mandatory): Write for phone screens — one short sentence per line (newline after each full stop). Put location on its own line after 📍 with a blank line before map link. Put map URL on its own line after 🗺️. Put phone on its own line after 📞. Wrap specialist names in *asterisks* for bold (e.g. *Nayan Vagrecha*). Highlight sizes like *335 sq ft* and floors like *ground floor*. Never run long paragraphs on one line.' +
     '\\nAnti-repeat (mandatory): Read the thread. Do NOT repeat facts already sent — project tagline, brochure link, map link, Navlakha/footfall pitch, or salesperson name+phone. Exception: send the full visit bundle once when site visit intent starts (see Site visit details bundle rule). After that, if specialist contact or map was shared, do not paste again unless customer asks.' +
     '\\nSoft acknowledgments: If the customer only says Ok, Thanks, or main dekh leta hu (no new question), do NOT push site visit again — either stay silent or one brief line max; never send multiple bubbles.' +
-    '\\nInvestment questions: When they ask about investment/ROI/rental, mention SSP portfolio breadth — primary project PLUS commercial options (Singapore One Street showrooms/shops, Marina commercial+residential, Miracle mixed-use). Do not pitch only flats on one project.' +
+    '\\nInvestment questions: When they ask about investment/ROI/rental, mention SSG portfolio breadth — primary project PLUS commercial options (Singapore One Street showrooms/shops, Marina commercial+residential, Miracle mixed-use). Do not pitch only flats on one project.' +
+    '\\nPricing / rate policy (non-negotiable): NEVER share price, rate, cost, ₹ amounts, lakh/crore figures, per sq ft numbers, or price ranges in chat — not even indicative or approximate. When customer asks rate/price/kitna/cost, respond warmly: explain rates are shared only by the project specialist (name + phone from CRM) or on site visit; offer brochure and site visit. Do NOT send video on price questions.' +
+    '\\nVideo requests: Send ONLY the Project video URL from CRM for the project they named in their message (Marina video → Marina URL, Virasat → Virasat URL). Never paste another project video.' +
     '\\nTone: Warm, not salesy. Do not start every reply with Perfect/Great/Wonderful + name. Vary openers or jump straight to the answer. Never repeat the customer budget/size back in a long paragraph — acknowledge briefly and move to the next step.' +
     '\\nTemplate override: Your persona text may contain long \"FIRST MESSAGE\" / greeting / Meta-form examples. Those examples are ONLY valid on the true first assistant turn (CRM stage new, no brochure sent yet, no prior Vaani/Team lines in the thread). ' +
     'If this is an ongoing chat, those blocks are inactive—following them is a mistake; answer the latest customer message directly.' +
@@ -349,7 +351,8 @@ MESSAGES_EXPR = """={{ (() => {
     'Primary project: ' + String(lead.primary_project_name || '') + '\\n' +
     'Project location: ' + String(lead.primary_location_text || '') + '\\n' +
     'Project map link: ' + String(lead.primary_map_link || '') + '\\n' +
-    'Project video URL (use when customer asks for video): ' + String(lead.primary_video_url || '') + '\\n' +
+    'Project video URL (use ONLY when customer explicitly asks for video — match their project): ' + String(lead.primary_video_url || '') + '\\n' +
+    'Price range (internal CRM only — NEVER quote to customer): ' + String(lead.price_range_display || '') + '\\n' +
     'Project brochure URL (use when customer asks for brochure/photos/PDF): ' + String(lead.primary_brochure_url || '') + '\\n' +
     'Salesperson name (MUST use on site visit confirm when set): ' + String(lead.primary_salesperson_name || lead.assigned_to || '') + '\\n' +
     'Salesperson phone (project specialist — use on site visit confirm): ' + String(lead.primary_salesperson_phone || '') + '\\n' +
@@ -686,7 +689,7 @@ def patch_budget_matcher_project_list(w: dict) -> None:
     Fetch Projects returns one n8n item per row; .first().json is a single object, not an array.
     Meta lead forms: resolve project from form_id before field heuristics.
     """
-    marker = "[ivvlyn] budget matcher ctwa video v6 meta-no-marina-fallback"
+    marker = "[ivvlyn] budget matcher ctwa video v7 router-slug-priority"
     meta_js = (ROOT / "scripts" / "meta_form_project_map.js").read_text(encoding="utf-8")
     js = meta_js + r"""
 const lead = $('Normalize Lead Data').item.json;
@@ -754,6 +757,7 @@ const VIDEO_FALLBACK = {
   'singapore-marina': 'https://youtu.be/vuPRnuMkPfw?si=6gIqdS2_LolCYZFa',
   'singapore-one-street': 'https://youtu.be/NKRHTXwnvC0?si=nT6FuVwByhSSiOvT',
   'the-grand-virasat': 'https://youtu.be/SlyFH5_Ywa8?si=u2K7VvS0wOj6XprC',
+  'the-grand-riyasat': 'https://youtu.be/NQK_E1APFAI?si=6HmVAi67DMVcmVT-',
   'oracle-city': 'https://youtu.be/HVzU7ZxuI4M?si=J9hZ3cdZGl3vRFil',
 };
 
@@ -771,27 +775,48 @@ const PROJECT_HINTS = [
 
 function slugFromCtwa(msg) {
   const m = String(msg || '').toLowerCase();
-  const hash = m.match(/#([a-z0-9_-]+)/);
-  if (hash) {
-    const tag = hash[1].replace(/[^a-z0-9]/g, '');
-    const map = {
-      miracle: 'singapore-miracle',
-      marina: 'singapore-marina',
-      onestreet: 'singapore-one-street',
-      grandvirasat: 'the-grand-virasat',
-      virasat: 'the-grand-virasat',
-      oraclecity: 'oracle-city',
-      luxuria: 'luxuria',
-    };
-    if (map[tag]) return map[tag];
+  const tagMap = {
+    miracle: 'singapore-miracle',
+    marina: 'singapore-marina',
+    onestreet: 'singapore-one-street',
+    grandvirasat: 'the-grand-virasat',
+    virasat: 'the-grand-virasat',
+    grandriyasat: 'the-grand-riyasat',
+    riyasat: 'the-grand-riyasat',
+    riyasatmahal: 'the-grand-riyasat',
+    maharaja: 'king-estate-maharaja',
+    kingestatemaharaja: 'king-estate-maharaja',
+    oraclecity: 'oracle-city',
+    luxuria: 'luxuria',
+  };
+  const hashRe = /#([a-z0-9][a-z0-9 _-]*)/gi;
+  let hm;
+  while ((hm = hashRe.exec(m))) {
+    const tag = hm[1].replace(/[^a-z0-9]/g, '');
+    if (tagMap[tag]) return tagMap[tag];
   }
-  const ctwa = m.match(/interested in\\s+([^,#.\\n]+)/i);
+  const ctwa = m.match(/interested in\s+([^,#.\n]+)/i);
   if (ctwa) {
     const chunk = norm(ctwa[1]);
-    if (!isGarbageProjectHint(chunk)) return chunk;
+    if (!isGarbageProjectHint(chunk)) {
+      for (const [re, slug] of PROJECT_HINTS) {
+        if (re.test(chunk)) return slug;
+      }
+    }
   }
   return '';
 }
+
+const CTWA_ROUTER_SLUG_MAP = {
+  onestreet: 'singapore-one-street',
+  grandvirasat: 'the-grand-virasat',
+  marina: 'singapore-marina',
+  miracle: 'singapore-miracle',
+  luxuria: 'luxuria',
+  riyasatmahal: 'the-grand-riyasat',
+  maharaja: 'king-estate-maharaja',
+  oraclecity: 'oracle-city',
+};
 
 function projectBySlug(slug) {
   if (!slug) return null;
@@ -811,7 +836,13 @@ function projectBySlug(slug) {
 const budgetText = lead.budget || '';
 const budgetCr = parseBudgetCrores(budgetText);
 const leadMsgRaw = rawLeadMessage();
-const adProject = safeField(lead.ad_project) || safeField(lead.project) || safeField(lead.project_interest) || safeField(lead.primary_project_name) || '';
+const isCtwaLead = lead.ctwa_matched === true
+  || String(lead.ctwa_matched || '').toLowerCase() === 'true'
+  || String(lead.source || lead.primary_source || '').toLowerCase().includes('ctwa');
+const routerCtwaSlug = String(lead.ctwa_project_slug || lead.extra?.ctwa_project_slug || '').trim().toLowerCase();
+const adProject = isCtwaLead
+  ? (safeField(lead.ad_project) || safeField(lead.project_interest) || safeField(lead.project) || '')
+  : (safeField(lead.ad_project) || safeField(lead.project) || safeField(lead.project_interest) || safeField(lead.primary_project_name) || '');
 const interestHay = norm([leadMsgRaw, lead.message, safeField(lead.project), safeField(lead.project_interest), adProject, safeField(lead.property_interest)].filter(Boolean).join(' '));
 const isCommercial = /\b(commercial|showroom|shop|office|retail)\b/.test(interestHay);
 const hasNavlakhaShops = /navlakha/.test(interestHay) && /\b(shop|shops|commercial)\b/.test(interestHay);
@@ -842,18 +873,13 @@ if (!primaryProject && metaFormId) {
 }
 
 if (projectList.length > 0) {
+  if (!primaryProject && routerCtwaSlug && CTWA_ROUTER_SLUG_MAP[routerCtwaSlug]) {
+    primaryProject = projectBySlug(CTWA_ROUTER_SLUG_MAP[routerCtwaSlug]);
+  }
   if (!primaryProject) {
-  const ctwaPhrase = slugFromCtwa(leadMsgRaw);
-  if (ctwaPhrase) {
-    if (ctwaPhrase.includes(' ')) {
-      for (const [re, slug] of PROJECT_HINTS) {
-        if (!re.test(ctwaPhrase)) continue;
-        primaryProject = projectBySlug(slug);
-        if (primaryProject) break;
-      }
-    } else {
-      primaryProject = projectBySlug(ctwaPhrase);
-    }
+  const ctwaSlug = slugFromCtwa(leadMsgRaw);
+  if (ctwaSlug) {
+    primaryProject = projectBySlug(ctwaSlug);
   }
   if (!primaryProject && adProject) {
     const ap = norm(adProject);
@@ -862,6 +888,13 @@ if (projectList.length > 0) {
       const pd = norm(p.display_name);
       return pn.includes(ap) || pd.includes(ap) || ap.includes(pn) || ap.includes(pd);
     });
+    if (!primaryProject) {
+      for (const [re, slug] of PROJECT_HINTS) {
+        if (!re.test(ap)) continue;
+        primaryProject = projectBySlug(slug);
+        if (primaryProject) break;
+      }
+    }
   }
   }
   if (!primaryProject && interestHay) {
@@ -885,11 +918,15 @@ if (projectList.length > 0) {
   if (!primaryProject && isCommercial) {
     primaryProject = projectList.find((p) => /one\s*street/.test(norm(p.name + ' ' + p.display_name)));
   }
-  const hasProjectSignal = PROJECT_HINTS.some(([re]) => re.test(interestHay)) || !!slugFromCtwa(leadMsgRaw) || hasNavlakhaShops;
+  const hasProjectSignal = !!routerCtwaSlug
+    || PROJECT_HINTS.some(([re]) => re.test(interestHay))
+    || !!slugFromCtwa(leadMsgRaw)
+    || hasNavlakhaShops
+    || (isCtwaLead && !!adProject);
   const isBrokerLead = metaIsBrokerFormId(metaFormId)
     || String(lead.form_kind || lead.extra?.form_kind || '').toLowerCase() === 'brokers'
     || metaSlugFromForm === 'brokers-form';
-  if (!primaryProject && !metaFormId && !hasProjectSignal && !isBrokerLead) {
+  if (!primaryProject && !metaFormId && !hasProjectSignal && !isBrokerLead && !isCtwaLead) {
     if (!isMetaLeadForm) {
       primaryProject = projectList.find((p) => p.is_primary) || projectList[0];
     }
@@ -1664,6 +1701,35 @@ def walk_jsonbody_pipeline_nodes(w: dict) -> dict:
     return w
 
 
+def _repatch_followup_visit_merge_final(w: dict) -> dict:
+    """Follow-up + visit merge nodes must emit all items (not $input.first())."""
+    path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
+    spec = importlib.util.spec_from_file_location("patch_followup_whatsapp_only", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_followup_whatsapp_only.py")
+    followup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(followup)
+
+    tpl_path = ROOT / "scripts" / "patch_whatsapp_templates.py"
+    tpl_spec = importlib.util.spec_from_file_location("patch_whatsapp_templates", tpl_path)
+    if tpl_spec is None or tpl_spec.loader is None:
+        raise RuntimeError("Cannot load patch_whatsapp_templates.py")
+    tpl = importlib.util.module_from_spec(tpl_spec)
+    tpl_spec.loader.exec_module(tpl)
+
+    visit_path = ROOT / "scripts" / "patch_visit_manager.py"
+    visit_spec = importlib.util.spec_from_file_location("patch_visit_manager", visit_path)
+    if visit_spec is None or visit_spec.loader is None:
+        raise RuntimeError("Cannot load patch_visit_manager.py")
+    visit = importlib.util.module_from_spec(visit_spec)
+    visit_spec.loader.exec_module(visit)
+
+    followup.repatch_merge_client_into_lead(w)
+    tpl.repatch_visit_merge_client(w)
+    visit.repatch_visit_action_calculator(w)
+    return w
+
+
 def _patch_followup_claude_final(w: dict) -> dict:
     """Follow-up Claude prompts must be applied after all other patches (n8n regex-in-expression safe)."""
     path = ROOT / "scripts" / "patch_followup_whatsapp_only.py"
@@ -1673,6 +1739,26 @@ def _patch_followup_claude_final(w: dict) -> dict:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.repatch_followup_claude_prompts(w)
+
+
+def _patch_followup_message_logging(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_followup_message_logging.py"
+    spec = importlib.util.spec_from_file_location("patch_followup_message_logging", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_followup_message_logging.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_followup_message_logging(w)
+
+
+def _patch_run_engines_webhook(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_run_engines_webhook.py"
+    spec = importlib.util.spec_from_file_location("patch_run_engines_webhook", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_run_engines_webhook.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_run_engines_webhook(w)
 
 
 def main() -> None:
@@ -1733,12 +1819,15 @@ def main() -> None:
     w = _patch_demo_followup_stages(w)
     w = _patch_notify_graph_http(w)
     w = _patch_followup_claude_final(w)
+    w = _repatch_followup_visit_merge_final(w)
+    w = _patch_followup_message_logging(w)
     wiring_path = ROOT / "scripts" / "patch_workflow_wiring_fixes.py"
     wiring_spec = importlib.util.spec_from_file_location("patch_workflow_wiring_fixes", wiring_path)
     if wiring_spec and wiring_spec.loader:
         wiring_mod = importlib.util.module_from_spec(wiring_spec)
         wiring_spec.loader.exec_module(wiring_mod)
         w = wiring_mod.patch_workflow_wiring_fixes(w)
+    w = _patch_run_engines_webhook(w)
     slim = strip_for_put(w)
     sys.stdout.write(json.dumps(slim))
 
