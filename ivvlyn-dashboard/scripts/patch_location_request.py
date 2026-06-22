@@ -16,6 +16,20 @@ NOTIFY_NODE = "Notify Salesperson - Location Request"
 PASS_NODE = "Pass Location Notify"
 
 LOCATION_DETECT_JS = r"""
+function wantsSalespersonContact(msg) {
+  const s = String(msg || '').trim();
+  if (!s) return false;
+  const low = s.toLowerCase();
+  if (/\b(location|google\s*maps?|maps?\s*link|kahan|kidhar|address)\b/i.test(s)) return false;
+  if (
+    /\b(salesperson|sales\s*person|specialist|agent|executive|representative)\b/i.test(s) &&
+    /\b(phone|number|no\.|contact|call|mobile|whatsapp)\b/i.test(s)
+  ) return true;
+  if (/\b(phone\s*no|contact\s*number|number\s*bhej|no\s*bhej|ka\s*number|ki\s*no)\b/i.test(low)) {
+    return /\b(sales|specialist|person|sp|agent|executive|salesperson)\b/i.test(low);
+  }
+  return /\bsend\s+me\b/i.test(low) && /\b(phone|number|no\.)\b/i.test(low) && /\b(sales|specialist|person|sp|salesperson)\b/i.test(low);
+}
 function wantsLocation(msg) {
   const s = String(msg || '').trim();
   if (!s) return false;
@@ -34,14 +48,18 @@ PARSE_SIGNAL_APPEND = f"""
 {LOCATION_DETECT_JS}
 const __msgBody = $('Extract Phone Number').first().json.message_body || '';
 let __signals = parsed.signals || {{}};
-if (!__signals.location_asked && wantsLocation(__msgBody)) {{
+if (!__signals.location_asked && wantsLocation(__msgBody) && !wantsSalespersonContact(__msgBody)) {{
   __signals = {{ ...__signals, location_asked: true }};
 }}
 let __shouldNotify = parsed.should_notify_owner || false;
 let __suggested = parsed.suggested_action || 'nurture';
-if (__signals.location_asked) {{
+if (__signals.location_asked && !wantsSalespersonContact(__msgBody)) {{
   __shouldNotify = true;
   if (!__suggested || __suggested === 'nurture' || __suggested === 'none') __suggested = 'send_location';
+}}
+if (wantsSalespersonContact(__msgBody)) {{
+  __signals = {{ ...__signals, location_asked: false }};
+  if (__suggested === 'send_location') __suggested = 'nurture';
 }}
 """
 

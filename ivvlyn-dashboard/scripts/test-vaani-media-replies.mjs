@@ -23,6 +23,7 @@ const fn = new Function(
     fixBrokenUrls, trimToMaxWords,
     parseInboundDisplay, wantsMultipleBrochures, ensureMapLinkPresent,
     textPromisesLocationWithoutMap,
+    wantsSalespersonContact, buildSalespersonContactReply, enforceSalespersonContactRequest,
   };`,
 );
 
@@ -45,6 +46,9 @@ const {
   wantsMultipleBrochures,
   ensureMapLinkPresent,
   textPromisesLocationWithoutMap,
+  wantsSalespersonContact,
+  buildSalespersonContactReply,
+  enforceSalespersonContactRequest,
   repairGluedDriveUrls,
   buildBrochureResendReply,
   threadContainsBrochureUrl,
@@ -209,6 +213,30 @@ test("buildBrochureResendReply uses clean Riyasat link on own line", () => {
 test("threadContainsBrochureUrl detects prior send", () => {
   const thread = `Vaani: Yeh lo brochure\n${RIYASAT_BROCHURE}`;
   assert.equal(threadContainsBrochureUrl(thread, RIYASAT_BROCHURE), true);
+});
+
+test("wantsSalespersonContact matches explicit phone ask", () => {
+  assert.equal(wantsSalespersonContact("Send me salesperson phone no"), true);
+  assert.equal(wantsSalespersonContact("location send karo"), false);
+});
+
+test("salesperson phone ask returns specialist not map-only", () => {
+  const lead = applyProjectAssetsToLead(
+    {
+      name: "Harshit Divekar Ji",
+      message_body: "Send me salesperson phone no",
+      primary_project_name: "The Grand Riyasat",
+    },
+    "the-grand-riyasat",
+  );
+  const mapOnly =
+    "📍 The Grand Riyasat\nSuper Corridor, Indore\n\n🗺️ Google Maps:\nhttps://maps.app.goo.gl/qARLDh4BzQHEtEAYA";
+  const out = enforceSalespersonContactRequest(mapOnly, lead);
+  assert.match(out, /Anil Sindhiya/i);
+  assert.match(out, /\+91\s*98934\s*12663|9893412663/);
+  assert.ok(!out.includes("maps.app.goo.gl"));
+  const loc = enforceProjectLocation(mapOnly, lead);
+  assert.equal(loc, mapOnly);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

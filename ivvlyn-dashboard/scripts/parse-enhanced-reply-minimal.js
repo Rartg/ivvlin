@@ -109,6 +109,52 @@ function wantsCallBack(inbound) {
   return /^\s*call\s*$/i.test(s) || /\b(call me|please call|callback|call back|mujhe call)\b/i.test(s);
 }
 
+function wantsSalespersonContact(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s || wantsLocation(s)) return false;
+  const low = s.toLowerCase();
+  if (
+    /\b(salesperson|sales\s*person|specialist|agent|executive|representative)\b/.test(low) &&
+    /\b(phone|number|no\.|contact|call|mobile|whatsapp)\b/.test(low)
+  ) {
+    return true;
+  }
+  if (/\b(phone\s*no|contact\s*number|number\s*bhej|no\s*bhej|ka\s*number|ki\s*no)\b/.test(low)) {
+    return /\b(sales|specialist|person|sp|agent|executive|salesperson)\b/.test(low);
+  }
+  return (
+    /\bsend\s+me\b/.test(low) &&
+    /\b(phone|number|no\.)\b/.test(low) &&
+    /\b(sales|specialist|person|sp|salesperson)\b/.test(low)
+  );
+}
+
+function buildSalespersonContactReply(lead) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const slug = inferProjectSlugFromHayFull(
+    String(lead?.primary_project_name || lead?.property_interest || lead?.ad_project || ""),
+  );
+  const enriched = slug ? applyProjectAssetsToLead(lead, slug) : lead || {};
+  const name = String(enriched?.primary_salesperson_name || "").trim();
+  const phone = formatSpPhone(enriched?.primary_salesperson_phone || "");
+  const proj = String(enriched?.primary_project_name || "project").trim();
+  if (!name || !phone) {
+    return `Hi ${who}! Specialist details jald share karti hoon — ek pal.`;
+  }
+  return (
+    `Bilkul ${who}! 😊\n\n` +
+    `${proj} ke liye hamare specialist *${name}* se baat kar sakte hain:\n` +
+    `📞 ${phone}\n\n` +
+    `Call ya WhatsApp par connect ho jaiye!`
+  );
+}
+
+function enforceSalespersonContactRequest(text, lead) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (!wantsSalespersonContact(inbound)) return String(text || "").trim();
+  return buildSalespersonContactReply(lead);
+}
+
 function stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount) {
   let t = String(text || "").trim();
   if (!t) return t;
@@ -1289,6 +1335,7 @@ function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
   }
   const bundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, t);
   const inboundForDedupe = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const wantsSpContact = wantsSalespersonContact(inboundForDedupe);
   const forceMap = wantsLocation(inboundForDedupe);
   t = stripDuplicateBlocks(t, threadNorm, { preserveVisitBundle: bundleTurn, forceMap });
   const ongoing = shouldApplyIntroStrip(lead, threadNorm, threadMsgCount);
@@ -1312,7 +1359,7 @@ function applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount) {
       t = t.replace(/^(Perfect|Great|Wonderful),?\s+\w+[!,\s]*/i, "").trim();
       t = t.replace(/^😊\s*/, "").trim();
     }
-    if (!bundleTurn && /\?/.test(t)) {
+    if (!bundleTurn && !wantsSpContact && /\?/.test(t)) {
       t = t
         .replace(/(?:Our|Hamare)\s+specialist[^.!?]*[.!?]?\s*/gi, "")
         .replace(/Unka number[^.!?]*[.!?]?\s*/gi, "")
@@ -1448,6 +1495,7 @@ function textPromisesLocationWithoutMap(text) {
 
 function ensureMapLinkPresent(text, lead) {
   const inboundRaw = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (wantsSalespersonContact(inboundRaw)) return String(text || "").trim();
   const needsMap = wantsLocation(inboundRaw) || textPromisesLocationWithoutMap(text);
   if (!needsMap) return String(text || "").trim();
 
@@ -1483,6 +1531,7 @@ function ensureMapLinkPresent(text, lead) {
 function enforceProjectLocation(text, lead) {
   const inboundRaw = String(lead?.message_body || lead?.message || "");
   const inbound = parseInboundDisplay(inboundRaw);
+  if (wantsSalespersonContact(inbound)) return String(text || "").trim();
   if (!wantsLocation(inboundRaw) && !wantsLocation(inbound)) return String(text || "").trim();
 
   const inboundSlug =
@@ -1730,6 +1779,7 @@ if (visitBundleTurn) {
 }
 text = enforceProjectSalesperson(text, lead, threadNorm);
 text = enforceCallIntentReply(text, lead);
+text = enforceSalespersonContactRequest(text, lead);
 text = enforceNoPricePolicy(text, lead, threadNorm);
 text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
 const inboundDisplay = parseInboundDisplay(lead?.message_body || lead?.message || "");
