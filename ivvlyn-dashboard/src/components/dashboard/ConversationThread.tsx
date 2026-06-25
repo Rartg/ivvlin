@@ -80,6 +80,31 @@ type LocalThreadMessage = ThreadMessage & {
   enqueue_payload?: Record<string, unknown>;
 };
 
+function mergeServerThreadMessages(
+  prev: LocalThreadMessage[],
+  server: ThreadMessage[],
+): LocalThreadMessage[] {
+  const pending = prev.filter(
+    (m) =>
+      m.client_tag &&
+      (m.delivery_state === "pending" || m.delivery_state === "failed"),
+  );
+  if (!pending.length) return server as LocalThreadMessage[];
+  const merged = [...server] as LocalThreadMessage[];
+  for (const p of pending) {
+    const matched = server.some(
+      (m) =>
+        m.direction === "outbound" &&
+        m.message === p.message &&
+        Math.abs(new Date(m.created_at).getTime() - new Date(p.created_at).getTime()) < 120_000,
+    );
+    if (!matched) merged.push(p);
+  }
+  return merged.sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  );
+}
+
 type PendingAttachment = {
   kind: "image" | "audio" | "video";
   file: File;
@@ -182,9 +207,19 @@ export default function ConversationThread({
   const recordChunksRef = useRef<BlobPart[]>([]);
   const recordStreamRef = useRef<MediaStream | null>(null);
 
+  const prevLeadIdForMessagesRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setLocalMessages(messages);
-  }, [messages]);
+    const leadId = lead?.lead_id ?? null;
+    if (leadId !== prevLeadIdForMessagesRef.current) {
+      prevLeadIdForMessagesRef.current = leadId;
+      setLocalMessages(messages);
+      setDraft("");
+      setSendError(null);
+      return;
+    }
+    setLocalMessages((prev) => mergeServerThreadMessages(prev, messages));
+  }, [messages, lead?.lead_id]);
 
   useEffect(() => {
     setLocalMode(mode);
@@ -361,15 +396,33 @@ export default function ConversationThread({
     isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
 
+  const whatsappSessionClosed =
+    lead?.channel === "whatsapp" &&
+    !isWhatsAppSessionActive(lead.last_customer_message_at ?? null);
+
+  const sessionClosedHuman = whatsappSessionClosed && localMode === "human";
+
   const canSend = useMemo(
-    () => draft.trim().length > 0 && !sending && !uploading && !!lead?.lead_id,
-    [draft, sending, uploading, lead?.lead_id]
+    () =>
+      draft.trim().length > 0 &&
+      !sending &&
+      !uploading &&
+      !!lead?.lead_id &&
+      !whatsappSessionClosed,
+    [draft, sending, uploading, lead?.lead_id, whatsappSessionClosed],
   );
 
-  const sessionClosedHuman =
-    lead?.channel === "whatsapp" &&
-    localMode === "human" &&
-    !isWhatsAppSessionActive(lead.last_customer_message_at ?? null);
+  async function ensureHumanModeForSend() {
+    if (!lead?.lead_id || localMode === "human" || clientId === "demo-client") return;
+    setLocalMode("human");
+    onLeadPatched?.({ mode: "human" });
+    await fetch("/api/inbox/leads", {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lead_id: lead.lead_id, mode: "human" }),
+    }).catch(() => null);
+  }
 
   function setTypingWithDebounce(nextValue: string) {
     setDraft(nextValue);
@@ -450,12 +503,19 @@ export default function ConversationThread({
     if (!lead?.lead_id) return;
     const clean = text.trim();
     if (!clean.length) return;
+    if (whatsappSessionClosed) {
+      setSendError(
+        "WhatsApp 24h window closed — wait for the lead to reply, or send an approved template.",
+      );
+      return;
+    }
     const useQueue = clientId !== "demo-client";
     const tag = addPendingOutgoingMessage(clean);
     setSending(true);
     setSendError(null);
 
     if (useQueue) {
+      await ensureHumanModeForSend();
       const idemKey = idempotencyKeyUiSend(clientId, lead.lead_id);
       const res = await fetch("/api/messaging/outbound/enqueue", {
         method: "POST",
@@ -464,32 +524,37 @@ export default function ConversationThread({
         body: JSON.stringify({
           lead_id: lead.lead_id,
           message: clean,
-          is_automated: localMode === "ai",
+          is_automated: false,
           channel: lead.channel,
-          priority: localMode === "human" ? 20 : 5,
-          dispatch_now: localMode === "human",
+          priority: 20,
+          dispatch_now: true,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         conversation_id?: string;
         message?: string;
+        code?: string;
       };
-      if (res.ok && data.ok && data.conversation_id) {
+      if (res.ok && data.ok) {
         setDraft("");
-        setLocalMessages((prev) =>
-          prev.map((m) =>
-            m.client_tag === tag
-              ? {
-                  ...m,
-                  id: data.conversation_id!,
-                  status: "queued",
-                  lifecycle_state: "queued",
-                  delivery_state: "pending",
-                }
-              : m
-          )
-        );
+        if (data.conversation_id) {
+          setLocalMessages((prev) =>
+            prev.map((m) =>
+              m.client_tag === tag
+                ? {
+                    ...m,
+                    id: data.conversation_id!,
+                    status: "queued",
+                    lifecycle_state: "queued",
+                    delivery_state: "pending",
+                  }
+                : m,
+            ),
+          );
+        } else {
+          markPendingAsSent(tag);
+        }
         if (lead?.lead_id) onMessageSent?.(lead.lead_id, clean);
         onMessagingActivity?.();
       } else {
@@ -745,6 +810,7 @@ export default function ConversationThread({
     setAttachmentSendStep("queueing");
     const encoded = encodeMediaMessage({ mediaType: kind, url: publicUrl, name: file.name });
     if (clientId !== "demo-client") {
+      await ensureHumanModeForSend();
       const tag = addPendingOutgoingMessage(encoded, {
         whatsapp_kind: "media",
         media_type: kind,
@@ -765,10 +831,10 @@ export default function ConversationThread({
             media_url: publicUrl,
             media_caption: kind === "audio" ? "" : file.name,
           },
-          is_automated: localMode === "ai",
+          is_automated: false,
           channel: lead.channel,
-          priority: localMode === "human" ? 20 : 5,
-          dispatch_now: localMode === "human",
+          priority: 20,
+          dispatch_now: true,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; conversation_id?: string; message?: string };
@@ -1085,8 +1151,15 @@ export default function ConversationThread({
           <input
             value={draft}
             onChange={(e) => setTypingWithDebounce(e.target.value)}
-            placeholder={uploading ? "Uploading media..." : "Type a message..."}
-            className="h-11 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 text-[13px] text-white outline-none placeholder:text-[#888]"
+            placeholder={
+              whatsappSessionClosed
+                ? "Session closed — wait for lead reply"
+                : uploading
+                  ? "Uploading media..."
+                  : "Type a message..."
+            }
+            disabled={whatsappSessionClosed}
+            className="h-11 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 text-[13px] text-white outline-none placeholder:text-[#888] disabled:cursor-not-allowed disabled:opacity-50"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

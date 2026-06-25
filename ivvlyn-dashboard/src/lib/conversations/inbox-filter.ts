@@ -40,3 +40,10 @@ export function buildConversationsPath(leadId: string | null, filter: InboxQueue
   const qs = p.toString();
   return qs ? `/dashboard/conversations?${qs}` : "/dashboard/conversations";
 }
+
+/** Update inbox URL without triggering a Next.js RSC navigation (avoids full list refetch + blink). */
+export function syncConversationsUrl(leadId: string | null, filter: InboxQueueFilter) {
+  if (typeof window === "undefined") return;
+  const path = buildConversationsPath(leadId, filter);
+  window.history.replaceState(window.history.state, "", path);
+}

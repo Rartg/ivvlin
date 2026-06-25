@@ -106,7 +106,34 @@ function buildMetaFormEchoShortReply(lead) {
 function wantsCallBack(inbound) {
   const s = String(inbound || "").trim();
   if (!s) return false;
+  if (wantsCallingTime(s)) return true;
   return /^\s*call\s*$/i.test(s) || /\b(call me|please call|callback|call back|mujhe call)\b/i.test(s);
+}
+
+function wantsCallingTime(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s) return false;
+  return (
+    /\b(calling\s*time|call\s*time|call\s*timing|preferred\s*time|convenient\s*time)\b/i.test(s) ||
+    /\b(kab\s*call|call\s*kab|time\s*pe\s*call|call\s*kar(?:o|na|enge)?\s*(?:kab|time)?)\b/i.test(s) ||
+    /^(calling\s*time|call\s*time)$/i.test(s)
+  );
+}
+
+function buildCallingTimeReply(lead) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const name = String(lead?.primary_salesperson_name || "").trim();
+  const phone = formatSpPhone(lead?.primary_salesperson_phone || "");
+  const proj = String(lead?.primary_project_name || "project").trim();
+  if (!name || !phone) {
+    return `Bilkul ${who}! 😊 Apna convenient calling time batayein — main team ko inform kar deti hoon.`;
+  }
+  return (
+    `Bilkul ${who}! 😊\n\n` +
+    `${proj} ke liye hamare specialist *${name}* aapko call karenge.\n` +
+    `📞 ${phone}\n\n` +
+    `Aap chahein to abhi bhi call kar sakte hain, ya apna convenient time batayein (jaise kal 11 baje).`
+  );
 }
 
 function wantsSalespersonContact(inbound) {
@@ -373,12 +400,12 @@ const PROJECT_HINTS_ORDERED = [
 
 const SSP_DISPLAY_BY_SLUG = {
   "the-grand-virasat": "The Grand Virasat",
-  "the-grand-riyasat": "The Grand Riyasat",
-  "king-estate-maharaja": "King Estate Maharaja",
+  "the-grand-riyasat": "Riyasat Mahal",
+  "king-estate-maharaja": "Maharaja",
   "singapore-miracle": "Singapore Miracle",
   "singapore-marina": "Singapore Marina",
   "singapore-one-street": "Singapore One Street",
-  "oracle-city": "Singapore Oracle City",
+  "oracle-city": "Oracle City",
   luxuria: "Luxuria",
 };
 
@@ -394,6 +421,67 @@ const SSP_SALESPERSON_BY_SLUG = {
   luxuria: { name: "Dinesh", phone: "919644327000" },
   "brokers-form": { name: "Pooja Joshi", phone: "917471170193" },
 };
+
+/** Must match broker welcome catalog in patch_welcome_first_touch.py */
+const BROKER_CATALOG_SLUGS = [
+  "singapore-one-street",
+  "singapore-marina",
+  "singapore-miracle",
+  "the-grand-virasat",
+  "the-grand-riyasat",
+  "king-estate-maharaja",
+  "oracle-city",
+  "luxuria",
+];
+
+function isBrokerLead(lead) {
+  const kind = String(lead?.form_kind || lead?.extra?.form_kind || "").toLowerCase();
+  const fid = String(lead?.form_id || lead?.extra?.form_id || "").trim();
+  const slug = String(lead?.project_slug || lead?.primary_project?.name || "").toLowerCase();
+  const proj = String(lead?.primary_project_name || lead?.property_interest || "");
+  return (
+    kind === "brokers" ||
+    fid === "1545979390490154" ||
+    slug === "brokers-form" ||
+    lead?.is_broker_lead === true ||
+    /\bbroker/i.test(proj)
+  );
+}
+
+function threadShowsBrokerCatalog(threadNorm) {
+  const t = String(threadNorm || "").toLowerCase();
+  return (
+    /ssg ke active projects/.test(t) ||
+    /active projects.*aapke clients/.test(t) ||
+    /1\)\s*singapore one street/.test(t)
+  );
+}
+
+function resolveBrokerCatalogPick(inbound, threadNorm) {
+  const s = String(inbound || "").trim();
+  if (!s || !threadShowsBrokerCatalog(threadNorm)) return "";
+  const m = s.match(/^(?:option\s*)?([1-8])(?:\)|\.|:)?\s*$/i);
+  if (!m) return "";
+  const idx = parseInt(m[1], 10) - 1;
+  if (idx < 0 || idx >= BROKER_CATALOG_SLUGS.length) return "";
+  return BROKER_CATALOG_SLUGS[idx];
+}
+
+function buildBrokerCatalogPickReply(lead, slug) {
+  const who = toDisplayName(lead?.name) || "aap";
+  const enriched = applyProjectAssetsToLead(lead, slug);
+  const proj = slugToDisplay(slug);
+  const brochure = ASSET_BROCHURES[slug] || String(enriched?.primary_brochure_url || "").trim();
+  let msg = `Perfect ${who}! 😊 *${proj}* — great choice for your client.\n\n`;
+  if (slug === "singapore-one-street") {
+    msg += "Yahan 62 showrooms, 149 shops aur 171 offices hain — commercial ke liye strong option.\n\n";
+  }
+  if (brochure) {
+    msg += `Yeh lo brochure:\n${brochure}\n\n`;
+  }
+  msg += "Aapke client ke liye kya preference hai — size, budget, ya site visit?";
+  return msg;
+}
 
 function youTubeId(url) {
   const m = String(url || "").match(/(?:youtu\.be\/|v=|\/embed\/)([A-Za-z0-9_-]{6,})/);
@@ -443,6 +531,10 @@ function applyCustomerRequestedProjectFromInbound(lead, threadNorm) {
 }
 
 function inferCustomerRequestedProjectSlug(inbound, threadNorm, lead) {
+  if (isBrokerLead(lead)) {
+    const pick = resolveBrokerCatalogPick(inbound, threadNorm);
+    if (pick) return pick;
+  }
   const customerLines = parseThreadMessages(threadNorm)
     .filter((m) => /^Customer$/i.test(m.role))
     .slice(-6)
@@ -616,7 +708,29 @@ function stripMisalignedProjectMedia(text, lead, activeSlug) {
   return t.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+function wantsAllBrochures(hay) {
+  const t = String(hay || "").toLowerCase();
+  if (!/\b(brochure|brochures|project|projects|pdf)\b/.test(t)) return false;
+  return (
+    /\b(all|saare|sabhi|saari|har|every)\b/.test(t) ||
+    /\bsaare brochure\b/.test(t) ||
+    /\bsabhi brochure\b/.test(t) ||
+    /\bsend all\b/.test(t)
+  );
+}
+
+function allCatalogBrochureProjects() {
+  return Object.keys(ASSET_BROCHURES)
+    .filter((slug) => ASSET_BROCHURES[slug])
+    .map((slug) => ({
+      slug,
+      label: slugToDisplay(slug),
+      url: ASSET_BROCHURES[slug],
+    }));
+}
+
 function wantsMultipleBrochures(inbound, threadNorm) {
+  if (wantsCallingTime(inbound) || wantsCallBack(inbound)) return false;
   if (wantsPricingInquiry(inbound) || wantsPricingInquiryInThread(threadNorm)) return false;
   const inboundLow = String(inbound || "").toLowerCase();
   if (wantsLocation(inbound) || /\b(map|location|video|vedio|loc\b)\b/.test(inboundLow)) return false;
@@ -627,6 +741,7 @@ function wantsMultipleBrochures(inbound, threadNorm) {
     .concat([String(inbound || "")])
     .join("\n")
     .toLowerCase();
+  if (wantsAllBrochures(customerHay)) return true;
   if (!/\bdono\b/.test(customerHay) && !/\bboth\b/.test(customerHay)) return false;
   const hay = customerHay;
   if (/\bdono\b/.test(hay) && /\b(brochure|brochures|project|projects)\b/.test(hay)) return true;
@@ -645,6 +760,9 @@ function resolveMultiBrochureProjects(inbound, threadNorm) {
       .slice(-10)
       .join("\n")
   ).toLowerCase();
+  if (wantsAllBrochures(inboundLow + "\n" + recentHay)) {
+    return allCatalogBrochureProjects();
+  }
   const projects = [];
   const add = (slug, label) => {
     if (!projects.some((p) => p.slug === slug)) {
@@ -700,14 +818,38 @@ function replaceProtectedUrls(text, replacer) {
   return t;
 }
 
+function canonicalDriveUrlMap() {
+  const map = {};
+  for (const url of Object.values(ASSET_BROCHURES)) {
+    const m = String(url || "").match(/\/d\/([a-zA-Z0-9_-]+)/);
+    if (m) map[m[1]] = String(url).replace(/\s/g, "");
+  }
+  return map;
+}
+
+/** Rejoin Drive URLs split across lines (model mobile-layout glitch: ...?usp=sh / a / r / i / n / g). */
+function rejoinSplitDriveUrls(text) {
+  const byId = canonicalDriveUrlMap();
+  return String(text || "").replace(
+    /https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)(?:\/view)?(?:\?[^\n]*)?(?:\n[ \t]*[a-z=][ \t]*){0,12}/gi,
+    (match, id) => byId[id] || match.split("\n")[0].trim(),
+  );
+}
+
+/** Replace any Drive file link with the canonical brochure URL when we know the file id. */
+function canonicalizeDriveBrochureUrls(text) {
+  const byId = canonicalDriveUrlMap();
+  return String(text || "").replace(
+    /https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)(?:\/view)?(?:\?[^\s\n]*)?/gi,
+    (match, id) => byId[id] || match.replace(/\s/g, ""),
+  );
+}
+
 /** Split prose accidentally glued after /view (e.g. viewIsme → view + Isme). */
 function repairGluedDriveUrls(text) {
   return String(text || "")
     .replace(/\/view(?=[A-Za-z\u0900-\u097F])/gi, "/view\n\n")
-    .replace(
-      /(https?:\/\/drive\.google\.com\/file\/d\/[a-zA-Z0-9_-]+\/view(?:\?[^\s]*)?)(?=[A-Za-z\u0900-\u097F])/gi,
-      "$1\n\n",
-    );
+    .replace(/(\?usp=sharing)(?=[A-Za-z\u0900-\u097F])/gi, "$1\n\n");
 }
 
 function threadContainsBrochureUrl(threadNorm, brochureUrl) {
@@ -742,7 +884,11 @@ function buildMultiBrochureBundle(lead, threadNorm) {
   const projects = resolveMultiBrochureProjects(inbound, threadNorm);
   if (projects.length < 2) return "";
   const who = toDisplayName(lead?.name) || "aap";
-  const parts = [`Bilkul ${who}! 😊 Dono projects ke brochure:`];
+  const intro =
+    projects.length > 2
+      ? `Bilkul ${who}! 😊 Saare SSP projects ke brochures:`
+      : `Bilkul ${who}! 😊 Dono projects ke brochure:`;
+  const parts = [intro];
   for (const p of projects) {
     parts.push(`\n\n${p.label}:\n${p.url}`);
   }
@@ -753,6 +899,11 @@ function buildMultiBrochureBundle(lead, threadNorm) {
 function buildMandatoryAssetReply(lead, threadNorm) {
   const who = toDisplayName(lead?.name) || "aap";
   const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (wantsCallingTime(inbound)) return buildCallingTimeReply(lead);
+  if (isBrokerLead(lead)) {
+    const pick = resolveBrokerCatalogPick(inbound, threadNorm);
+    if (pick) return buildBrokerCatalogPickReply(lead, pick);
+  }
   const low = inbound.toLowerCase();
   const threadLow = String(threadNorm || "").toLowerCase();
   const project = String(lead?.primary_project_name || "Singapore Miracle").trim();
@@ -1245,7 +1396,7 @@ function restoreUrls(text, urls) {
 }
 
 function fixBrokenUrls(text) {
-  let t = String(text || "")
+  let t = rejoinSplitDriveUrls(String(text || ""))
     .replace(/https?:\/\/drive\.\s*google\.\s*com/gi, "https://drive.google.com")
     .replace(/https?:\/\/(?:www\.\s*)?youtu\.\s*be/gi, "https://youtu.be")
     .replace(/https?:\/\/(?:www\.\s*)?youtube\.\s*com/gi, "https://youtube.com")
@@ -1253,7 +1404,8 @@ function fixBrokenUrls(text) {
   t = replaceProtectedUrls(t, (url) =>
     url.replace(/\.\s+/g, ".").replace(/\?\s+/g, "?").replace(/\/\s+/g, "/"),
   );
-  return repairGluedDriveUrls(t);
+  t = repairGluedDriveUrls(t);
+  return canonicalizeDriveBrochureUrls(t);
 }
 
 function stripDuplicateBlocks(text, threadNorm, opts) {
@@ -1300,6 +1452,7 @@ function stripDuplicateBlocks(text, threadNorm, opts) {
   t = t.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   t = t.replace(/^[,.\-:\s]+/, "").trim();
   t = t.replace(/(?:—\s*)?(?:yeh raha map|location ka map)\s*:?\s*(?=\n|$)/gi, "");
+  t = rejoinSplitDriveUrls(t);
   const protectedUrls = protectUrls(t);
   t = protectedUrls.text;
   t = t.replace(/([.!?])([A-Za-z\u0900-\u097F])/g, "$1 $2");
@@ -1681,6 +1834,7 @@ function buildVideoOrMapFallbackReply(lead, slug, threadNorm) {
 function enforceProjectMedia(text, lead, threadNorm) {
   let t = String(text || "").trim();
   const inboundRaw = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (wantsCallingTime(inboundRaw)) return buildCallingTimeReply(lead);
   const inbound = inboundRaw.toLowerCase();
   const threadNormStr = String(threadNorm || "");
 
@@ -1751,6 +1905,14 @@ try {
   /* node not in this execution */
 }
 lead = applyCustomerRequestedProjectFromInbound(lead, threadNorm);
+const inboundEarly = parseInboundDisplay(lead?.message_body || lead?.message || "");
+if (isBrokerLead(lead)) {
+  const brokerPick = resolveBrokerCatalogPick(inboundEarly, threadNorm);
+  if (brokerPick) {
+    lead = applyProjectAssetsToLead(lead, brokerPick);
+    text = buildBrokerCatalogPickReply(lead, brokerPick);
+  }
+}
 lead = alignLeadProjectWithReply(lead, text, threadNorm);
 lead = alignLeadSalespersonWithThread(lead, text, threadNorm);
 text = swapWrongSalespersonPhonesInText(text, lead);
@@ -1779,6 +1941,9 @@ if (visitBundleTurn) {
 }
 text = enforceProjectSalesperson(text, lead, threadNorm);
 text = enforceCallIntentReply(text, lead);
+if (wantsCallingTime(inboundEarly)) {
+  text = buildCallingTimeReply(lead);
+}
 text = enforceSalespersonContactRequest(text, lead);
 text = enforceNoPricePolicy(text, lead, threadNorm);
 text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
@@ -1788,8 +1953,11 @@ if (!String(text || "").trim()) {
 }
 if (wantsPricingInquiry(inboundDisplay) || wantsPricingInquiryInThread(threadNorm)) {
   text = buildNoPriceReply(lead, threadNorm);
-} else if (wantsMultipleBrochures(inboundDisplay, threadNorm) && countDistinctBrochureUrls(text) < 2) {
-  text = buildMultiBrochureBundle(lead, threadNorm) || text;
+} else if (wantsMultipleBrochures(inboundDisplay, threadNorm)) {
+  const neededBrochures = resolveMultiBrochureProjects(inboundDisplay, threadNorm).length;
+  if (countDistinctBrochureUrls(text) < neededBrochures) {
+    text = buildMultiBrochureBundle(lead, threadNorm) || text;
+  }
 } else if (wantsBrochureResend(inboundDisplay)) {
   const slug = inferActiveProjectSlug(text, threadNorm, lead);
   const enriched = slug ? applyProjectAssetsToLead(lead, slug) : lead;
@@ -1799,7 +1967,7 @@ if (wantsPricingInquiry(inboundDisplay) || wantsPricingInquiryInThread(threadNor
     text = buildBrochureResendReply(enriched);
   }
 }
-text = repairGluedDriveUrls(text);
+text = fixBrokenUrls(text);
 text = polishWhatsAppLayout(text, lead);
 const suppressSend =
   suppressMetaEcho || (shouldSuppressOutboundReply(lead, threadNorm) && !String(text || "").trim());

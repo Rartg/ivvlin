@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import {
   buildConversationsPath,
   leadIsInFollowUpInbox,
+  syncConversationsUrl,
   type InboxQueueFilter,
 } from "@/lib/conversations/inbox-filter";
 import type { InboxListItem } from "@/lib/conversations/load-inbox-list";
@@ -112,9 +113,38 @@ export default function ConversationsClient({
   const [openedLeadIds, setOpenedLeadIds] = useState<Set<string>>(() => new Set());
   const activeIdRef = useRef<string | null>(initialActiveLeadId);
   const activeLeadUuidRef = useRef<string | null>(null);
+  const threadByLeadRef = useRef(threadByLead);
+  const listInitializedRef = useRef(false);
+  const n8nPreviewHydratedRef = useRef(false);
+
+  threadByLeadRef.current = threadByLead;
 
   useEffect(() => {
-    setListItems(items);
+    if (!listInitializedRef.current) {
+      listInitializedRef.current = true;
+      setListItems(items);
+      return;
+    }
+    setListItems((prev) => {
+      const prevMap = new Map(prev.map((i) => [i.lead_id, i]));
+      return items
+        .map((server) => {
+          const local = prevMap.get(server.lead_id);
+          if (!local) return server;
+          const localT = new Date(local.created_at).getTime();
+          const serverT = new Date(server.created_at).getTime();
+          if (localT > serverT && local.preview) {
+            return { ...server, preview: local.preview, created_at: local.created_at };
+          }
+          return {
+            ...server,
+            mode: local.mode ?? server.mode,
+            inbox_starred: local.inbox_starred ?? server.inbox_starred,
+            assigned_to_user_id: local.assigned_to_user_id ?? server.assigned_to_user_id,
+          };
+        })
+        .sort(compareInboxItems);
+    });
   }, [items]);
 
   useEffect(() => {
@@ -126,11 +156,12 @@ export default function ConversationsClient({
     setOpenedLeadIds(markLeadChatOpened(clientId, currentUserId, initialActiveLeadId));
   }, [clientId, currentUserId, initialActiveLeadId]);
 
-  /** Hydrate / refresh list previews from n8n `messages` (Vaani + Interakt chatbot). */
+  /** Hydrate list previews from n8n `messages` once per session (not on every navigation). */
   useEffect(() => {
-    if (!clientId || clientId === "demo-client") return;
-    const withUuid = items.filter((i) => i.lead_uuid);
+    if (n8nPreviewHydratedRef.current || !clientId || clientId === "demo-client") return;
+    const withUuid = listItems.filter((i) => i.lead_uuid);
     if (!withUuid.length) return;
+    n8nPreviewHydratedRef.current = true;
 
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
@@ -163,7 +194,7 @@ export default function ConversationsClient({
     return () => {
       cancelled = true;
     };
-  }, [clientId, items]);
+  }, [clientId]);
 
   useEffect(() => {
     if (clientId === "demo-client") {
@@ -200,11 +231,6 @@ export default function ConversationsClient({
     setQueueFilter(inboxFilter);
   }, [inboxFilter]);
 
-  useEffect(() => {
-    setActiveId(initialActiveLeadId);
-    setShowMobileThread(Boolean(initialActiveLeadId));
-  }, [initialActiveLeadId]);
-
   const fetchThread = useCallback(
     async (leadId: string) => {
       if (clientId === "demo-client") return [];
@@ -218,22 +244,66 @@ export default function ConversationsClient({
     [clientId],
   );
 
+  const loadThreadForLead = useCallback(
+    async (leadId: string) => {
+      if (clientId === "demo-client") {
+        setThreadByLead((prev) => ({
+          ...prev,
+          [leadId]: [
+            {
+              id: `demo-in-${leadId}`,
+              created_at: "2026-04-30T09:00:00.000Z",
+              direction: "inbound",
+              message: "Hi, can I get details and price?",
+              is_automated: false,
+              channel: "whatsapp",
+              status: "read",
+            },
+            {
+              id: `demo-out-${leadId}`,
+              created_at: "2026-04-30T09:01:00.000Z",
+              direction: "outbound",
+              message: "Absolutely. Sharing brochure and availability now.",
+              is_automated: true,
+              channel: "whatsapp",
+              status: "delivered",
+            },
+          ],
+        }));
+        return;
+      }
+
+      const cached = threadByLeadRef.current[leadId];
+      const hasCache = Array.isArray(cached) && cached.length > 0;
+      if (!hasCache) setLoadingThread(true);
+      try {
+        const msgs = await fetchThread(leadId);
+        setThreadByLead((prev) => ({ ...prev, [leadId]: msgs }));
+      } finally {
+        if (!hasCache) setLoadingThread(false);
+      }
+    },
+    [clientId, fetchThread],
+  );
+
   useEffect(() => {
     if (!initialActiveLeadId || clientId === "demo-client") return;
-    let cancelled = false;
-    setLoadingThread(true);
-    void fetchThread(initialActiveLeadId)
-      .then((msgs) => {
-        if (cancelled) return;
-        setThreadByLead((prev) => ({ ...prev, [initialActiveLeadId]: msgs }));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingThread(false);
-      });
-    return () => {
-      cancelled = true;
+    const cached = threadByLeadRef.current[initialActiveLeadId];
+    if (Array.isArray(cached) && cached.length > 0) return;
+    void loadThreadForLead(initialActiveLeadId);
+  }, [initialActiveLeadId, clientId, loadThreadForLead]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const leadId = params.get("leadId");
+      setActiveId(leadId);
+      setShowMobileThread(Boolean(leadId));
+      if (leadId) void loadThreadForLead(leadId);
     };
-  }, [initialActiveLeadId, clientId, fetchThread]);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [loadThreadForLead]);
 
   useEffect(() => {
     if (!clientId || clientId === "demo-client") return;
@@ -427,7 +497,7 @@ export default function ConversationsClient({
       if (!deepSearchLeadIds) return false;
       return deepSearchLeadIds.has(i.lead_id);
     });
-  }, [listItems, query, channelTab, queueFilter, currentUserId, deepSearchLeadIds, openedLeadIds]);
+  }, [listItems, query, channelTab, queueFilter, deepSearchLeadIds]);
 
   const activeLead =
     listItems.find((i) => i.lead_id === activeId) ??
@@ -442,50 +512,17 @@ export default function ConversationsClient({
   function navigateFilter(next: InboxQueueFilter) {
     const resolved = queueFilter === next && next !== "all" ? "all" : next;
     setQueueFilter(resolved);
-    router.replace(buildConversationsPath(activeId, resolved));
+    syncConversationsUrl(activeId, resolved);
   }
 
-  async function openLead(leadId: string) {
+  function openLead(leadId: string) {
+    if (leadId === activeId) return;
     setActiveId(leadId);
     setOpenedLeadIds(markLeadChatOpened(clientId, currentUserId, leadId));
     setShowMobileThread(true);
     setShowMobileTeamPanel(false);
-    router.replace(buildConversationsPath(leadId, queueFilter));
-
-    if (clientId === "demo-client") {
-      setThreadByLead((prev) => ({
-        ...prev,
-        [leadId]: [
-          {
-            id: `demo-in-${leadId}`,
-            created_at: "2026-04-30T09:00:00.000Z",
-            direction: "inbound",
-            message: "Hi, can I get details and price?",
-            is_automated: false,
-            channel: "whatsapp",
-            status: "read",
-          },
-          {
-            id: `demo-out-${leadId}`,
-            created_at: "2026-04-30T09:01:00.000Z",
-            direction: "outbound",
-            message: "Absolutely. Sharing brochure and availability now.",
-            is_automated: true,
-            channel: "whatsapp",
-            status: "delivered",
-          },
-        ],
-      }));
-      return;
-    }
-
-    setLoadingThread(true);
-    try {
-      const msgs = await fetchThread(leadId);
-      setThreadByLead((prev) => ({ ...prev, [leadId]: msgs }));
-    } finally {
-      setLoadingThread(false);
-    }
+    syncConversationsUrl(leadId, queueFilter);
+    void loadThreadForLead(leadId);
   }
 
   function refreshLeadData() {
@@ -660,7 +697,7 @@ export default function ConversationsClient({
               }
               messages={activeThread}
               mode={activeLead?.mode ?? "ai"}
-              loading={loadingThread}
+              loading={loadingThread && activeThread.length === 0}
               onMessageSent={(leadId, preview) => {
                 setListItems((prev) =>
                   prev.map((x) =>

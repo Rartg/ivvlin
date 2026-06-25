@@ -267,8 +267,38 @@ const ASSET_MAPS = {
   luxuria: "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9",
 };
 
+function wantsAllBrochures(hay) {
+  const t = String(hay || "").toLowerCase();
+  if (!/\b(brochure|brochures|project|projects|pdf)\b/.test(t)) return false;
+  return (
+    /\b(all|saare|sabhi|saari|har|every)\b/.test(t) ||
+    /\bsaare brochure\b/.test(t) ||
+    /\bsabhi brochure\b/.test(t) ||
+    /\bsend all\b/.test(t)
+  );
+}
+
+const BROCHURE_DISPLAY_BY_SLUG = {
+  "singapore-one-street": "Singapore One Street (LIG Square)",
+  "singapore-marina": "Singapore Marina (Vijay Nagar)",
+  "singapore-miracle": "Singapore Miracle (Navlakha)",
+  "oracle-city": "Singapore Oracle City (Rau Bypass)",
+  luxuria: "Luxuria",
+};
+
+function allCatalogBrochureProjects() {
+  return Object.keys(ASSET_BROCHURES)
+    .filter((slug) => ASSET_BROCHURES[slug])
+    .map((slug) => ({
+      slug,
+      label: BROCHURE_DISPLAY_BY_SLUG[slug] || slug.replace(/-/g, " "),
+      url: ASSET_BROCHURES[slug],
+    }));
+}
+
 function wantsMultipleBrochures(inbound, threadNorm) {
   const hay = (String(inbound || "") + "\n" + String(threadNorm || "")).toLowerCase();
+  if (wantsAllBrochures(hay)) return true;
   if (/\bdono\b/.test(hay) && /\b(brochure|brochures|project|projects)\b/.test(hay)) return true;
   if (/\bboth\b/.test(hay) && /\bbrochure/.test(hay)) return true;
   if (/\bdono ke liye brochure/.test(hay)) return true;
@@ -285,6 +315,9 @@ function resolveMultiBrochureProjects(inbound, threadNorm) {
       .slice(-10)
       .join("\n")
   ).toLowerCase();
+  if (wantsAllBrochures(inboundLow + "\n" + recentHay)) {
+    return allCatalogBrochureProjects();
+  }
   const projects = [];
   const add = (slug, label) => {
     if (!projects.some((p) => p.slug === slug)) {
@@ -326,7 +359,11 @@ function buildMultiBrochureBundle(lead, threadNorm) {
   const projects = resolveMultiBrochureProjects(inbound, threadNorm);
   if (projects.length < 2) return "";
   const who = toDisplayName(lead?.name) || "aap";
-  const parts = [`Bilkul ${who}! 😊 Dono projects ke brochure:`];
+  const intro =
+    projects.length > 2
+      ? `Bilkul ${who}! 😊 Saare SSP projects ke brochures:`
+      : `Bilkul ${who}! 😊 Dono projects ke brochure:`;
+  const parts = [intro];
   for (const p of projects) {
     parts.push(`\n\n${p.label}:\n${p.url}`);
   }

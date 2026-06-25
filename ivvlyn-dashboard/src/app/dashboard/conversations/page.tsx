@@ -1,9 +1,11 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import type { TeamMember } from "@/components/dashboard/conversations/InboxTeamPanel";
 import ConversationsClient from "@/components/dashboard/conversations/ConversationsClient";
 import { parseInboxFilter } from "@/lib/conversations/inbox-filter";
 import { fetchInboxList } from "@/lib/conversations/load-inbox-list";
+import { loadMergedThreadForLead } from "@/lib/conversations/load-thread";
 
 export default async function ConversationsPage({
   searchParams,
@@ -56,12 +58,29 @@ export default async function ConversationsPage({
 
   const { team, items, resolvedActiveLeadId } = await fetchInboxList(supabase, clientId, activeLeadId);
 
+  let threadMessages: ThreadMessage[] = [];
+  if (resolvedActiveLeadId) {
+    const activeItem = items.find((i) => i.lead_id === resolvedActiveLeadId);
+    const svc = createServiceRoleClient();
+    try {
+      threadMessages = (await loadMergedThreadForLead(
+        supabase,
+        svc,
+        clientId,
+        resolvedActiveLeadId,
+        activeItem?.lead_uuid ?? null,
+      )) as ThreadMessage[];
+    } catch {
+      threadMessages = [];
+    }
+  }
+
   return (
     <ConversationsClient
       clientId={clientId}
       items={items}
       activeLeadId={resolvedActiveLeadId}
-      threadMessages={[] as ThreadMessage[]}
+      threadMessages={threadMessages}
       team={team as TeamMember[]}
       currentUserId={user.id}
       inboxFilter={inboxFilter}

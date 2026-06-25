@@ -316,6 +316,23 @@ const cases = [
     },
   },
   {
+    name: "send all brochure sends full SSP catalog",
+    fn: () => {
+      const lead = {
+        name: "Lead",
+        message_body: "Please send all brochure",
+        primary_brochure_url: "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing",
+        primary_project_name: "Singapore Miracle",
+      };
+      assert.equal(wantsMultipleBrochures(lead.message_body, ""), true);
+      const bundle = buildMultiBrochureBundle(lead, "");
+      assert.ok(countDistinctBrochureUrls(bundle) >= 4, `expected multiple brochures, got: ${bundle.slice(0, 200)}`);
+      assert.match(bundle, /Saare SSP projects/i);
+      assert.match(bundle, /Miracle/i);
+      assert.match(bundle, /One Street|LIG/i);
+    },
+  },
+  {
     name: "broucer typo triggers mandatory brochure",
     fn: () => {
       const out = applyInboundReplyGuards(
