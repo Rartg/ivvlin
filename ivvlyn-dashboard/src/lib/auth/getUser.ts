@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { UserRole } from "@/lib/types";
 
@@ -9,7 +10,8 @@ export type AuthUserWithProfile = {
   fullName: string | null;
 };
 
-export async function getUserWithProfile(): Promise<AuthUserWithProfile | null> {
+/** Deduped per request — layout + pages share one session/profile round-trip. */
+export const getUserWithProfile = cache(async (): Promise<AuthUserWithProfile | null> => {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return null;
 
@@ -32,4 +34,4 @@ export async function getUserWithProfile(): Promise<AuthUserWithProfile | null> 
     clientId: typed?.client_id ?? null,
     fullName: typed?.full_name ?? null,
   };
-}
+});

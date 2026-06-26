@@ -44,8 +44,8 @@ export type InboxListItem = {
 const LEAD_SELECT =
   "id, lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at, stage, status, message, follow_up_step, follow_up_paused, created_at";
 
-const MAX_INBOX_LEADS = 5000;
-const INBOX_PAGE_SIZE = 1000;
+const MAX_INBOX_LEADS = 500;
+const INBOX_PAGE_SIZE = 500;
 
 async function fetchAllInboxLeadRows(
   supabase: SupabaseClient,
@@ -76,6 +76,7 @@ async function fetchAllInboxLeadRows(
 async function fetchLatestConversationByLead(
   supabase: SupabaseClient,
   clientId: string,
+  leadIds: string[],
 ): Promise<
   Map<string, { preview: string | null; created_at: string; channel: Channel; conversation_status: string | null }>
 > {
@@ -83,55 +84,52 @@ async function fetchLatestConversationByLead(
     string,
     { preview: string | null; created_at: string; channel: Channel; conversation_status: string | null }
   >();
-  let from = 0;
-  const pageSize = 1000;
-  const maxRows = 10_000;
+  if (!leadIds.length) return latestByLead;
 
-  while (from < maxRows) {
+  const chunkSize = 80;
+  for (let i = 0; i < leadIds.length; i += chunkSize) {
+    const chunk = leadIds.slice(i, i + chunkSize);
     const { data, error } = await supabase
       .from("conversations")
       .select(CONVERSATIONS_LIST_SELECT)
       .eq("client_id", clientId)
+      .in("lead_id", chunk)
       .order("timestamp", { ascending: false, nullsFirst: false })
-      .range(from, from + pageSize - 1);
+      .limit(chunk.length * 3);
 
     if (error) throw error;
-    const batch = (data ?? []) as Array<{
-      lead_id: string | null;
-      content?: string | null;
-      message?: string | null;
-      timestamp?: string | null;
-      channel: Channel;
-      conversation_status?: string | null;
-      metadata?: Record<string, unknown> | null;
-      direction?: string | null;
-    }>;
-    if (!batch.length) break;
 
-    for (const c of batch) {
-      if (!c.lead_id || latestByLead.has(c.lead_id)) continue;
+    for (const c of data ?? []) {
+      const row = c as {
+        lead_id: string | null;
+        content?: string | null;
+        message?: string | null;
+        timestamp?: string | null;
+        channel: Channel;
+        conversation_status?: string | null;
+        metadata?: Record<string, unknown> | null;
+        direction?: string | null;
+      };
+      if (!row.lead_id || latestByLead.has(row.lead_id)) continue;
 
-      const row: ConversationRowInput = {
-        id: c.lead_id,
-        content: c.content,
-        message: c.message,
-        timestamp: c.timestamp,
-        channel: c.channel,
-        metadata: c.metadata ?? null,
-        conversation_status: c.conversation_status ?? null,
-        direction: c.direction ?? null,
+      const conv: ConversationRowInput = {
+        id: row.lead_id,
+        content: row.content,
+        message: row.message,
+        timestamp: row.timestamp,
+        channel: row.channel,
+        metadata: row.metadata ?? null,
+        conversation_status: row.conversation_status ?? null,
+        direction: row.direction ?? null,
       };
 
-      latestByLead.set(c.lead_id, {
-        preview: inboxPreviewFromRow(row),
-        created_at: conversationTimeIso(row),
-        channel: c.channel,
-        conversation_status: c.conversation_status ?? null,
+      latestByLead.set(row.lead_id, {
+        preview: inboxPreviewFromRow(conv),
+        created_at: conversationTimeIso(conv),
+        channel: row.channel,
+        conversation_status: row.conversation_status ?? null,
       });
     }
-
-    if (batch.length < pageSize) break;
-    from += pageSize;
   }
 
   return latestByLead;
@@ -244,21 +242,26 @@ async function backfillN8nPreviews(
     .sort(compareInboxItems);
 }
 
+/** N8N previews hydrate client-side in ConversationsClient — skip on SSR for speed. */
+const SKIP_SSR_N8N_BACKFILL = true;
+
 export async function fetchInboxList(
   supabase: SupabaseClient,
   clientId: string,
   activeLeadId: string | null,
 ): Promise<{ team: TeamMember[]; items: InboxListItem[]; resolvedActiveLeadId: string | null }> {
-  const [teamRes, allLeadRows, latestByLead, visitRes] = await Promise.all([
+  const [teamRes, allLeadRows, visitRes] = await Promise.all([
     supabase
       .from("profiles")
       .select("id, full_name, email, inbox_last_seen_at")
       .eq("client_id", clientId)
       .order("full_name", { ascending: true }),
     fetchAllInboxLeadRows(supabase, clientId),
-    fetchLatestConversationByLead(supabase, clientId),
     supabase.from("site_visits").select("lead_id").eq("client_id", clientId),
   ]);
+
+  const leadIds = allLeadRows.map((l) => l.lead_id);
+  const latestByLead = await fetchLatestConversationByLead(supabase, clientId, leadIds);
 
   const team = (teamRes.data ?? []) as TeamMember[];
   const siteVisitLeadIds = new Set(
@@ -295,7 +298,7 @@ export async function fetchInboxList(
       : Promise.resolve({ data: null });
 
   const [withPreviews, deepLinkRes] = await Promise.all([
-    backfillN8nPreviews(items, supabase),
+    SKIP_SSR_N8N_BACKFILL ? Promise.resolve(items) : backfillN8nPreviews(items, supabase),
     deepLinkPromise,
   ]);
 
@@ -303,7 +306,9 @@ export async function fetchInboxList(
   const deep = deepLinkRes.data as LeadRow | null;
   if (deep && !items.some((i) => i.lead_id === deep.lead_id)) {
     items = [mapLeadToItem(deep, siteVisitLeadIds), ...items];
-    items = await backfillN8nPreviews(items, supabase);
+    if (!SKIP_SSR_N8N_BACKFILL) {
+      items = await backfillN8nPreviews(items, supabase);
+    }
   }
 
   const resolvedActiveLeadId = activeLeadId ?? items[0]?.lead_id ?? null;

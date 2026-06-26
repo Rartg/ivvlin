@@ -1,23 +1,25 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireClientAuth } from "@/lib/auth/requireClientAuth";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
-import { fetchLeadAggregateCounts, fetchMessagesByLeadUuid } from "@/lib/leads/lead-metrics";
+import { fetchLeadAggregateCounts } from "@/lib/leads/lead-metrics";
 import {
   parseLeadsFilterParam,
   type LeadsFilterParam,
 } from "@/lib/dashboard/pipeline-buckets";
-
-export const dynamic = "force-dynamic";
 
 export default async function LeadsPage({
   searchParams,
 }: {
   searchParams?: Promise<{ bucket?: string; filter?: string }>;
 }) {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
+  const auth = await requireClientAuth();
+  const clientId = auth.clientId;
+
+  const db = createServiceRoleClient() ?? (await createSupabaseServerClient());
+  if (!db) {
     return (
       <div className="p-8 text-white">
         <div className="text-[22px] font-medium">Leads</div>
@@ -26,49 +28,8 @@ export default async function LeadsPage({
     );
   }
 
-  const { data: sessionData } = await supabase.auth.getSession();
-  const user = sessionData.session?.user;
-  if (!user) {
-    return (
-      <div className="p-8 text-white">
-        <div className="text-[22px] font-medium">Leads</div>
-        <div className="mt-2 text-[13px] text-[#737373]">Please sign in again.</div>
-      </div>
-    );
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("client_id")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  const typedProfile = profile as unknown as { client_id?: string | null } | null;
-  const clientId = typedProfile?.client_id ?? null;
-  if (!clientId) {
-    return (
-      <div className="p-8 text-white">
-        <div className="text-[22px] font-medium">Leads</div>
-        <div className="mt-2 text-[13px] text-[#737373]">No client linked to this account.</div>
-      </div>
-    );
-  }
-
-  const db = createServiceRoleClient() ?? supabase;
-
-  const { data: visitRows } = await db
-    .from("site_visits")
-    .select("lead_id")
-    .eq("client_id", clientId)
-    .limit(5000);
-
-  const siteVisitLeadIds = new Set<string>();
-  for (const v of visitRows ?? []) {
-    const id = (v as { lead_id?: string | null }).lead_id;
-    if (id) siteVisitLeadIds.add(id);
-  }
-
-  const [{ data: leadsRows }, aggregateCounts] = await Promise.all([
+  const [{ data: visitRows }, { data: leadsRows }] = await Promise.all([
+    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
     db
       .from("leads")
       .select(
@@ -77,16 +38,19 @@ export default async function LeadsPage({
       .eq("client_id", clientId)
       .order("created_at", { ascending: false })
       .limit(2000),
-    fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds),
   ]);
 
-  const leadUuids = (leadsRows ?? []).map((r) => String((r as { id?: string }).id ?? "")).filter(Boolean);
-  const messageMap = await fetchMessagesByLeadUuid(db, leadUuids);
+  const siteVisitLeadIds = new Set<string>();
+  for (const v of visitRows ?? []) {
+    const id = (v as { lead_id?: string | null }).lead_id;
+    if (id) siteVisitLeadIds.add(id);
+  }
+
+  const counts = await fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds);
 
   const leads = (leadsRows ?? []).map((r) => {
     const row = r as Record<string, unknown>;
-    const uuid = String(row.id ?? "");
-    return mapDbLeadRowToLead(row, clientId, uuid ? messageMap.get(uuid) : undefined) as Lead;
+    return mapDbLeadRowToLead(row, clientId) as Lead;
   });
 
   const resolved = searchParams ? await searchParams : undefined;
@@ -103,7 +67,7 @@ export default async function LeadsPage({
       leads={leads}
       siteVisitLeadIds={[...siteVisitLeadIds]}
       initialBucket={initialBucket}
-      counts={aggregateCounts}
+      counts={counts}
     />
   );
 }

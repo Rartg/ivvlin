@@ -82,6 +82,25 @@ function withMessageScore(row: LeadMetricsRow, messages?: LeadMessageContext): L
   };
 }
 
+/** Recent leads only — for dashboard pipeline (avoids full-table pagination). */
+export async function fetchRecentLeadMetricsRows(
+  db: SupabaseClient,
+  clientId: string,
+  since: Date,
+  limit = 3000,
+): Promise<LeadMetricsRow[]> {
+  const { data, error } = await db
+    .from("leads")
+    .select(METRICS_SELECT)
+    .eq("client_id", clientId)
+    .gte("created_at", since.toISOString())
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return (data ?? []) as LeadMetricsRow[];
+}
+
 /** Paginate through all leads for a client (metrics columns only). */
 export async function fetchAllLeadMetricsRows(
   db: SupabaseClient,
@@ -158,8 +177,12 @@ export async function fetchLeadAggregateCounts(
   db: SupabaseClient,
   clientId: string,
   siteVisitLeadIds: Set<string>,
+  options?: { includeMessages?: boolean },
 ): Promise<LeadAggregateCounts> {
   const rows = await fetchAllLeadMetricsRows(db, clientId);
+  if (!options?.includeMessages) {
+    return computeLeadAggregateCounts(rows, siteVisitLeadIds);
+  }
   const uuids = rows.map((r) => r.id).filter(Boolean) as string[];
   const messageMap = await fetchMessagesByLeadUuid(db, uuids);
   return computeLeadAggregateCounts(rows, siteVisitLeadIds, messageMap);

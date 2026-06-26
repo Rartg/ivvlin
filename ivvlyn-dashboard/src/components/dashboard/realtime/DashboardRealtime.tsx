@@ -28,11 +28,12 @@ export default function DashboardRealtime({ clientId }: Props) {
 
     const scheduleRefresh = () => {
       if (!mounted) return;
-      if (pathnameRef.current?.startsWith("/dashboard/conversations")) return;
+      const path = pathnameRef.current ?? "";
+      if (path.startsWith("/dashboard/conversations") || path.startsWith("/dashboard/leads")) return;
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
       timeoutRef.current = window.setTimeout(() => {
         router.refresh();
-      }, 200);
+      }, 1500);
     };
 
     const channel = supabase

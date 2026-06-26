@@ -95,41 +95,59 @@ export async function fetchN8nMessagesForLeadKeys(
 
 export type LatestN8nPreview = { preview: string; created_at: string };
 
-/** Latest n8n message snippet per text lead_id (one query per uuid — avoids global limit starvation). */
+/** Latest n8n message snippet per text lead_id (batched `.in()` — avoids N+1 per uuid). */
 export async function fetchLatestN8nPreviewsByLeadUuid(
   db: SupabaseClient,
   pairs: Array<{ uuid: string; textLeadId: string; leadCreatedAt?: string }>,
 ): Promise<Map<string, LatestN8nPreview>> {
-  const uuids = messageTableLeadUuidKeys(pairs.map((p) => p.uuid));
-  if (!uuids.length) return new Map();
+  const validPairs = pairs.filter((p) => UUID_RE.test(p.uuid.trim()));
+  if (!validPairs.length) return new Map();
 
-  const uuidToText = new Map(
-    pairs.filter((p) => UUID_RE.test(p.uuid.trim())).map((p) => [p.uuid.trim(), p.textLeadId]),
-  );
+  const uuidToText = new Map(validPairs.map((p) => [p.uuid.trim(), p.textLeadId]));
+  const uuidToCreated = new Map(validPairs.map((p) => [p.uuid.trim(), p.leadCreatedAt]));
+  const uuids = [...uuidToText.keys()];
   const out = new Map<string, LatestN8nPreview>();
 
-  await Promise.all(
-    uuids.map(async (uuid) => {
+  const chunkSize = 80;
+  for (let i = 0; i < uuids.length; i += chunkSize) {
+    const chunk = uuids.slice(i, i + chunkSize);
+    const { data, error } = await db
+      .from("messages")
+      .select("lead_id, message_body, created_at, direction")
+      .in("lead_id", chunk)
+      .order("created_at", { ascending: false })
+      .limit(chunk.length * 12);
+
+    if (error || !data?.length) continue;
+
+    const rowsByUuid = new Map<string, N8nMessageRow[]>();
+    for (const row of data as N8nMessageRow[]) {
+      const lid = String(row.lead_id ?? "").trim();
+      if (!lid) continue;
+      const bucket = rowsByUuid.get(lid) ?? [];
+      if (bucket.length < 12) bucket.push(row);
+      rowsByUuid.set(lid, bucket);
+    }
+
+    for (const uuid of chunk) {
       const textLeadId = uuidToText.get(uuid);
-      if (!textLeadId) return;
+      if (!textLeadId) continue;
+      const rows = rowsByUuid.get(uuid);
+      if (!rows?.length) continue;
 
-      const pair = pairs.find((p) => p.uuid.trim() === uuid);
-      const leadCreatedAt = pair?.leadCreatedAt;
+      const leadCreatedAt = uuidToCreated.get(uuid);
+      const surface = pickInboxSurfaceFromMessages(
+        rows,
+        leadCreatedAt || rows[rows.length - 1]?.created_at || "",
+      );
+      if (!surface?.preview) continue;
 
-      const { data, error } = await db
-        .from("messages")
-        .select("lead_id, message_body, created_at, direction")
-        .eq("lead_id", uuid)
-        .order("created_at", { ascending: false })
-        .limit(12);
-      if (error || !data?.length) return;
-
-      const rows = data as N8nMessageRow[];
-      const surface = pickInboxSurfaceFromMessages(rows, leadCreatedAt || rows[rows.length - 1]?.created_at || "");
-      if (!surface?.preview) return;
-      out.set(textLeadId, { preview: surface.preview, created_at: surface.last_activity_at });
-    }),
-  );
+      const existing = out.get(textLeadId);
+      if (!existing || new Date(surface.last_activity_at).getTime() > new Date(existing.created_at).getTime()) {
+        out.set(textLeadId, { preview: surface.preview, created_at: surface.last_activity_at });
+      }
+    }
+  }
 
   return out;
 }

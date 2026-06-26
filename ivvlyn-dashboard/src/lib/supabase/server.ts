@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 
@@ -9,7 +10,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
   // Supabase queries will fail at runtime until env is configured.
 }
 
-export async function createSupabaseServerClient() {
+export const createSupabaseServerClient = cache(async () => {
   const validUrl =
     typeof supabaseUrl === "string" &&
     (supabaseUrl.startsWith("http://") || supabaseUrl.startsWith("https://"));
@@ -25,7 +26,7 @@ export async function createSupabaseServerClient() {
       },
     },
   });
-}
+});
 
 export async function createClient() {
   return createSupabaseServerClient();

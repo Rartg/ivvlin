@@ -112,11 +112,13 @@ function SidebarContent({
             (item.href !== "/dashboard" &&
               !item.href.startsWith("/admin?") &&
               pathname.startsWith(item.href.split("?")[0] ?? item.href));
+          const heavyRoute =
+            item.href === "/dashboard/leads" || item.href === "/dashboard/conversations";
           return (
             <Link
               key={item.label}
               href={item.href}
-              prefetch
+              prefetch={heavyRoute ? false : undefined}
               onClick={onCloseMobile}
               className="group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] text-[#737373] transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
             >

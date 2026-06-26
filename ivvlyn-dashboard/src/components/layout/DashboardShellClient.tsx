@@ -17,6 +17,8 @@ type Props = {
   usagePercent?: number;
   usageAlert?: "none" | "50" | "80" | "100";
   shellApiPath?: string;
+  /** When true, layout already fetched shell stats — skip mount-time API round-trip. */
+  shellStatsReady?: boolean;
   adminImpersonateClientId?: string | null;
   impersonationBanner?: React.ReactNode;
   children: React.ReactNode;
@@ -34,6 +36,7 @@ export default function DashboardShellClient({
   usagePercent: initialPct = 0,
   usageAlert: initialAlert = "none",
   shellApiPath = "/api/dashboard/shell",
+  shellStatsReady = false,
   adminImpersonateClientId,
   impersonationBanner,
   children,
@@ -54,7 +57,7 @@ export default function DashboardShellClient({
   const [usageAlert, setUsageAlert] = useState(initialAlert);
 
   useEffect(() => {
-    if (!clientId) return;
+    if (!clientId || shellStatsReady) return;
     let cancelled = false;
     fetch(shellApiPath, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
@@ -74,7 +77,7 @@ export default function DashboardShellClient({
     return () => {
       cancelled = true;
     };
-  }, [clientId, shellApiPath]);
+  }, [clientId, shellApiPath, shellStatsReady]);
 
   // Close mobile drawer when resizing to desktop width
   useEffect(() => {

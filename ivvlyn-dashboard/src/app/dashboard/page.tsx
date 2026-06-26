@@ -1,16 +1,13 @@
-import { getUserWithProfile } from "@/lib/auth/getUser";
+import { requireClientAuth } from "@/lib/auth/requireClientAuth";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { fetchLiveDashboardOverview } from "@/lib/dashboard/live-overview";
 import LiveDashboardHome from "@/components/dashboard/LiveDashboardHome";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 0;
-
 export default async function ClientHomePage() {
-  const auth = await getUserWithProfile();
+  const auth = await requireClientAuth();
   const supabase = await createSupabaseServerClient();
 
-  if (!auth?.clientId || !supabase) {
+  if (!supabase) {
     return (
       <div className="p-8 text-white">
         <h1 className="text-[20px] font-medium">Dashboard</h1>

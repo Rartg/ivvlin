@@ -6,12 +6,16 @@ import ConversationsClient from "@/components/dashboard/conversations/Conversati
 import { parseInboxFilter } from "@/lib/conversations/inbox-filter";
 import { fetchInboxList } from "@/lib/conversations/load-inbox-list";
 import { loadMergedThreadForLead } from "@/lib/conversations/load-thread";
+import { requireClientAuth } from "@/lib/auth/requireClientAuth";
 
 export default async function ConversationsPage({
   searchParams,
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const auth = await requireClientAuth();
+  const clientId = auth.clientId;
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return (
@@ -22,39 +26,12 @@ export default async function ConversationsPage({
     );
   }
 
-  const { data: authData } = await supabase.auth.getUser();
-  const user = authData.user;
-  if (!user) {
-    return (
-      <div className="p-8 text-white">
-        <div className="text-[20px] font-medium">Conversations</div>
-        <div className="text-[13px] mt-2 text-[#999]">Please sign in again.</div>
-      </div>
-    );
-  }
-
   const resolved = searchParams ? await searchParams : undefined;
   const leadIdParam = resolved?.leadId;
   const activeLeadId = typeof leadIdParam === "string" ? leadIdParam : null;
   const filterRaw = resolved?.filter;
   const filterStr = typeof filterRaw === "string" ? filterRaw : "all";
   const inboxFilter = parseInboxFilter(filterStr);
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("client_id")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  const clientId = (profile as { client_id?: string | null } | null)?.client_id ?? null;
-  if (!clientId) {
-    return (
-      <div className="p-8 text-white">
-        <div className="text-[20px] font-medium">Conversations</div>
-        <div className="mt-2 text-[13px] text-[#999]">No client linked to this account.</div>
-      </div>
-    );
-  }
 
   const { team, items, resolvedActiveLeadId } = await fetchInboxList(supabase, clientId, activeLeadId);
 
@@ -82,7 +59,7 @@ export default async function ConversationsPage({
       activeLeadId={resolvedActiveLeadId}
       threadMessages={threadMessages}
       team={team as TeamMember[]}
-      currentUserId={user.id}
+      currentUserId={auth.userId}
       inboxFilter={inboxFilter}
     />
   );

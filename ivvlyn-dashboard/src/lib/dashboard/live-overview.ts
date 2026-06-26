@@ -11,12 +11,12 @@ import { conversationBody, conversationTimeIso, type ConversationRowInput } from
 import { CONVERSATIONS_LIST_SELECT } from "@/lib/conversations/conversations-select";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { pipelineFromLeads as buildPipelineFromLeads } from "@/lib/dashboard/pipeline-buckets";
-import { computeLeadAggregateCounts, fetchAllLeadMetricsRows, fetchMessagesByLeadUuid } from "@/lib/leads/lead-metrics";
+import { computeLeadAggregateCounts, fetchRecentLeadMetricsRows } from "@/lib/leads/lead-metrics";
 import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
 import {
   isSiteVisitToday,
   isUpcomingSiteVisit,
-  loadClientSiteVisits,
+  fetchDashboardSiteVisits,
 } from "@/lib/site-visits/load-client-site-visits";
 import { formatSiteVisitDashboard, formatSiteVisitTimeIst } from "@/lib/site-visits/ist-time";
 import { temperatureFromScore } from "@/lib/leads/temperature";
@@ -264,22 +264,31 @@ function buildRecentFromTimeline(
 }
 
 export async function fetchInboxUnreadCount(supabase: SupabaseClient, clientId: string) {
-  const { data: rows } = await supabase
-    .from("leads")
-    .select("last_customer_message_at, last_agent_response_at, inbox_status")
-    .eq("client_id", clientId)
-    .limit(2000);
+  const [{ count: openCount }, { data: rows }] = await Promise.all([
+    supabase
+      .from("leads")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .eq("inbox_status", "open"),
+    supabase
+      .from("leads")
+      .select("last_customer_message_at, last_agent_response_at, inbox_status")
+      .eq("client_id", clientId)
+      .not("last_customer_message_at", "is", null)
+      .neq("inbox_status", "open")
+      .limit(2000),
+  ]);
 
-  let count = 0;
+  let needsReply = 0;
   for (const r of rows ?? []) {
     const row = r as {
       last_customer_message_at: string | null;
       last_agent_response_at: string | null;
       inbox_status: string | null;
     };
-    if (leadNeedsReply(row) || row.inbox_status === "open") count += 1;
+    if (leadNeedsReply(row)) needsReply += 1;
   }
-  return count;
+  return (openCount ?? 0) + needsReply;
 }
 
 export async function fetchLiveDashboardOverview(
@@ -302,6 +311,7 @@ export async function fetchLiveDashboardOverview(
     { count: totalLeads },
     { count: leadsToday },
     { count: leadsYesterday },
+    { count: hotLeads },
     { data: leadRows },
     { data: siteVisitLeadRows },
     metricsRows,
@@ -309,6 +319,9 @@ export async function fetchLiveDashboardOverview(
     { data: convRows },
     { data: convRowsYesterday },
     { data: activityRows },
+    { count: noShowToday },
+    { count: noShowYesterday },
+    inboxUnread,
   ] = await Promise.all([
     supabase.from("leads").select("id", { count: "exact", head: true }).eq("client_id", clientId),
     supabase
@@ -325,32 +338,52 @@ export async function fetchLiveDashboardOverview(
       .lt("created_at", startOfToday.toISOString()),
     db
       .from("leads")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .or("score.gte.70,status.eq.hot,status.eq.Hot"),
+    db
+      .from("leads")
       .select(DASHBOARD_LEADS_SELECT)
       .eq("client_id", clientId)
-      .order("created_at", { ascending: false })
-      .limit(250),
-    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(5000),
-    fetchAllLeadMetricsRows(db, clientId),
-    loadClientSiteVisits(db, clientId),
+      .order("last_customer_message_at", { ascending: false, nullsFirst: false })
+      .limit(80),
+    db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(1000),
+    fetchRecentLeadMetricsRows(db, clientId, since30d),
+    fetchDashboardSiteVisits(db, clientId),
     db
       .from("conversations")
       .select(CONVERSATIONS_LIST_SELECT)
       .eq("client_id", clientId)
       .order("timestamp", { ascending: false, nullsFirst: false })
-      .limit(120),
+      .limit(80),
     db
       .from("conversations")
       .select("lead_id, direction, metadata, timestamp")
       .eq("client_id", clientId)
       .gte("timestamp", startOfYesterday.toISOString())
       .lt("timestamp", startOfToday.toISOString())
-      .limit(2000),
+      .limit(500),
     supabase
       .from("activities")
       .select("id, type, content, created_at, timestamp, lead_id")
       .eq("client_id", clientId)
       .order("created_at", { ascending: false })
       .limit(20),
+    supabase
+      .from("site_visits")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .eq("status", "no_show")
+      .gte("scheduled_at", startOfToday.toISOString())
+      .lt("scheduled_at", startOfTomorrow.toISOString()),
+    supabase
+      .from("site_visits")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .eq("status", "no_show")
+      .gte("scheduled_at", startOfYesterday.toISOString())
+      .lt("scheduled_at", startOfToday.toISOString()),
+    fetchInboxUnreadCount(supabase, clientId),
   ]);
 
   const latestConvByLead = new Map<string, PreviewHit>();
@@ -409,10 +442,8 @@ export async function fetchLiveDashboardOverview(
     }
   }
 
-  const metricsUuids = metricsRows.map((r) => r.id).filter(Boolean) as string[];
-  const metricsMessageMap = await fetchMessagesByLeadUuid(db, metricsUuids);
-  const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds, metricsMessageMap);
-  const hotLeads = aggregateCounts.hot;
+  const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds);
+  const hotLeadsCount = hotLeads ?? aggregateCounts.hot;
   const pipelineScoredRows = metricsRows;
 
   const uuidToLeadId = new Map<string, string>();
@@ -427,14 +458,14 @@ export async function fetchLiveDashboardOverview(
   const conversationLeadsYesterday = new Set<string>();
 
   if (uuidToLeadId.size) {
-    const leadUuids = [...uuidToLeadId.keys()];
+    const leadUuids = [...uuidToLeadId.keys()].slice(0, 80);
     const [{ data: msgData }, { data: msgToday }, { data: msgYesterday }] = await Promise.all([
       svc
         .from("messages")
         .select("lead_id, message_body, created_at, direction")
         .in("lead_id", leadUuids)
         .order("created_at", { ascending: false })
-        .limit(1200),
+        .limit(400),
       svc
         .from("messages")
         .select("lead_id, created_at")
@@ -568,12 +599,12 @@ export async function fetchLiveDashboardOverview(
     },
     {
       label: "Hot Leads",
-      value: hotLeads,
+      value: hotLeadsCount,
       trend: "Score ≥ 70",
       trendUp: true,
       valueColor: "#FF6B35",
       href: "/dashboard/leads?bucket=hot",
-      sparkline: sparklineToward(hotLeads),
+      sparkline: sparklineToward(hotLeadsCount),
       sparkColor: "#fb923c",
     },
     {
@@ -658,22 +689,6 @@ export async function fetchLiveDashboardOverview(
     return kind.includes("reminder") || kind.includes("follow");
   }).length;
 
-  const { count: noShowToday } = await supabase
-    .from("site_visits")
-    .select("id", { count: "exact", head: true })
-    .eq("client_id", clientId)
-    .eq("status", "no_show")
-    .gte("scheduled_at", startOfToday.toISOString())
-    .lt("scheduled_at", startOfTomorrow.toISOString());
-
-  const { count: noShowYesterday } = await supabase
-    .from("site_visits")
-    .select("id", { count: "exact", head: true })
-    .eq("client_id", clientId)
-    .eq("status", "no_show")
-    .gte("scheduled_at", startOfYesterday.toISOString())
-    .lt("scheduled_at", startOfToday.toISOString());
-
   const aiActivity: AIActivitySummary = {
     conversations: {
       value: conversationLeadsToday.size,
@@ -717,8 +732,6 @@ export async function fetchLiveDashboardOverview(
       };
     });
   }
-
-  const inboxUnread = await fetchInboxUnreadCount(supabase, clientId);
 
   const leadKeys = rows.map((l) => l.lead_id).filter(Boolean);
   let crmSync: CrmSyncSummary = {
@@ -774,7 +787,7 @@ export async function fetchLiveDashboardOverview(
   const briefingItems = buildBriefingItems({
     leadsToday: t,
     visitsToday: visitsTodayRows.length,
-    hotLeads,
+    hotLeads: hotLeadsCount,
     inboxUnread,
     messagesToday: outboundToday,
     leadsTodayRows: rows.filter((l) => {
