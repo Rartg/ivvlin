@@ -80,9 +80,14 @@ async function postJson(url, headers, payload) {{
   }});
 }}
 
+const trimSlash = (u) => {{
+  const s = String(u || '');
+  return s.endsWith('/') ? s.slice(0, -1) : s;
+}};
+
 try {{
   if (ingestUrl && ingestSecret) {{
-    const base = ingestUrl.replace(/\\/$/, '');
+    const base = trimSlash(ingestUrl);
     const out = await postJson.call(this, `${{base}}/api/internal/ingest/interakt-message`, {{
       Authorization: `Bearer ${{ingestSecret}}`,
       'Content-Type': 'application/json',
@@ -113,7 +118,7 @@ try {{
 
   const leadRows = await this.helpers.httpRequest({{
     method: 'GET',
-    url: `${{supabaseUrl.replace(/\\/$/, '')}}/rest/v1/leads?${{leadFilter}}&select=id,lead_id&limit=1`,
+    url: `${{trimSlash(supabaseUrl)}}/rest/v1/leads?${{leadFilter}}&select=id,lead_id&limit=1`,
     headers: {{
       apikey: key,
       Authorization: `Bearer ${{key}}`,
@@ -123,11 +128,13 @@ try {{
   }});
 
   let lead = Array.isArray(leadRows) ? (leadRows[0] || null) : null;
-  if (!lead?.id) {{
-    await new Promise((r) => setTimeout(r, 1200));
+  const retryDelays = [1500, 3000, 5000];
+  for (const delayMs of retryDelays) {{
+    if (lead?.id) break;
+    await new Promise((r) => setTimeout(r, delayMs));
     const retryRows = await this.helpers.httpRequest({{
       method: 'GET',
-      url: `${{supabaseUrl.replace(/\\/$/, '')}}/rest/v1/leads?${{leadFilter}}&select=id,lead_id&limit=1`,
+      url: `${{trimSlash(supabaseUrl)}}/rest/v1/leads?${{leadFilter}}&select=id,lead_id&limit=1`,
       headers: {{ apikey: key, Authorization: `Bearer ${{key}}` }},
       json: true,
       timeout: 8000,
@@ -141,7 +148,7 @@ try {{
   if (providerId) {{
     const existing = await this.helpers.httpRequest({{
       method: 'GET',
-      url: `${{supabaseUrl.replace(/\\/$/, '')}}/rest/v1/messages?provider_message_id=eq.${{enc(providerId)}}&select=id&limit=1`,
+      url: `${{trimSlash(supabaseUrl)}}/rest/v1/messages?provider_message_id=eq.${{enc(providerId)}}&select=id&limit=1`,
       headers: {{ apikey: key, Authorization: `Bearer ${{key}}` }},
       json: true,
       timeout: 8000,
@@ -151,7 +158,7 @@ try {{
     }}
   }}
 
-  await postJson.call(this, `${{supabaseUrl.replace(/\\/$/, '')}}/rest/v1/messages`, {{
+  await postJson.call(this, `${{trimSlash(supabaseUrl)}}/rest/v1/messages`, {{
     apikey: key,
     Authorization: `Bearer ${{key}}`,
     'Content-Type': 'application/json',

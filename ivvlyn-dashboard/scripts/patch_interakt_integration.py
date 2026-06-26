@@ -188,6 +188,7 @@ return [{
     ad_project,
     ctwa_detected: source === 'ctwa_whatsapp',
     messaging_provider: 'interakt',
+    interakt_message_id: interaktMessageId,
     extra: {
       name,
       interakt_message_id: interaktMessageId,

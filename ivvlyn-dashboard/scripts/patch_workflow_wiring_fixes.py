@@ -125,9 +125,26 @@ def patch_comparison_gate_wiring(w: dict) -> dict:
     return w
 
 
+def patch_dedup_interakt_message_id(w: dict) -> dict:
+    """Dedup must read Interakt id from ev.extra (Parse stores it there)."""
+    for n in w.get("nodes", []):
+        if n.get("name") != "Dedup Inbound Message":
+            continue
+        code = (n.get("parameters") or {}).get("jsCode", "")
+        if not code:
+            return w
+        old = "interaktId: ev.interakt_message_id,"
+        new = "interaktId: ev.extra?.interakt_message_id || ev.interakt_message_id || ev.extra?.wamid,"
+        if old in code:
+            n["parameters"]["jsCode"] = code.replace(old, new, 1)
+        return w
+    return w
+
+
 def patch_workflow_wiring_fixes(w: dict) -> dict:
     w = patch_lead_capture_phone_wiring(w)
     w = patch_normalize_phone_indian_digits(w)
     w = patch_normalize_lead_data_phone(w)
     w = patch_comparison_gate_wiring(w)
+    w = patch_dedup_interakt_message_id(w)
     return w

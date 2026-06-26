@@ -69,6 +69,32 @@ export async function POST(req: Request) {
 
   const lead = await resolveLeadUuidByPhone(svc, clientId, phone);
   if (!lead) {
+    // New leads: n8n may still be persisting — brief retry before giving up.
+    for (const delayMs of [1500, 3000]) {
+      await new Promise((r) => setTimeout(r, delayMs));
+      const retry = await resolveLeadUuidByPhone(svc, clientId, phone);
+      if (retry) {
+        const result = await insertLeadMessage(svc, {
+          leadUuid: retry.lead_uuid,
+          message_body,
+          direction: direction as "inbound" | "outbound",
+          sender_type,
+          provider_message_id,
+          created_at,
+        });
+        if (!result.ok && !result.duplicate) {
+          return NextResponse.json({ ok: false, message: result.error ?? "insert_failed" }, { status: 500 });
+        }
+        return NextResponse.json({
+          ok: true,
+          duplicate: result.duplicate ?? false,
+          message_id: result.id,
+          lead_id: retry.lead_id,
+          interakt_type,
+          retried: true,
+        });
+      }
+    }
     return NextResponse.json({ ok: true, skipped: true, reason: "lead_not_found", phone });
   }
 

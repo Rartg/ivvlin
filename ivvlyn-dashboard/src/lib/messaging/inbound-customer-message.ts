@@ -45,16 +45,37 @@ export async function fetchLeadMode(
 export async function resolveLeadIdByCustomerPhone(
   svc: SupabaseClient,
   clientId: string,
-  fromDigits: string
+  fromDigits: string,
 ): Promise<string | null> {
+  const digits = normalizePhoneDigits(fromDigits);
+  if (!digits) return null;
+
+  const variants = new Set<string>([digits, `+${digits}`]);
+  if (digits.startsWith("91") && digits.length > 10) {
+    variants.add(digits.slice(2));
+  } else if (digits.length === 10) {
+    variants.add(`91${digits}`);
+    variants.add(`+91${digits}`);
+  }
+
+  const orExpr = [...variants]
+    .filter(Boolean)
+    .map((v) => `phone.eq.${v}`)
+    .join(",");
+
   const { data: leadRows } = await svc
     .from("leads")
     .select("lead_id, phone")
     .eq("client_id", clientId)
-    .limit(80);
+    .or(orExpr)
+    .limit(5);
 
   const leadsList = (leadRows ?? []) as Array<{ lead_id: string; phone: string | null }>;
-  return leadsList.find((l) => l.phone && normalizePhoneDigits(l.phone) === fromDigits)?.lead_id ?? null;
+  return (
+    leadsList.find((l) => l.phone && normalizePhoneDigits(l.phone) === digits)?.lead_id ??
+    leadsList[0]?.lead_id ??
+    null
+  );
 }
 
 export type InsertInboundParams = {

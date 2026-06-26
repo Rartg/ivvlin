@@ -14,7 +14,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] vaani engagement gate v1"
+MARKER = "[ivvlyn] vaani engagement gate v2 all-inbound"
 CTWA_STRICT_MARKER = "ctwa_strict_v2"
 _CFG_PATH = Path(__file__).resolve().parent / "ctwa-prefill-config.json"
 DEFAULT_PREFILLS_JSON = _CFG_PATH.read_text(encoding="utf-8").strip()
@@ -98,11 +98,24 @@ if (!ctwaMatch && /^(hi|hello|hey|namaste)\\b/.test(nt) && nt.length <= 80) {{
 const src = String(ev.source || lead.primary_source || '').toLowerCase();
 const isMetaForm = src.includes('meta_lead_form');
 const vaaniManaged = lead.vaani_managed === true || String(lead.vaani_managed).toLowerCase() === 'true';
+const isInterakt = ev.messaging_provider === 'interakt' || (ev.extra && ev.extra.messaging_provider === 'interakt');
+let manageAll = false;
+try {{
+  manageAll = String($env.SSP_VAANI_MANAGE_ALL_INBOUND || '').trim() === '1';
+}} catch (e) {{}}
 
 let vaani_route = 'silent';
 let vaani_gate_reason = 'not_vaani_cohort';
 
-if (ctwaMatch) {{
+if (manageAll && isInterakt) {{
+  if (hasLead) {{
+    vaani_route = 'incoming_reply';
+    vaani_gate_reason = vaaniManaged ? 'vaani_all_inbound_existing' : 'vaani_all_inbound_legacy_reopen';
+  }} else {{
+    vaani_route = 'lead_capture';
+    vaani_gate_reason = ctwaMatch ? 'ctwa_allowlist' : 'vaani_all_inbound_new';
+  }}
+}} else if (ctwaMatch) {{
   if (hasLead && vaaniManaged) {{
     vaani_route = 'incoming_reply';
     vaani_gate_reason = 'ctwa_reengagement_reply';
@@ -159,7 +172,11 @@ WF3_GATE_JS = rf"""// {MARKER}
 const raw = $('Read Leads - Reply Detection').first().json;
 const lead = Array.isArray(raw) ? (raw[0] || {{}}) : (raw || {{}});
 const managed = lead.vaani_managed === true || String(lead.vaani_managed).toLowerCase() === 'true';
-return [{{ json: {{ ...lead, vaani_managed_ok: managed }} }}];
+let manageAll = false;
+try {{
+  manageAll = String($env.SSP_VAANI_MANAGE_ALL_INBOUND || '').trim() === '1';
+}} catch (e) {{}}
+return [{{ json: {{ ...lead, vaani_managed_ok: managed || manageAll }} }}];
 """
 
 
