@@ -10,7 +10,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] location request v1"
+MARKER = "[ivvlyn] location request v2"
 IF_NODE = "Location Requested?"
 NOTIFY_NODE = "Notify Salesperson - Location Request"
 PASS_NODE = "Pass Location Notify"
@@ -139,7 +139,8 @@ NOTIFY_JSON_BODY = (
     "  + 'Message: ' + msgSnippet + '\\n\\n'"
     "  + 'Address: ' + addr + '\\n'"
     "  + 'Map: ' + mapLine + '\\n\\n'"
-    "  + 'Vaani shared map + address with the lead.' + (spName ? '\\n' + spLine : ''); "
+    "  + spLine + '\\n'"
+    "  + 'Vaani shared map + address with the lead.'; "
     "var inner = {}; inner.body = String(body).substring(0, 4096); "
     "var o2 = {}; o2.messaging_product = 'whatsapp'; o2.to = to; o2.type = 'text'; o2.text = inner; "
     "return o2; "

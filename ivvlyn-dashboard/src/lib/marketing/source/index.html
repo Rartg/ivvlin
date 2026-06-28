@@ -708,11 +708,11 @@
 
       .hero-trust {
         margin-top: 40px;
-        display: inline-flex;
-        flex-wrap: nowrap;
+        display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 0;
+        gap: 16px;
         max-width: 100%;
         opacity: 0;
         animation: trustIn 1s ease-out forwards;
@@ -725,21 +725,64 @@
         }
       }
 
-      .hero-trust-item {
+      .hero-trust-label-row {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        grid-template-columns: 1fr auto 1fr;
+        column-gap: 12px;
+        width: min(100%, 300px);
+      }
+
+      .hero-trust-line {
+        width: 100%;
+        height: 1px;
+        background: #bbbbbb;
+      }
+
+      .hero-trust-row {
+        display: inline-flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+      }
+
+      .hero-trust-label {
         font-size: 11px;
         font-weight: 400;
         letter-spacing: 1px;
         color: #888888;
-        padding: 0 28px;
+        white-space: nowrap;
+        padding-right: 24px;
       }
 
       .hero-trust-sep {
         width: 1px;
-        height: 14px;
+        height: 100px;
         align-self: center;
         border: none;
         background: #bbbbbb;
         flex-shrink: 0;
+      }
+
+      .hero-trust-logo {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        padding-left: 24px;
+        width: 260px;
+        height: 260px;
+        flex-shrink: 0;
+      }
+
+      .hero-trust-logo img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        object-position: left center;
+        margin-left: -18px;
       }
 
       /* Global fade-up */
@@ -1373,21 +1416,42 @@
         }
 
         .hero-trust {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          justify-items: center;
-          gap: 20px 16px;
-          max-width: 100%;
-          margin-top: 40px;
+          gap: 6px;
+          margin-top: 32px;
         }
 
-        .hero-trust-item {
-          padding: 0 12px;
-          text-align: center;
+        .hero-trust-label-row {
+          display: grid;
+        }
+
+        .hero-trust-label-row .hero-trust-label {
+          padding: 0;
+        }
+
+        .hero-trust-row {
+          flex-direction: column;
+          gap: 0;
+          margin-top: -8px;
+        }
+
+        .hero-trust-row .hero-trust-label {
+          display: none;
         }
 
         .hero-trust-sep {
           display: none;
+        }
+
+        .hero-trust-logo {
+          padding-left: 0;
+          justify-content: center;
+          width: 220px;
+          height: 200px;
+        }
+
+        .hero-trust-logo img {
+          margin-left: 0;
+          object-position: center center;
         }
 
         #about,
@@ -1513,14 +1577,26 @@
             <a class="btn-secondary" href="#services">See How It Works →</a>
           </div>
 
-          <div class="hero-trust" aria-hidden="true">
-            <span class="hero-trust-item">5 Active Workflows</span>
-            <span class="hero-trust-sep"></span>
-            <span class="hero-trust-item">135+ Automation Nodes</span>
-            <span class="hero-trust-sep"></span>
-            <span class="hero-trust-item">&lt; 60s Response Time</span>
-            <span class="hero-trust-sep"></span>
-            <span class="hero-trust-item">24/7 No Days Off</span>
+          <div class="hero-trust" aria-label="Trusted by Sarthak Singapore Group">
+            <div class="hero-trust-label-row" aria-hidden="true">
+              <span class="hero-trust-line"></span>
+              <span class="hero-trust-label">Trusted by :</span>
+              <span class="hero-trust-line"></span>
+            </div>
+            <div class="hero-trust-row">
+              <span class="hero-trust-label">Trusted by :</span>
+              <span class="hero-trust-sep" aria-hidden="true"></span>
+              <div class="hero-trust-logo">
+                <img
+                  src="/assets/sarthak-singapore-logo.png"
+                  alt="Sarthak Singapore Group — Build on trust"
+                  width="260"
+                  height="260"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+            </div>
           </div>
 
           <div class="scroll-indicator" aria-hidden="true">

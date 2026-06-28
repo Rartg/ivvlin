@@ -10,19 +10,19 @@ function resolveProject(lead) {
     if (h.includes('marina')) return 'Singapore Marina';
     if (h.includes('one street') || h.includes('onestreet')) return 'Singapore One Street';
     if (h.includes('grand riyasat') || h.includes('riyasat mahal') || (h.includes('riyasat') && !h.includes('virasat')))
-      return 'The Grand Riyasat';
-    if (h.includes('king estate') || h.includes('maharaja')) return 'King Estate Maharaja';
+      return 'Riyasat Mahal';
+    if (h.includes('king estate') || h.includes('maharaja')) return 'Maharaja';
     if (h.includes('grand virasat') || h.includes('virasat')) return 'The Grand Virasat';
-    if (h.includes('oracle')) return 'Singapore Oracle City';
+    if (h.includes('oracle')) return 'Oracle City';
     if (h.includes('luxuria')) return 'Luxuria';
     return hint;
   }
   const msg = String(lead.message || lead.message_body || lead.text || '').toLowerCase();
   if (msg.includes('miracle')) return 'Singapore Miracle';
   if (msg.includes('marina')) return 'Singapore Marina';
-  if (/grand\s*riyasat|riyasat\s*mahal|\briyasat\b/.test(msg) && !/virasat/.test(msg)) return 'The Grand Riyasat';
-  if (/king\s*estate|maharaja/.test(msg)) return 'King Estate Maharaja';
-  if (msg.includes('oracle')) return 'Singapore Oracle City';
+  if (/grand\s*riyasat|riyasat\s*mahal|\briyasat\b/.test(msg) && !/virasat/.test(msg)) return 'Riyasat Mahal';
+  if (/king\s*estate|maharaja/.test(msg)) return 'Maharaja';
+  if (msg.includes('oracle')) return 'Oracle City';
   if (msg.includes('luxuria')) return 'Luxuria';
   if (msg.includes('virasat')) return 'The Grand Virasat';
   if (msg.includes('one street') || msg.includes('onestreet')) return 'Singapore One Street';
@@ -236,6 +236,30 @@ function hmacSha256Hex(secret, message) {
   return sha256Hex(outer);
 }
 
+function extractSecretFromInteraktApiKey(apiKey) {
+  const s = String(apiKey || '').trim();
+  if (!s) return '';
+  try {
+    const b64 = s.replace(/^Basic\s+/i, '');
+    const dec = atob(b64);
+    if (dec.endsWith(':')) {
+      const secret = dec.slice(0, -1);
+      return secret || '';
+    }
+    const idx = dec.indexOf(':');
+    if (idx > 0) {
+      const password = dec.slice(idx + 1);
+      if (password) return password;
+      const prefix = dec.slice(0, idx);
+      return prefix || '';
+    }
+    if (dec.length >= 8) return dec;
+  } catch (e) {
+    /* not base64 */
+  }
+  return '';
+}
+
 function looksLikeInteraktApiKey(secret) {
   const s = String(secret || '').trim();
   if (!s) return false;
@@ -253,6 +277,10 @@ function looksLikeInteraktApiKey(secret) {
 function resolveInteraktSigningSecret(explicit) {
   const direct = String(explicit || '').trim();
   if (direct && !looksLikeInteraktApiKey(direct)) return direct;
+  if (direct && looksLikeInteraktApiKey(direct)) {
+    const fromDirect = extractSecretFromInteraktApiKey(direct);
+    if (fromDirect) return fromDirect;
+  }
   try {
     const zoho = String(
       (typeof $env !== 'undefined' && $env.ZOHO_BOTHOOKS_SIGNING_SECRET) || ''
@@ -262,6 +290,15 @@ function resolveInteraktSigningSecret(explicit) {
       (typeof $env !== 'undefined' && $env.INTERAKT_WEBHOOK_SECRET) || ''
     ).trim();
     if (wh && !looksLikeInteraktApiKey(wh)) return wh;
+    if (wh && looksLikeInteraktApiKey(wh)) {
+      const fromWh = extractSecretFromInteraktApiKey(wh);
+      if (fromWh) return fromWh;
+    }
+    const api = String(
+      (typeof $env !== 'undefined' && $env.INTERAKT_API_KEY) || ''
+    ).trim();
+    const fromApi = extractSecretFromInteraktApiKey(api);
+    if (fromApi) return fromApi;
   } catch (e) {
     return '';
   }

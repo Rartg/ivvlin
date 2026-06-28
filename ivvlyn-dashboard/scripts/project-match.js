@@ -223,9 +223,9 @@ function inferProjectFromMetaFieldData(fields) {
       "singapore-marina": "Singapore Marina",
       "singapore-one-street": "Singapore One Street",
       "the-grand-virasat": "The Grand Virasat",
-      "the-grand-riyasat": "The Grand Riyasat",
-      "king-estate-maharaja": "King Estate Maharaja",
-      "oracle-city": "Singapore Oracle City",
+      "the-grand-riyasat": "Riyasat Mahal",
+      "king-estate-maharaja": "Maharaja",
+      "oracle-city": "Oracle City",
       luxuria: "Luxuria",
     }[slug] || ""
   );
@@ -237,9 +237,9 @@ const SSP_DISPLAY_BY_SLUG = {
   "singapore-marina": "Singapore Marina",
   "singapore-one-street": "Singapore One Street",
   "the-grand-virasat": "The Grand Virasat",
-  "the-grand-riyasat": "The Grand Riyasat",
-  "king-estate-maharaja": "King Estate Maharaja",
-  "oracle-city": "Singapore Oracle City",
+  "the-grand-riyasat": "Riyasat Mahal",
+  "king-estate-maharaja": "Maharaja",
+  "oracle-city": "Oracle City",
   luxuria: "Luxuria",
   "brokers-form": "Brokers Form",
 };

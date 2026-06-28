@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upsert one lead directly to Zoho CRM API (bypasses bothooks signature)."""
+"""Upsert one lead directly to Zoho CRM API (standard Lead fields only)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,14 @@ def load_env() -> None:
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def zoho_accounts_domain() -> str:
+    return os.environ.get("ZOHO_ACCOUNTS_DOMAIN", "https://accounts.zoho.in").rstrip("/")
+
+
+def zoho_crm_base() -> str:
+    return os.environ.get("ZOHO_CRM_API_DOMAIN", "https://www.zohoapis.in").rstrip("/") + "/crm/v2"
+
+
 def zoho_access_token() -> str:
     cached = os.environ.get("ZOHO_ACCESS_TOKEN", "").strip()
     refresh = os.environ.get("ZOHO_REFRESH_TOKEN", "").strip()
@@ -43,7 +51,7 @@ def zoho_access_token() -> str:
         }
     )
     req = urllib.request.Request(
-        "https://accounts.zoho.in/oauth/v2/token",
+        f"{zoho_accounts_domain()}/oauth/v2/token",
         data=body.encode(),
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -56,10 +64,10 @@ def zoho_access_token() -> str:
 def main() -> int:
     load_env()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--lead-id", default="L-856256")
-    ap.add_argument("--name", default="Sarthak")
-    ap.add_argument("--phone", default="919243280164")
-    ap.add_argument("--project", default="The Grand Riyasat")
+    ap.add_argument("--lead-id", default="L-TEST-001")
+    ap.add_argument("--name", default="Test Lead")
+    ap.add_argument("--phone", default="919999999999")
+    ap.add_argument("--project", default="Riyasat Mahal")
     ap.add_argument("--source", default="WhatsApp CTWA")
     args = ap.parse_args()
 
@@ -69,24 +77,35 @@ def main() -> int:
         return 1
 
     parts = args.name.split()
-    last_name = parts[-1] if parts else "Unknown"
+    last_name = parts[-1] if parts else "WhatsApp Lead"
     first_name = " ".join(parts[:-1]) if len(parts) > 1 else ""
 
-    payload = {
-        "data": [
-            {
-                "Last_Name": last_name,
-                "First_Name": first_name,
-                "Phone": args.phone,
-                "Lead_Source": args.source,
-                "Project_Interest": args.project,
-                "Description": f"Vaani manual push | {args.lead_id} | Riyasat Mahal CTWA",
-            }
+    description = "\n".join(
+        [
+            "Vaani SSP test push",
+            f"Lead ID: {args.lead_id}",
+            f"Project: {args.project}",
+            "Stage: new",
         ]
+    )
+
+    record = {
+        "Last_Name": last_name,
+        "Phone": args.phone,
+        "Lead_Source": args.source,
+        "Description": description,
+    }
+    if first_name:
+        record["First_Name"] = first_name
+
+    payload = {
+        "data": [record],
+        "duplicate_check_fields": ["Phone"],
+        "trigger": ["workflow"],
     }
 
     req = urllib.request.Request(
-        "https://www.zohoapis.in/crm/v2/Leads/upsert",
+        f"{zoho_crm_base()}/Leads/upsert",
         data=json.dumps(payload).encode(),
         method="POST",
         headers={
@@ -99,7 +118,7 @@ def main() -> int:
             out = json.loads(resp.read().decode())
             print(json.dumps(out, indent=2))
             row = (out.get("data") or [{}])[0]
-            ok = row.get("code") == "SUCCESS" or row.get("status") == "success"
+            ok = row.get("code") in ("SUCCESS", "DUPLICATE_DATA") or row.get("status") == "success"
             return 0 if ok else 1
     except urllib.error.HTTPError as e:
         print(e.read().decode()[:1000], file=sys.stderr)

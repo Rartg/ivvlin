@@ -19,12 +19,13 @@ function resolveCtwaProjectDisplay(lead) {
     onestreet: "Singapore One Street",
     grandvirasat: "The Grand Virasat",
     virasat: "The Grand Virasat",
-    grandriyasat: "The Grand Riyasat",
-    riyasat: "The Grand Riyasat",
-    riyasatmahal: "The Grand Riyasat",
-    kingestatemaharaja: "King Estate Maharaja",
-    maharaja: "King Estate Maharaja",
-    oraclecity: "Singapore Oracle City",
+    grandriyasat: "Riyasat Mahal",
+    riyasat: "Riyasat Mahal",
+    riyasatmahal: "Riyasat Mahal",
+    kingestatemaharaja: "Maharaja",
+    maharaja: "Maharaja",
+    oraclecity: "Oracle City",
+    oracle: "Oracle City",
     luxuria: "Luxuria",
   };
   const hashRe = /#([a-z0-9][a-z0-9 _-]*)/gi;
@@ -43,20 +44,20 @@ function resolveCtwaProjectDisplay(lead) {
         chunk.includes("grand riyasat") ||
         (chunk.includes("riyasat") && !chunk.includes("virasat"))
       )
-        return "The Grand Riyasat";
-      if (chunk.includes("king estate") || chunk.includes("maharaja")) return "King Estate Maharaja";
+        return "Riyasat Mahal";
+      if (chunk.includes("king estate") || chunk.includes("maharaja")) return "Maharaja";
       if (chunk.includes("grand virasat") || chunk.includes("virasat")) return "The Grand Virasat";
-      if (chunk.includes("oracle")) return "Singapore Oracle City";
+      if (chunk.includes("oracle")) return "Oracle City";
       if (chunk.includes("marina")) return "Singapore Marina";
       if (chunk.includes("miracle")) return "Singapore Miracle";
       if (chunk.includes("luxuria")) return "Luxuria";
     }
   }
   if (/grand\s*riyasat|\briyasat\b/.test(low) && !/maharaja|king\s*estate|virasat/.test(low))
-    return "The Grand Riyasat";
-  if (/king\s*estate|maharaja/.test(low)) return "King Estate Maharaja";
+    return "Riyasat Mahal";
+  if (/king\s*estate|maharaja/.test(low)) return "Maharaja";
   if (/grand\s*virasat|\bvirasat\b/.test(low)) return "The Grand Virasat";
-  if (/oracle\s*city|\boracle\b/.test(low)) return "Singapore Oracle City";
+  if (/oracle\s*city|\boracle\b/.test(low)) return "Oracle City";
   if (/one\s*street|onestreet|\blig\b/.test(low)) return "Singapore One Street";
   if (/navlakha/.test(low) && /\b(shop|shops|commercial)\b/.test(low)) return "Singapore Miracle";
   if (/\bmiracle\b|navlakha/.test(low)) return "Singapore Miracle";
@@ -65,11 +66,11 @@ function resolveCtwaProjectDisplay(lead) {
     if (h.includes("miracle")) return "Singapore Miracle";
     if (h.includes("marina")) return "Singapore Marina";
     if (h.includes("one street") || h.includes("onestreet")) return "Singapore One Street";
-    if (h.includes("grand riyasat") || (h.includes("riyasat") && !h.includes("virasat")))
-      return "The Grand Riyasat";
-    if (h.includes("king estate") || h.includes("maharaja")) return "King Estate Maharaja";
+    if (h.includes("grand riyasat") || h.includes("riyasat mahal") || (h.includes("riyasat") && !h.includes("virasat")))
+      return "Riyasat Mahal";
+    if (h.includes("king estate") || h.includes("maharaja")) return "Maharaja";
     if (h.includes("grand virasat") || h.includes("virasat")) return "The Grand Virasat";
-    if (h.includes("oracle")) return "Singapore Oracle City";
+    if (h.includes("oracle")) return "Oracle City";
     if (h.includes("luxuria")) return "Luxuria";
     return hint;
   }

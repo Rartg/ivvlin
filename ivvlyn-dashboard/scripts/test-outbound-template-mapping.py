@@ -36,7 +36,7 @@ def main() -> int:
     assert "ssp_lead_intro_2" in wa
     print("  ssp_lead_intro_1: {{1}} = project video URL (template); CTWA stays session text")
     print("  ssp_lead_intro_2: {{1}} name, {{2}} pitch, {{3}} brochure only; question is static in Meta template")
-    print("  ssp_sales_new_lead: {{6}} = lead.message (e.g. CTWA prefill)")
+    print("  ssp_sales_new_lead_9a: {{6}} = lead.message (e.g. CTWA prefill)")
     return 0
 
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-Zoho sync — bothooks webhook only (ZOHO_INTERAKT_WEBHOOK_URL).
+Zoho sync — direct CRM API (v17). Replaces bothooks for Vaani outbound.
 
-- CTWA / Interakt: enrich body with resolved project + re-sign for Zoho (Parse Interakt path).
-- Meta Lead Gen: Vaani / lead-capture only (no bothooks — Meta native CRM handles Zoho).
-- Other lead-capture: build Interakt-shaped payload, sign, POST after Persist.
+Paths:
+  - New lead: Persist → Prep Zoho New Lead → CRM upsert → Patch zoho_lead_id → sync_logs
+  - Reply update: Update Lead → Prep Zoho Payload → same chain
+  - Interakt inbound: Parse Interakt → Prep Zoho Interakt CRM → same chain
+  - Site visit: Create Site Visit Record → Prep Zoho Site Visit → same chain
+  - Backfill webhooks → Prep Zoho Backfill → same chain
 """
 
 from __future__ import annotations
@@ -14,356 +17,138 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-MARKER = "[ivvlyn] zoho webhook-only v13 raw-forward-fallback"
+MARKER = "[ivvlyn] zoho direct crm v18 standard-fields"
 META_VAANI_ONLY = "[ivvlyn] meta leadgen vaani-only no zoho"
-ZOHO_DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
-META_LEAD_CAPTURE_NODE = "Forward Meta Lead Capture"
 
 _RESOLVE_JS = (Path(__file__).resolve().parent / "ctwa_project_resolve.js").read_text(encoding="utf-8")
-_FORWARD_JS = (Path(__file__).resolve().parent / "zoho_webhook_forward.js").read_text(encoding="utf-8")
+_CRM_DIRECT_JS = (Path(__file__).resolve().parent / "zoho_crm_direct.js").read_text(encoding="utf-8")
+_SHARED = _RESOLVE_JS + "\n" + _CRM_DIRECT_JS
 
-PREP_ZOHO_FORWARD_JS = rf"""// {MARKER} interakt
-{_RESOLVE_JS}
-{_FORWARD_JS}
+NODE_UPSERT = "Zoho CRM - Upsert Lead"
+NODE_PATCH_ID = "Patch Lead Zoho ID"
+NODE_SYNC_LOG = "Prep Zoho Sync Log"
+NODE_LOG_RESULT = "Log Zoho Sync Result"
+NODE_PREP_NEW = "Prep Zoho New Lead"
+NODE_PREP_PAYLOAD = "Prep Zoho Payload"
+NODE_PREP_INTERAKT = "Prep Zoho Interakt CRM"
+NODE_PREP_BACKFILL = "Prep Zoho Backfill"
+NODE_PREP_SITE_VISIT = "Prep Zoho Site Visit"
+NODE_SET_CAPTURE = "Attach Zoho Signing - Capture"
+NODE_FORWARD_CAPTURE = "Forward Lead Capture to Zoho"
+NODE_PREP_FORWARD = "Prep Zoho Forward"
+NODE_FORWARD = "Forward to Zoho"
+NODE_MANUAL_BACKFILL = "Zoho Manual Backfill"
 
-function webhookRawBody(item) {{
-  const raw = item.json || {{}};
-  const bin = item.binary?.data?.data;
-  if (bin) {{
-    try {{
-      if (typeof Buffer !== 'undefined') {{
-        const s = Buffer.from(bin, 'base64').toString('utf8');
-        if (s.trim()) return s;
-      }}
-      const decoded = atob(bin);
-      const bytes = new Uint8Array(decoded.length);
-      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
-      const s = new TextDecoder().decode(bytes);
-      if (s.trim()) return s;
-    }} catch (e) {{}}
-  }}
-  const b = raw.body;
-  if (typeof b === 'string' && b.trim()) return b;
-  return '';
+PREP_ZOHO_NEW_LEAD_JS = f"""// {MARKER} new lead
+{_SHARED}
+
+function firstJson(name) {{
+  try {{ return $(name).first().json || {{}}; }} catch (e) {{ return {{}}; }}
 }}
 
-const rawItem = $('Webhook - Interakt Inbound').first();
-const raw = rawItem.json || {{}};
-const parsed = $('Parse Interakt Inbound').first().json || {{}};
-const headers = raw.headers || {{}};
-const sig = String(
-  headers['interakt-signature'] || headers['Interakt-Signature'] || headers['INTERAKT-SIGNATURE'] || ''
-).trim();
-const url = String('{ZOHO_DEFAULT_URL}').trim();
+const persisted = firstJson('Persist Lead - Supabase');
+const norm = firstJson('Normalize Lead Data');
+const bm = firstJson('Budget Matcher');
+const ctwa = firstJson('Detect CTWA Source');
+const lead = {{ ...norm, ...ctwa, ...bm, ...persisted }};
 
-const rawStr = webhookRawBody(rawItem);
-let zohoBody;
-let bodyIsString = false;
-if (rawStr) {{
-  zohoBody = rawStr;
-  bodyIsString = true;
-}} else {{
-  zohoBody = raw.body ?? raw;
-  bodyIsString = typeof zohoBody === 'string' && zohoBody.trim().length > 0;
+if (!lead.phone && !lead.sid) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
 }}
 
-const project = resolveCtwaProjectDisplay({{
-  text: parsed.text || '',
-  message: parsed.text || '',
-  ad_project: parsed.ad_project || '',
-  primary_project_name: parsed.ad_project || '',
-}});
-
-const originalBody = bodyIsString && typeof zohoBody === 'string' ? zohoBody : JSON.stringify(zohoBody || {{}});
-const signingSecret = resolveInteraktSigningSecret('');
-let zohoBodyEnriched = false;
-let enrichedBody = '';
-if (project && signingSecret) {{
-  const enriched = enrichInteraktBodyForZoho(originalBody, project);
-  if (enriched.enriched) {{
-    enrichedBody = enriched.bodyStr;
-    zohoBodyEnriched = true;
-  }}
-}}
+const project = resolveProjectForZoho(lead);
+const payload = buildZohoUpsertPayload(lead, {{ stage: 'new', status: 'cold' }});
 
 return [{{ json: {{
-  zoho_url: url,
-  zoho_body: originalBody,
-  zoho_body_is_string: true,
-  interakt_signature: sig,
-  zoho_original_body: originalBody,
-  zoho_original_signature: sig,
-  zoho_enriched_body: enrichedBody,
-  zoho_body_enriched: zohoBodyEnriched,
-  zoho_can_resign: !!signingSecret,
-  ivvlyn_project: project || '',
+  zoho_payload: JSON.stringify(payload),
+  lead_id: String(lead.lead_id || lead.id || '').trim(),
+  phone: normalizeZohoPhone(lead.phone || lead.sid),
+  primary_project_name: project,
+  zoho_via: 'new_lead',
+  lead,
 }} }}];
 """
 
-FORWARD_TO_ZOHO_JS = rf"""// {MARKER} interakt http
-{_FORWARD_JS}
+PREP_ZOHO_PAYLOAD_JS = f"""// {MARKER} stage update
+{_SHARED}
 
-async function postBothooks(url, bodyStr, sig, project, meta) {{
-  const headers = {{
-    'Content-Type': 'application/json',
-    'Interakt-Signature': sig,
-  }};
-  if (project) {{
-    headers['X-Ivvlyn-Project'] = project;
-    headers['X-Ivvlyn-Property-Interest'] = project;
-    headers['X-Ivvlyn-Primary-Project-Name'] = project;
-  }}
-  const out = await this.helpers.httpRequest({{
-    method: 'POST',
-    url,
-    headers,
-    timeout: 15000,
-    body: bodyStr,
-  }});
-  const sigBad = out?.message === 'Invalid webhook signature';
-  const ok = zohoResponseOk(out) && !sigBad;
-  return {{ out, ok, sigBad }};
+function firstJson(name) {{
+  try {{ return $(name).first().json || {{}}; }} catch (e) {{ return {{}}; }}
 }}
 
-const prep = $input.first().json || {{}};
-const url = String(prep.zoho_url || '').trim();
-const project = String(prep.ivvlyn_project || '').trim();
-const originalBody = String(prep.zoho_original_body || prep.zoho_body || '').trim();
-const originalSig = String(prep.zoho_original_signature || prep.interakt_signature || '').trim();
-const enrichedBody = String(prep.zoho_enriched_body || '').trim();
+const st = firstJson('Stage Calculator');
+const rb = firstJson('Rule-Based Scoring Engine');
+const bm = firstJson('Budget Matcher');
+const ext = firstJson('Extract Phone Number');
+const lead = {{ ...ext, ...rb, ...bm, ...st }};
 
-if (!url) {{
-  return [{{ json: {{ zoho_forward_ok: false, error: 'zoho_forward_missing_url' }} }}];
-}}
-if (!originalBody || !originalSig) {{
-  return [{{ json: {{ zoho_forward_ok: false, error: 'missing_interakt_signature', skipped: true }} }}];
+const phone = normalizeZohoPhone(lead.phone || lead.sid);
+if (!phone) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
 }}
 
-let mode = 'bothooks_interakt_raw';
-let bodyStr = originalBody;
-let sig = originalSig;
-let triedEnriched = false;
+const project = resolveProjectForZoho(lead);
+const stage = String(st.next_stage || lead.next_stage || lead.stage || 'new');
+const status = String(st.new_status || lead.new_status || lead.status || 'cold');
+const payload = buildZohoUpsertPayload(lead, {{ stage, status, project }});
 
-if (prep.zoho_body_enriched && enrichedBody && prep.zoho_can_resign) {{
-  const secret = resolveInteraktSigningSecret('');
-  const newSig = secret ? await signInteraktBody(enrichedBody, secret) : '';
-  if (newSig) {{
-    triedEnriched = true;
-    try {{
-      const first = await postBothooks.call(this, url, enrichedBody, newSig, project, {{ enriched: true }});
-      if (first.ok) {{
-        return [{{ json: {{
-          ...first.out,
-          zoho_forward_ok: true,
-          zoho_url: url,
-          ivvlyn_project: project,
-          zoho_via: 'bothooks_interakt_enriched',
-          zoho_body_enriched: true,
-        }} }}];
-      }}
-    }} catch (e) {{
-      /* fall through to raw forward */
-    }}
-  }}
-}}
-
-try {{
-  const raw = await postBothooks.call(this, url, bodyStr, sig, project, {{ enriched: false, triedEnriched }});
-  const hint = triedEnriched && raw.sigBad
-    ? 'Enriched Zoho body rejected — forwarded raw Interakt payload. Set INTERAKT_WEBHOOK_SECRET (Interakt Developer Settings webhook secret, not API key) for project traits injection.'
-    : (raw.sigBad ? 'Invalid webhook signature on raw Interakt payload' : '');
-  return [{{ json: {{
-    ...raw.out,
-    zoho_forward_ok: raw.ok,
-    zoho_url: url,
-    ivvlyn_project: project,
-    zoho_via: mode,
-    zoho_body_enriched: false,
-    zoho_forward_degraded: triedEnriched && raw.ok,
-    zoho_hint: hint,
-  }} }}];
-}} catch (e) {{
-  const msg = e?.response?.body || e?.message || String(e);
-  return [{{ json: {{
-    zoho_forward_ok: false,
-    error: msg,
-    zoho_url: url,
-    ivvlyn_project: project,
-    zoho_via: mode,
-    zoho_body_enriched: false,
-    zoho_hint: triedEnriched
-      ? 'Set INTERAKT_WEBHOOK_SECRET in n8n (Interakt Developer Settings — not the API key)'
-      : '',
-  }} }}];
-}}
+return [{{ json: {{
+  zoho_payload: JSON.stringify(payload),
+  lead_id: String(lead.lead_id || lead.id || rb.lead_id || '').trim(),
+  phone,
+  primary_project_name: project,
+  zoho_via: 'stage_update',
+  lead,
+}} }}];
 """
 
-FORWARD_LEAD_TO_ZOHO_JS = rf"""// {MARKER} leadgen + lead-capture
-{_RESOLVE_JS}
-{_FORWARD_JS}
+PREP_ZOHO_INTERAKT_JS = f"""// {MARKER} interakt inbound
+{_SHARED}
 
-const input = $input.first().json || {{}};
-let lead = {{ ...input }};
-try {{
-  const norm = $('Normalize Lead Data').first().json || {{}};
-  lead = {{ ...norm, ...lead }};
-}} catch (e) {{}}
+const parsed = $('Parse Interakt Inbound').first().json || {{}};
+if (parsed.skip || parsed.ack_only) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: parsed.ack_only ? 'ack_only' : 'skipped' }} }}];
+}}
 
-const src = String(lead.source || lead.primary_source || '').toLowerCase();
+const phone = normalizeZohoPhone(parsed.phone || parsed.sid || '');
+if (!phone) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
+}}
+
 const isCtwa =
-  src === 'ctwa_whatsapp' ||
-  src === 'ctwa' ||
-  lead.ctwa_matched === true ||
-  String(lead.ctwa_matched || '').toLowerCase() === 'true';
-
-if (src === 'interakt_inbound' && !isCtwa) {{
-  return [{{ json: {{ zoho_skipped: true, reason: 'organic_interakt_uses_parse_forward', source: src }} }}];
-}}
-if (src === 'meta_lead_form') {{
-  return [{{ json: {{ zoho_skipped: true, reason: 'meta_uses_leadgen_forward', source: src }} }}];
-}}
-
-if (!lead.phone && !lead.phone_number && !lead.sid) {{
-  return [{{ json: {{ zoho_skipped: true, reason: 'no_phone', source: src }} }}];
-}}
-
-if (isCtwa) {{
-  const resolved = resolveCtwaProjectDisplay({{
-    message: lead.message || lead.message_body || lead.text || '',
-    text: lead.message || lead.message_body || lead.text || '',
-    ad_project: lead.ad_project || '',
-    primary_project_name: lead.primary_project_name || '',
-    property_interest: lead.property_interest || '',
-  }});
-  if (resolved) {{
-    lead.ad_project = resolved;
-    lead.primary_project_name = resolved;
-    lead.property_interest = resolved;
-  }}
-}}
-
-const row = $input.first().json || {{}};
-const secret = resolveInteraktSigningSecret(row.zoho_signing_secret || '');
-const url = String(row.zoho_webhook_url || '{ZOHO_DEFAULT_URL}').trim();
-if (!url.startsWith('http')) {{
-  return [{{ json: {{ zoho_forward_ok: false, error: 'invalid_zoho_webhook_url', zoho_url: url, source: src }} }}];
-}}
-if (!url) return [{{ json: {{ zoho_forward_ok: false, error: 'missing_zoho_webhook_url' }} }}];
-
-const built = buildInteraktBody(lead, {{ source: isCtwa ? 'ctwa_whatsapp' : src, defaultProject: lead.primary_project_name || '' }});
-const bodyStr = JSON.stringify(built.bodyObj);
-const sig = await signInteraktBody(bodyStr, secret);
-if (!sig) {{
-  const err = secret ? 'signing_failed' : 'missing_interakt_signing_secret';
-  return [{{ json: {{ zoho_forward_ok: false, error: err, source: src }} }}];
-}}
-
-try {{
-  const out = await this.helpers.httpRequest({{
-    method: 'POST',
-    url,
-    headers: {{
-      'Content-Type': 'application/json',
-      'Interakt-Signature': sig,
-      'X-Ivvlyn-Project': built.project,
-      'X-Ivvlyn-Source': isCtwa ? 'ctwa_whatsapp' : (src || 'lead_capture'),
-    }},
-    body: bodyStr,
-    timeout: 20000,
-  }});
-  const ok = zohoResponseOk(out);
-  return [{{ json: {{
-    ...out,
-    zoho_forward_ok: ok,
-    zoho_url: url,
-    ivvlyn_project: built.project,
-    zoho_via: isCtwa ? 'bothooks_ctwa_persist_fallback' : 'bothooks_lead_capture',
-    source: src,
-    phone: built.phone,
-    name: built.name,
-    zoho_hint: out?.message === 'Invalid webhook signature'
-      ? 'Set INTERAKT_WEBHOOK_SECRET in n8n env (Interakt Developer Settings — not the API key)'
-      : '',
-  }} }}];
-}} catch (e) {{
-  const err = e?.response?.body || e?.message || String(e);
-  return [{{ json: {{ zoho_forward_ok: false, error: err, zoho_url: url, source: src, zoho_via: isCtwa ? 'bothooks_ctwa_persist_fallback' : 'bothooks_lead_capture' }} }}];
-}}
-"""
-
-ZOHO_MANUAL_BACKFILL_JS = rf"""// {MARKER}
-{_RESOLVE_JS}
-{_FORWARD_JS}
-
-const inp = $input.first().json?.body || $input.first().json || {{}};
-const leadId = String(inp.lead_id || '').trim();
-const name = String(inp.name || 'WhatsApp Lead').trim();
-const phoneRaw = String(inp.phone || '').replace(/\\D/g, '');
-const message = String(inp.message || '').trim();
-let project = String(inp.project || inp.primary_project_name || inp.property_interest || '').trim();
-
-if (!project) {{
-  project = resolveCtwaProjectDisplay({{
-    message,
-    text: message,
-    ad_project: inp.ad_project || '',
-    primary_project_name: inp.primary_project_name || '',
-    property_interest: inp.property_interest || '',
-  }});
-}}
-if (!project) project = 'Singapore Miracle';
-
-const url = String($env.ZOHO_INTERAKT_WEBHOOK_URL || '{ZOHO_DEFAULT_URL}').trim();
-const secret = resolveInteraktSigningSecret('');
-if (!url) return [{{ json: {{ ok: false, error: 'missing_zoho_webhook_url', lead_id: leadId }} }}];
-if (!secret) return [{{ json: {{ ok: false, error: 'missing_interakt_webhook_secret_not_api_key', lead_id: leadId, zoho_hint: 'Set INTERAKT_WEBHOOK_SECRET in n8n (Interakt Developer Settings webhook secret)' }} }}];
+  parsed.source === 'ctwa_whatsapp' ||
+  parsed.ctwa_detected === true ||
+  parsed.is_ctwa === true ||
+  parsed.ctwa_matched === true;
 
 const lead = {{
-  name,
-  phone: phoneRaw,
-  message: message || ('Interested in ' + project),
-  ad_project: project,
-  primary_project_name: project,
-  property_interest: project,
-  source: 'ctwa_whatsapp',
-  lead_id: leadId,
+  name: String(parsed.profile_name || parsed.name || 'WhatsApp Lead').trim(),
+  phone,
+  message: String(parsed.text || parsed.message || '').trim(),
+  text: String(parsed.text || parsed.message || '').trim(),
+  ad_project: String(parsed.ad_project || '').trim(),
+  primary_project_name: String(parsed.ad_project || '').trim(),
+  property_interest: String(parsed.ad_project || '').trim(),
+  source: isCtwa ? 'ctwa_whatsapp' : (parsed.source || 'interakt_inbound'),
+  lead_id: String(parsed.lead_id || '').trim(),
 }};
-const built = buildInteraktBody(lead, {{ source: 'ctwa_whatsapp', defaultProject: project }});
-const bodyStr = JSON.stringify(built.bodyObj);
-const sig = await signInteraktBody(bodyStr, secret);
-if (!sig) return [{{ json: {{ ok: false, error: 'signing_failed', lead_id: leadId, project }} }}];
 
-try {{
-  const out = await this.helpers.httpRequest({{
-    method: 'POST',
-    url,
-    headers: {{
-      'Content-Type': 'application/json',
-      'Interakt-Signature': sig,
-      'X-Ivvlyn-Project': built.project || project,
-      'X-Ivvlyn-Source': 'ctwa_whatsapp',
-    }},
-    body: bodyStr,
-    timeout: 20000,
-  }});
-  const ok = zohoResponseOk(out);
-  return [{{ json: {{
-    ok,
-    lead_id: leadId,
-    name,
-    phone: phoneRaw,
-    project: built.project || project,
-    zoho_response: out,
-    zoho_via: 'bothooks_manual_self_sign',
-  }} }}];
-}} catch (e) {{
-  const err = e?.response?.body || e?.message || String(e);
-  return [{{ json: {{ ok: false, lead_id: leadId, name, phone: phoneRaw, project, error: err }} }}];
-}}
+const project = resolveProjectForZoho(lead);
+const payload = buildZohoUpsertPayload(lead, {{ stage: 'new', status: 'cold', project }});
+
+return [{{ json: {{
+  zoho_payload: JSON.stringify(payload),
+  lead_id: lead.lead_id,
+  phone,
+  primary_project_name: project,
+  zoho_via: isCtwa ? 'interakt_ctwa' : 'interakt_inbound',
+  lead,
+}} }}];
 """
 
-PREP_ZOHO_CRM_BACKFILL_JS = rf"""// {MARKER} crm backfill from supabase
-{_RESOLVE_JS}
+PREP_ZOHO_BACKFILL_JS = f"""// {MARKER} backfill
+{_SHARED}
+
 const body = $input.first().json?.body || $input.first().json || {{}};
 const leadId = String(body.lead_id || '').trim();
 if (!leadId) throw new Error('backfill_missing_lead_id');
@@ -380,120 +165,219 @@ const rows = await this.helpers.httpRequest({{
 const lead = Array.isArray(rows) ? rows[0] : null;
 if (!lead) throw new Error('backfill_lead_not_found:' + leadId);
 
-const name = String(lead.name || 'Unknown').trim();
-const phone = String(lead.phone || '').trim();
-let project = projectOverride || String(lead.primary_project_name || lead.property_interest || '').trim();
-if (!project || /marina/i.test(project)) {{
-  const msg = String(lead.message || lead.message_body || '').trim();
-  if (msg && /riyasat|maharaja|oracle|miracle|marina|virasat|luxuria|one street/i.test(msg)) {{
-    project = resolveCtwaProjectDisplay({{
-      message: msg,
-      text: msg,
-      ad_project: lead.ad_project || '',
-      primary_project_name: lead.primary_project_name || '',
-      property_interest: lead.property_interest || '',
-    }}) || project;
-  }}
+if (projectOverride) {{
+  lead.primary_project_name = projectOverride;
+  lead.property_interest = projectOverride;
 }}
-const parts = name.split(/\\s+/).filter(Boolean);
-const lastName = parts.length > 1 ? parts[parts.length - 1] : name;
-const firstName = parts.length > 1 ? parts.slice(0, -1).join(' ') : '';
 
-const zohoPayload = {{
-  data: [{{
-    Last_Name: lastName || 'Unknown',
-    First_Name: firstName,
-    Phone: phone,
-    Lead_Source: lead.primary_source || lead.source || 'WhatsApp CTWA',
-    Description: 'Vaani SSP Backfill | Project: ' + (project || 'Unknown') + ' | ' + leadId,
-    Project_Interest: project,
-    Vaani_Stage: lead.stage || 'new',
-    Vaani_Score: lead.score || 25,
-  }}],
-}};
+const project = resolveProjectForZoho(lead);
+const payload = buildZohoUpsertPayload(lead, {{
+  stage: lead.stage || 'new',
+  status: lead.status || 'cold',
+  project,
+  description: 'Vaani SSP Backfill | Project: ' + (project || 'Unknown') + ' | ' + leadId,
+}});
 
-return [{{ json: {{ zoho_payload: JSON.stringify(zohoPayload), lead_id: leadId, phone, primary_project_name: project }} }}];
+return [{{ json: {{
+  zoho_payload: JSON.stringify(payload),
+  lead_id: leadId,
+  phone: normalizeZohoPhone(lead.phone),
+  primary_project_name: project,
+  zoho_via: 'backfill',
+  lead,
+}} }}];
 """
 
-FORWARD_LEADGEN_TO_ZOHO_JS = rf"""// {MARKER} meta leadgen direct
-{_FORWARD_JS}
+PREP_ZOHO_SITE_VISIT_JS = f"""// {MARKER} site visit
+{_SHARED}
 
-const lead = $input.first().json || {{}};
-const row = lead;
-const src = String(lead.source || 'meta_lead_form').toLowerCase();
-if (String(row.zoho_skip_meta || '').toLowerCase() === 'true') {{
-  return [{{ json: {{ zoho_skipped: true, reason: 'meta_already_in_zoho_native', source: src }} }}];
-}}
-if (!lead.phone && !lead.phone_number) {{
-  return [{{ json: {{ zoho_skipped: true, reason: 'meta_leadgen_no_phone' }} }}];
+const visit = $input.first().json || {{}};
+let st = {{}};
+let rb = {{}};
+try {{ st = $('Stage Calculator').first().json || {{}}; }} catch (e) {{}}
+try {{ rb = $('Rule-Based Scoring Engine').first().json || {{}}; }} catch (e) {{}}
+
+const lead = {{
+  ...rb,
+  ...st,
+  lead_id: String(visit.lead_id || st.lead_id || rb.lead_id || '').trim(),
+  phone: visit.phone || st.phone || rb.phone,
+  name: st.name || rb.name || visit.name,
+  message: st.message_body || st.message || rb.message || '',
+}};
+
+const phone = normalizeZohoPhone(lead.phone);
+if (!phone) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
 }}
 
-const secret = String(row.zoho_signing_secret || '').trim();
-const url = String(row.zoho_webhook_url || '{ZOHO_DEFAULT_URL}').trim();
-if (!url.startsWith('http')) {{
-  return [{{ json: {{ zoho_forward_ok: false, error: 'invalid_zoho_webhook_url', zoho_url: url, source: src }} }}];
+const scheduled = String(visit.scheduled_at || '').trim();
+let note = 'Site visit booked';
+if (scheduled) {{
+  try {{
+    note += ': ' + new Date(scheduled).toLocaleString('en-IN', {{ timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }});
+  }} catch (e) {{
+    note += ': ' + scheduled;
+  }}
 }}
-if (!url) return [{{ json: {{ zoho_forward_ok: false, error: 'missing_zoho_webhook_url' }} }}];
+if (visit.maps_link) note += ' | Map: ' + visit.maps_link;
 
-const built = buildInteraktBody(lead, {{ source: src, defaultProject: lead.project || lead.property_interest || '' }});
-const bodyStr = JSON.stringify(built.bodyObj);
-const sig = await signInteraktBody(bodyStr, secret);
-if (!sig) {{
-  const err = secret ? 'signing_failed' : 'missing_interakt_signing_secret';
-  return [{{ json: {{ zoho_forward_ok: false, error: err, source: src }} }}];
+const project = resolveProjectForZoho(lead);
+const payload = buildZohoUpsertPayload(lead, {{
+  stage: 'site_visit_booked',
+  status: st.new_status || rb.new_status || 'warm',
+  project,
+  site_visit_at: scheduled,
+  site_visit_note: note,
+  description: note,
+}});
+
+return [{{ json: {{
+  zoho_payload: JSON.stringify(payload),
+  lead_id: lead.lead_id,
+  phone,
+  primary_project_name: project,
+  zoho_via: 'site_visit',
+  lead,
+}} }}];
+"""
+
+ZOHO_CRM_UPSERT_JS = f"""// {MARKER} upsert
+{_SHARED}
+
+const prep = $input.first().json || {{}};
+if (prep.skip_zoho_crm || prep.skip_zoho_new_lead) {{
+  return [{{ json: {{ ...prep, zoho_crm_ok: false, skipped: true }} }}];
+}}
+
+let payload = prep.zoho_payload;
+if (typeof payload === 'string' && payload.trim()) {{
+  try {{ payload = JSON.parse(payload); }} catch (e) {{ payload = null; }}
+}}
+if (!payload || !Array.isArray(payload.data)) {{
+  payload = prep.zoho_crm_payload || {{ data: [] }};
+}}
+if (!payload.duplicate_check_fields) payload.duplicate_check_fields = ['Phone'];
+
+const tokenOut = await zohoAccessToken.call(this);
+const token = String((tokenOut && tokenOut.token) || tokenOut || '').trim();
+if (!token) {{
+  return [{{ json: {{
+    zoho_crm_ok: false,
+    error: (tokenOut && tokenOut.error) || 'no_zoho_token',
+    zoho_env: (tokenOut && tokenOut.env) || {{}},
+    lead_id: prep.lead_id || '',
+  }} }}];
 }}
 
 try {{
   const out = await this.helpers.httpRequest({{
     method: 'POST',
-    url,
+    url: zohoCrmApiBase() + '/Leads/upsert',
     headers: {{
+      Authorization: 'Zoho-oauthtoken ' + token,
       'Content-Type': 'application/json',
-      'Interakt-Signature': sig,
-      'X-Ivvlyn-Project': built.project,
-      'X-Ivvlyn-Source': 'meta_lead_form',
     }},
-    body: bodyStr,
+    body: payload,
+    json: true,
     timeout: 20000,
   }});
-  const ok = zohoResponseOk(out);
+  const ok = zohoUpsertOk(out);
+  const zohoId = zohoLeadIdFromResponse(out);
   return [{{ json: {{
     ...out,
-    zoho_forward_ok: ok,
-    zoho_url: url,
-    ivvlyn_project: built.project,
-    zoho_via: 'bothooks_meta_leadgen',
-    source: src,
-    phone: built.phone,
-    name: built.name,
-    meta_leadgen_id: lead.extra?.meta_leadgen_id || '',
-    zoho_hint: out?.message === 'Invalid webhook signature'
-      ? 'Set INTERAKT_WEBHOOK_SECRET in n8n env (Interakt Developer Settings — not the API key)'
-      : '',
+    zoho_crm_ok: ok,
+    zoho_lead_id: zohoId,
+    lead_id: prep.lead_id || '',
+    primary_project_name: prep.primary_project_name || '',
+    zoho_via: prep.zoho_via || 'direct_crm',
+    phone: prep.phone || '',
   }} }}];
 }} catch (e) {{
   const err = e?.response?.body || e?.message || String(e);
-  return [{{ json: {{ zoho_forward_ok: false, error: err, zoho_url: url, source: src, zoho_via: 'bothooks_meta_leadgen' }} }}];
+  return [{{ json: {{
+    zoho_crm_ok: false,
+    error: 'zoho_upsert: ' + (typeof err === 'object' ? JSON.stringify(err) : err),
+    lead_id: prep.lead_id || '',
+    zoho_via: prep.zoho_via || 'direct_crm',
+  }} }}];
 }}
 """
 
-NODE_FORWARD_LEADGEN = "Forward Meta Leadgen to Zoho"
-NODE_FORWARD_CAPTURE = "Forward Lead Capture to Zoho"
-NODE_SET_LEADGEN = "Attach Zoho Signing - Leadgen"
-NODE_SET_CAPTURE = "Attach Zoho Signing - Capture"
+PATCH_LEAD_ZOHO_ID_JS = f"""// {MARKER} patch supabase zoho_lead_id
+const upsert = $input.first().json || {{}};
+const zohoId = String(upsert.zoho_lead_id || '').trim();
+let leadId = String(upsert.lead_id || '').trim();
 
-ZOHO_SIGNING_SECRET_EXPR = (
-    "={{ String($env.INTERAKT_WEBHOOK_SECRET || $env.ZOHO_BOTHOOKS_SIGNING_SECRET || '').trim() }}"
-)
-ZOHO_WEBHOOK_URL_EXPR = (
-    "={{ String($env.ZOHO_INTERAKT_WEBHOOK_URL || '"
-    + ZOHO_DEFAULT_URL
-    + "').trim() }}"
-)
+if (!leadId) {{
+  for (const name of ['Prep Zoho Payload', 'Prep Zoho New Lead', 'Prep Zoho Interakt CRM', 'Prep Zoho Site Visit', 'Prep Zoho Backfill']) {{
+    try {{
+      const j = $(name).first().json || {{}};
+      const lid = String(j.lead_id || j.lead?.lead_id || '').trim();
+      if (lid) {{ leadId = lid; break; }}
+    }} catch (e) {{}}
+  }}
+}}
 
-_CRM_DISCONNECT_FROM = {
-    "Persist Lead - Supabase": {"Prep Zoho New Lead", "Forward Lead Capture to Zoho"},
-    "Update Lead - Enhanced": {"Prep Zoho Payload"},
+if (!zohoId || !leadId || upsert.zoho_crm_ok !== true) {{
+  return [{{ json: {{ ...upsert, zoho_id_patch_skipped: true, lead_id: leadId, zoho_lead_id: zohoId }} }}];
+}}
+
+const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');
+const key = $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY || '';
+try {{
+  await this.helpers.httpRequest({{
+    method: 'PATCH',
+    url: base + '/rest/v1/leads?lead_id=eq.' + encodeURIComponent(leadId),
+    headers: {{
+      apikey: key,
+      Authorization: 'Bearer ' + key,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    }},
+    body: {{ zoho_lead_id: zohoId }},
+    json: true,
+    timeout: 15000,
+  }});
+  return [{{ json: {{ ...upsert, zoho_lead_id: zohoId, lead_id: leadId, zoho_id_patched: true }} }}];
+}} catch (e) {{
+  const err = e?.response?.body || e?.message || String(e);
+  return [{{ json: {{ ...upsert, zoho_id_patch_error: err, lead_id: leadId, zoho_lead_id: zohoId }} }}];
+}}
+"""
+
+PREP_ZOHO_SYNC_LOG_JS = f"""// {MARKER} sync log
+const zohoResp = $input.first().json || {{}};
+let lead = {{}};
+for (const name of ['Prep Zoho Payload', 'Prep Zoho New Lead', 'Prep Zoho Interakt CRM', 'Prep Zoho Site Visit', 'Prep Zoho Backfill']) {{
+  try {{
+    const j = $(name).first().json || {{}};
+    if (j.lead_id || j.lead?.lead_id) {{
+      lead = j.lead || j;
+      break;
+    }}
+  }} catch (e) {{}}
+}}
+
+const success = zohoResp.zoho_crm_ok === true;
+const zohoVia = zohoResp.zoho_via || 'direct_crm';
+return [{{ json: {{
+  lead_id: String(lead.lead_id || lead.id || zohoResp.lead_id || '').trim(),
+  integration: 'zoho',
+  action_type: 'upsert',
+  event_type: 'upsert_lead',
+  status: success ? 'success' : 'failed',
+  error_message: success ? '' : JSON.stringify(zohoResp.error || zohoResp),
+  attempted_at: new Date().toISOString(),
+  zoho_lead_id: String(zohoResp.zoho_lead_id || '').trim(),
+  payload: JSON.stringify({{ zoho_via: zohoVia }}),
+}} }}];
+"""
+
+_BOTHOOKS_DROP_FROM = {
+    "Persist Lead - Supabase": {NODE_SET_CAPTURE, NODE_FORWARD_CAPTURE},
+    "Parse Interakt Inbound": {NODE_PREP_FORWARD, NODE_FORWARD},
+    "Webhook - Zoho Lead Backfill": {NODE_MANUAL_BACKFILL},
 }
 
 
@@ -513,122 +397,109 @@ def _set_js(w: dict, name: str, js: str) -> None:
         n["onError"] = "continueRegularOutput"
 
 
-def _ensure_signing_set_node(w: dict, name: str, position: list[int]) -> None:
-    n = _node_by_name(w, name)
-    params = {
-        "mode": "manual",
-        "duplicateItem": False,
-        "assignments": {
-            "assignments": [
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "zoho_signing_secret",
-                    "value": ZOHO_SIGNING_SECRET_EXPR,
-                    "type": "string",
-                },
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "zoho_webhook_url",
-                    "value": ZOHO_WEBHOOK_URL_EXPR,
-                    "type": "string",
-                },
-            ]
-        },
-        "includeOtherFields": True,
-        "options": {},
-    }
-    if n:
-        n["parameters"] = params
-        n["type"] = "n8n-nodes-base.set"
-        n["typeVersion"] = 3.4
-        n["position"] = position
-        return
-    w.setdefault("nodes", []).append(
-        {
-            "parameters": params,
-            "id": str(uuid.uuid4()),
-            "name": name,
-            "type": "n8n-nodes-base.set",
-            "typeVersion": 3.4,
-            "position": position,
-        }
-    )
-
-
 def _ensure_code_node(w: dict, name: str, js: str, position: list[int]) -> None:
     n = _node_by_name(w, name)
     if n:
         _set_js(w, name, js)
         n["position"] = position
         return
-    w.setdefault("nodes", []).append({
-        "parameters": {"jsCode": js},
-        "id": str(uuid.uuid4()),
-        "name": name,
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": position,
-        "onError": "continueRegularOutput",
-    })
+    w.setdefault("nodes", []).append(
+        {
+            "parameters": {"jsCode": js},
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": position,
+            "onError": "continueRegularOutput",
+        }
+    )
 
 
-def _disconnect_crm_paths(w: dict) -> None:
-    con = w.get("connections", {})
-    for src, drop in _CRM_DISCONNECT_FROM.items():
-        if src not in con:
-            continue
-        for row in con[src].get("main", []):
-            row[:] = [e for e in row if isinstance(e, dict) and e.get("node") not in drop]
+def _remove_targets(con: dict, src: str, drop: set[str]) -> None:
+    if src not in con or not drop:
+        return
+    for row in con[src].get("main", []):
+        row[:] = [e for e in row if isinstance(e, dict) and e.get("node") not in drop]
 
 
-def _wire_src_to_set_to_dst(w: dict, src: str, set_name: str, dst: str) -> None:
-    con = w.setdefault("connections", {})
+def _append_parallel(con: dict, src: str, dst: str) -> None:
     row = con.setdefault(src, {}).setdefault("main", [[]])[0]
-    row[:] = [e for e in row if isinstance(e, dict) and e.get("node") not in {dst, set_name}]
-    if set_name not in {e.get("node") for e in row}:
-        row.append({"node": set_name, "type": "main", "index": 0})
-    con[set_name] = {"main": [[{"node": dst, "type": "main", "index": 0}]]}
+    targets = {e.get("node") for e in row if isinstance(e, dict)}
+    if dst not in targets:
+        row.append({"node": dst, "type": "main", "index": 0})
+
+
+def _wire_chain(con: dict, nodes: list[str]) -> None:
+    for a, b in zip(nodes, nodes[1:]):
+        con[a] = {"main": [[{"node": b, "type": "main", "index": 0}]]}
+
+
+def _disconnect_bothooks(w: dict) -> None:
+    con = w.setdefault("connections", {})
+    for src, drop in _BOTHOOKS_DROP_FROM.items():
+        _remove_targets(con, src, drop)
+
+
+def _wire_crm_upsert_chain(w: dict) -> None:
+    con = w.setdefault("connections", {})
+    _wire_chain(con, [NODE_UPSERT, NODE_PATCH_ID, NODE_SYNC_LOG, NODE_LOG_RESULT])
+
+    for prep in (NODE_PREP_NEW, NODE_PREP_PAYLOAD, NODE_PREP_INTERAKT, NODE_PREP_BACKFILL, NODE_PREP_SITE_VISIT):
+        if _node_by_name(w, prep):
+            con[prep] = {"main": [[{"node": NODE_UPSERT, "type": "main", "index": 0}]]}
+
+
+def _wire_direct_crm_paths(w: dict) -> None:
+    con = w.setdefault("connections", {})
+    persist = _node_by_name(w, "Persist Lead - Supabase")
+    pos = persist.get("position") if persist else [0, 6000]
+
+    _ensure_code_node(w, NODE_PREP_NEW, PREP_ZOHO_NEW_LEAD_JS, [pos[0] + 200, pos[1] + 80])
+    _ensure_code_node(w, NODE_PREP_INTERAKT, PREP_ZOHO_INTERAKT_JS, [pos[0] - 400, pos[1] - 200])
+    _ensure_code_node(w, NODE_PATCH_ID, PATCH_LEAD_ZOHO_ID_JS, [pos[0] + 600, pos[1] + 80])
+    _ensure_code_node(w, NODE_PREP_SITE_VISIT, PREP_ZOHO_SITE_VISIT_JS, [pos[0] + 400, pos[1] + 400])
+
+    if persist:
+        _append_parallel(con, "Persist Lead - Supabase", NODE_PREP_NEW)
+
+    _append_parallel(con, "Parse Interakt Inbound", NODE_PREP_INTERAKT)
+
+    visit = _node_by_name(w, "Create Site Visit Record")
+    if visit:
+        _append_parallel(con, "Create Site Visit Record", NODE_PREP_SITE_VISIT)
+
+    if _node_by_name(w, "Webhook - Zoho Lead Backfill"):
+        con["Webhook - Zoho Lead Backfill"] = {
+            "main": [[{"node": NODE_PREP_BACKFILL, "type": "main", "index": 0}]]
+        }
+
+    _wire_crm_upsert_chain(w)
 
 
 def _disconnect_meta_leadgen_zoho(w: dict) -> None:
-    """Meta leadgen → Vaani only; do not wire Process Meta Leadgen to bothooks."""
     process = _node_by_name(w, "Process Meta Leadgen")
     if not process:
         return
     con = w.setdefault("connections", {})
-    drop = {NODE_SET_LEADGEN, NODE_FORWARD_LEADGEN}
+    drop = {"Attach Zoho Signing - Leadgen", "Forward Meta Leadgen to Zoho"}
     row = con.setdefault("Process Meta Leadgen", {}).setdefault("main", [[]])[0]
     row[:] = [e for e in row if isinstance(e, dict) and e.get("node") not in drop]
     targets = {e.get("node") for e in row}
-    if META_LEAD_CAPTURE_NODE not in targets:
-        row.append({"node": META_LEAD_CAPTURE_NODE, "type": "main", "index": 0})
-    for orphan in drop:
-        if orphan in con and _node_by_name(w, orphan):
-            pass  # nodes may remain unused; connections cleared from Process
-
-
-def _wire_unified_zoho(w: dict) -> None:
-    """Non-meta lead-capture → bothooks. Meta leadgen stays Vaani-only."""
-    persist = _node_by_name(w, "Persist Lead - Supabase")
-    pos_s = persist.get("position") if persist else [0, 6000]
-
-    _ensure_signing_set_node(w, NODE_SET_CAPTURE, [pos_s[0] + 100, pos_s[1] + 120])
-    _ensure_code_node(w, NODE_FORWARD_CAPTURE, FORWARD_LEAD_TO_ZOHO_JS, [pos_s[0] + 320, pos_s[1] + 120])
-
-    if persist:
-        _wire_src_to_set_to_dst(w, "Persist Lead - Supabase", NODE_SET_CAPTURE, NODE_FORWARD_CAPTURE)
-
-    _disconnect_meta_leadgen_zoho(w)
+    if "Forward Meta Lead Capture" not in targets:
+        row.append({"node": "Forward Meta Lead Capture", "type": "main", "index": 0})
 
 
 def patch_zoho_lead_sync(w: dict) -> dict:
     w = deepcopy(w)
-    _set_js(w, "Prep Zoho Forward", PREP_ZOHO_FORWARD_JS)
-    _set_js(w, "Forward to Zoho", FORWARD_TO_ZOHO_JS)
-    _set_js(w, "Zoho Manual Backfill", ZOHO_MANUAL_BACKFILL_JS)
-    _set_js(w, "Prep Zoho Backfill", PREP_ZOHO_CRM_BACKFILL_JS)
-    _disconnect_crm_paths(w)
-    _wire_unified_zoho(w)
+    _set_js(w, NODE_PREP_NEW, PREP_ZOHO_NEW_LEAD_JS)
+    _set_js(w, NODE_PREP_PAYLOAD, PREP_ZOHO_PAYLOAD_JS)
+    _set_js(w, NODE_PREP_BACKFILL, PREP_ZOHO_BACKFILL_JS)
+    _set_js(w, NODE_UPSERT, ZOHO_CRM_UPSERT_JS)
+    _set_js(w, NODE_SYNC_LOG, PREP_ZOHO_SYNC_LOG_JS)
+    _disconnect_bothooks(w)
+    _disconnect_meta_leadgen_zoho(w)
+    _wire_direct_crm_paths(w)
     return w
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Zoho webhook wiring: CTWA yes, meta leadgen Vaani-only."""
+"""Verify Zoho direct CRM wiring: all paths bypass bothooks; meta leadgen Vaani-only."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ def load(name: str, path: Path):
 
 def main() -> None:
     candidates = [
-        ROOT.parent.parent / "assets" / "Vaani.json",
         ROOT.parent / ".wf-in.json",
+        ROOT.parent.parent / "assets" / "Vaani.json",
     ]
     for p in candidates:
         if p.is_file():
@@ -29,6 +29,7 @@ def main() -> None:
             break
     else:
         raise SystemExit("No workflow JSON")
+
     interakt = load("interakt", ROOT / "patch_interakt_integration.py")
     meta = load("meta", ROOT / "patch_meta_webhook_verify.py")
     zoho = load("zoho", ROOT / "patch_zoho_lead_sync.py")
@@ -38,18 +39,20 @@ def main() -> None:
     w = zoho.patch_zoho_lead_sync(w)
 
     con = w["connections"]
-    assert "Prep Zoho Forward" in str(con.get("Parse Interakt Inbound", {}))
-    assert "Attach Zoho Signing - Capture" in str(con.get("Persist Lead - Supabase", {}))
+    assert "Prep Zoho Interakt CRM" in str(con.get("Parse Interakt Inbound", {}))
+    assert "Prep Zoho New Lead" in str(con.get("Persist Lead - Supabase", {}))
+    assert "Attach Zoho Signing - Capture" not in str(con.get("Persist Lead - Supabase", {}))
 
     meta_proc = str(con.get("Process Meta Leadgen", {}))
     assert "Forward Meta Lead Capture" in meta_proc
     assert "Forward Meta Leadgen to Zoho" not in meta_proc
     assert "Attach Zoho Signing - Leadgen" not in meta_proc
 
-    cap_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Forward Lead Capture to Zoho")
-    assert "meta_uses_leadgen_forward" in cap_js
+    upsert_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Zoho CRM - Upsert Lead")
+    assert "zoho direct crm v18" in upsert_js or "zoho direct crm v17" in upsert_js
+    assert "Leads/upsert" in upsert_js
 
-    print("OK zoho: CTWA→bothooks, meta leadgen→Vaani only")
+    print("OK zoho: direct CRM bypass, meta leadgen→Vaani only")
 
 
 if __name__ == "__main__":

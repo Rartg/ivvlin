@@ -20,10 +20,12 @@ const fn = new Function(
     applyCustomerRequestedProjectFromInbound, applyProjectAssetsToLead,
     inferProjectSlugFromHayFull, stripDuplicateBlocks, polishWhatsAppLayout,
     repairGluedDriveUrls, buildBrochureResendReply, threadContainsBrochureUrl,
-    fixBrokenUrls, trimToMaxWords,
+    fixBrokenUrls, trimToMaxWords, rejoinSplitDriveUrls, canonicalizeDriveBrochureUrls,
     parseInboundDisplay, wantsMultipleBrochures, ensureMapLinkPresent,
     textPromisesLocationWithoutMap,
     wantsSalespersonContact, buildSalespersonContactReply, enforceSalespersonContactRequest,
+    wantsCallingTime, buildCallingTimeReply, buildBrokerCatalogPickReply,
+    resolveBrokerCatalogPick, isBrokerLead,
   };`,
 );
 
@@ -49,12 +51,24 @@ const {
   wantsSalespersonContact,
   buildSalespersonContactReply,
   enforceSalespersonContactRequest,
+  wantsCallingTime,
+  buildCallingTimeReply,
+  buildBrokerCatalogPickReply,
+  resolveBrokerCatalogPick,
+  isBrokerLead,
   repairGluedDriveUrls,
   buildBrochureResendReply,
   threadContainsBrochureUrl,
   fixBrokenUrls,
   trimToMaxWords,
+  rejoinSplitDriveUrls,
+  canonicalizeDriveBrochureUrls,
 } = fn();
+
+const MIRACLE_BROCHURE =
+  "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing";
+const VIRASAT_BROCHURE =
+  "https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing";
 
 const LUXURIA_MAP = "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9";
 const CLAUDE_BROCHURE_DUMP =
@@ -188,6 +202,55 @@ test("repairGluedDriveUrls splits viewIsme glue", () => {
   assert.ok(!out.includes("viewIsme"), "must not contain glued viewIsme");
 });
 
+test("repairGluedDriveUrls does not split ?usp=sharing query", () => {
+  const intact = `Brochure:\n${MIRACLE_BROCHURE}\n\nIsme details hain.`;
+  const out = repairGluedDriveUrls(intact);
+  assert.equal(out, intact, `URL must stay intact:\n${out}`);
+});
+
+test("repairGluedDriveUrls splits sharingIsme glue", () => {
+  const glued = `Brochure:\n${MIRACLE_BROCHURE}Isme details hain.`;
+  const out = repairGluedDriveUrls(glued);
+  assert.ok(out.includes(`${MIRACLE_BROCHURE}\n\nIsme`), `expected split after sharing:\n${out}`);
+});
+
+test("fixBrokenUrls repairs model-split sharing letters (Miracle lead)", () => {
+  const broken = `Yeh lo brochure, anusriwas@gmail.com! 😊
+https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=shari
+n
+g
+
+Isme Singapore Miracle ke saare details hain — layout, amenities, aur location info.
+Koi sawaal ho toh batayein!`;
+  const out = polishWhatsAppLayout(fixBrokenUrls(broken), { name: "Anusri" });
+  assert.ok(out.includes(MIRACLE_BROCHURE), `full URL missing:\n${out}`);
+  assert.doesNotMatch(out, /^\s*[a-z]\s*$/m, `orphan letter lines:\n${out}`);
+});
+
+test("fixBrokenUrls repairs model-split sharing letters (Virasat lead)", () => {
+  const broken = `Perfect! Plot sizes are 4,000, 8,000, and *12000 sq ft*. Here's the brochure:
+https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sh
+a
+r
+i
+n
+g
+Aap kaunsa plot size aur budget mein soch rahe hain?`;
+  const out = polishWhatsAppLayout(fixBrokenUrls(broken), { name: "Lead" });
+  assert.ok(out.includes(VIRASAT_BROCHURE), `full URL missing:\n${out}`);
+  assert.doesNotMatch(out, /^\s*[a-z]\s*$/m, `orphan letter lines:\n${out}`);
+});
+
+test("stripDuplicateBlocks + fixBrokenUrls keeps full drive URL", () => {
+  const broken = `Yeh lo brochure! 😊
+https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=shari
+n
+g
+Isme details hain.`;
+  const out = fixBrokenUrls(stripDuplicateBlocks(broken, ""));
+  assert.ok(out.includes(MIRACLE_BROCHURE), `URL broken after dedupe:\n${out}`);
+});
+
 test("trimToMaxWords preserves drive URL without swallowing prose", () => {
   const long =
     `Ruchita, brochure already bhej diya tha! ${RIYASAT_BROCHURE}\n\nIsme The Grand Riyasat ke saare details hain. ` +
@@ -237,6 +300,36 @@ test("salesperson phone ask returns specialist not map-only", () => {
   assert.ok(!out.includes("maps.app.goo.gl"));
   const loc = enforceProjectLocation(mapOnly, lead);
   assert.equal(loc, mapOnly);
+});
+
+test("calling time does not trigger dono brochure bundle", () => {
+  assert.equal(wantsCallingTime("Calling time"), true);
+  const thread =
+    "Customer: Dono\nVaani: commercial?\nCustomer: Calling time";
+  assert.equal(wantsMultipleBrochures("Calling time", thread), false);
+  const lead = applyProjectAssetsToLead(
+    { name: "5151", primary_project_name: "Singapore Miracle", message_body: "Calling time" },
+    "singapore-miracle",
+  );
+  const out = buildCallingTimeReply(lead);
+  assert.match(out, /Nayan Vagrecha|call karenge/i);
+  assert.ok(!out.includes("Dono projects ke brochure"));
+});
+
+test("broker catalog pick 1 maps to One Street", () => {
+  const thread =
+    "Vaani: SSG ke active projects — Aapke clients ke liye:\n1) Singapore One Street — LIG Square commercial";
+  const lead = {
+    name: "Aadi Agrawal",
+    form_kind: "brokers",
+    primary_project_name: "Brokers Form",
+    message_body: "1",
+  };
+  assert.equal(resolveBrokerCatalogPick("1", thread), "singapore-one-street");
+  const out = buildBrokerCatalogPickReply(applyProjectAssetsToLead(lead, "singapore-one-street"), "singapore-one-street");
+  assert.match(out, /Singapore One Street/i);
+  assert.ok(!/Singapore Miracle/i.test(out));
+  assert.ok(out.includes("drive.google.com"));
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

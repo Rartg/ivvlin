@@ -250,7 +250,7 @@ POST https://<n8n-host>/webhook/interakt-inbound
 
 **n8n env:** `INTERAKT_API_KEY`, `INTERAKT_COUNTRY_CODE` (default `+91`), `MESSAGING_PROVIDER=interakt` (or `auto` when key is set), `ZOHO_INTERAKT_WEBHOOK_URL`.
 
-**SSP Vaani WhatsApp display number (Supabase `clients.whatsapp_display_number`):** `919644329000` (+91 96443 29000). With Interakt, the live send/receive number is whichever WABA is connected in their Interakt account — must match this line after cutover.
+**SSP Vaani WhatsApp display number (Supabase `clients.whatsapp_display_number`):** `919644326000` (+91 96443 26000). With Interakt, the live send/receive number is whichever WABA is connected in their Interakt account — must match this line after cutover.
 
 **New lead / first contact (Interakt webhook → n8n):**
 

@@ -224,7 +224,7 @@ WELCOME_NOTIFY_JSON_BODY = (
     "var msgSnippet = String(lead.message || lead.message_body || '').substring(0, 220); "
     "var leadId = String(lead.lead_id || bm.lead_id || ''); "
     "var src = String(lead.source || lead.primary_source || ''); "
-    "var tplName = String($env.SSP_WA_TPL_SALES_NEW_LEAD || 'ssp_sales_new_lead').trim(); "
+    "var tplName = String($env.SSP_WA_TPL_SALES_NEW_LEAD || 'ssp_sales_new_lead_9a').trim(); "
     "var tplLang = String($env.INTERAKT_TEMPLATE_LANG || $env.SSP_WA_TEMPLATE_LANG || 'en').trim(); "
     "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "
     "var leadPhone = fmtPhone(lead.phone || ''); "

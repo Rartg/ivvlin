@@ -10,13 +10,13 @@ var META_FORM_PROJECT_MAP = {
   "1009602485346155": { slug: "singapore-one-street", display: "Singapore One Street" },
   "1636882207608779": { slug: "singapore-one-street", display: "Singapore One Street" },
   "1681127203135483": { slug: "the-grand-virasat", display: "The Grand Virasat" },
-  "26991139973912878": { slug: "the-grand-riyasat", display: "The Grand Riyasat" },
-  "1621185668972803": { slug: "oracle-city", display: "Singapore Oracle City" },
-  "2444429542702159": { slug: "king-estate-maharaja", display: "King Estate Maharaja" },
+  "26991139973912878": { slug: "the-grand-riyasat", display: "Riyasat Mahal" },
+  "1621185668972803": { slug: "oracle-city", display: "Oracle City" },
+  "2444429542702159": { slug: "king-estate-maharaja", display: "Maharaja" },
   "1545979390490154": { slug: "brokers-form", display: "Brokers Form", formKind: "brokers" },
 };
 
-var SSP_GENERAL_PHONES = ["919644324000", "919644325000", "919644326000", "919644327000"];
+var SSP_GENERAL_PHONES = ["919644324000", "919644325000", "919644327000", "919644329000"];
 
 function metaFormMapEntry(formId) {
   var id = String(formId || "").trim();
@@ -105,8 +105,8 @@ function metaInferProjectFromFields(fields) {
   if (!hay) return "";
   if (/broker|channel\s*partner|dealer/.test(hay)) return "Brokers Form";
   if (/grand\s*riyasat|riyasat\s*mahal|\briyasat\b/.test(hay) && !/maharaja|king\s*estate/.test(hay))
-    return "The Grand Riyasat";
-  if (/king\s*estate|maharaja/.test(hay)) return "King Estate Maharaja";
+    return "Riyasat Mahal";
+  if (/king\s*estate|maharaja/.test(hay)) return "Maharaja";
   if (/navlakha/.test(hay) && /\b(shop|shops|commercial|showroom|office)\b/.test(hay))
     return "Singapore Miracle";
   if (/\bmiracle\b|navlakha/.test(hay)) return "Singapore Miracle";
@@ -115,7 +115,7 @@ function metaInferProjectFromFields(fields) {
   if (/\b(showroom|showrooms|shop|shops|commercial|office|offices|retail)\b/.test(hay))
     return "Singapore One Street";
   if (/grand\s*virasat|virasat|balya\s*kheda/.test(hay)) return "The Grand Virasat";
-  if (/oracle/.test(hay)) return "Singapore Oracle City";
+  if (/oracle/.test(hay)) return "Oracle City";
   if (/luxuria|gari\s*pipalya/.test(hay)) return "Luxuria";
   return "";
 }

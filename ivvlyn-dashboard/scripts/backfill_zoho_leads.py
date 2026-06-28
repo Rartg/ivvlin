@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from interakt_signing_secret import resolve_interakt_signing_secret
+
 MISSED = [
     {"lead_id": "L-765921", "name": "Parth Singh Tomar", "phone": "916262790877", "project": "Singapore Miracle"},
     {"lead_id": "L-868878", "name": "Vivek Mishra", "phone": "918298116090", "project": "Singapore Miracle"},
@@ -59,6 +61,10 @@ def build_body(lead: dict) -> str:
                     "phone": channel,
                     "whatsapp_opted_in": True,
                     "_internal_lead_source": "Whatsapp",
+                    "project": project,
+                    "property_interest": project,
+                    "primary_project_name": project,
+                    "ad_project": project,
                 },
             },
             "message": {
@@ -111,9 +117,9 @@ def send_one(base: str, secret: str, lead: dict) -> dict:
 def main() -> None:
     load_env()
     base = os.environ.get("N8N_BASE_URL", "").strip()
-    secret = os.environ.get("INTERAKT_WEBHOOK_SECRET", "").strip() or os.environ.get("INTERAKT_API_KEY", "").strip()
+    secret = resolve_interakt_signing_secret()
     if not base or not secret:
-        print("Need N8N_BASE_URL and INTERAKT_WEBHOOK_SECRET (or INTERAKT_API_KEY) in .env.local", file=sys.stderr)
+        print("Need N8N_BASE_URL and INTERAKT_API_KEY (or INTERAKT_WEBHOOK_SECRET) in .env.local", file=sys.stderr)
         sys.exit(1)
     results = []
     for lead in MISSED:

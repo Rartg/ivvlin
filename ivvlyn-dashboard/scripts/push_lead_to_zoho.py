@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from interakt_signing_secret import resolve_interakt_signing_secret
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_URL = "https://bothooks.legal251.in/lgapp/sarthakZohoCrmScript29000.php"
 
@@ -84,12 +86,12 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    secret = os.environ.get("INTERAKT_WEBHOOK_SECRET", "").strip() or os.environ.get(
-        "INTERAKT_API_KEY", ""
-    ).strip()
+    secret = resolve_interakt_signing_secret(
+        os.environ.get("INTERAKT_WEBHOOK_SECRET") or os.environ.get("INTERAKT_API_KEY")
+    )
     url = os.environ.get("ZOHO_INTERAKT_WEBHOOK_URL", DEFAULT_URL).strip()
     if not secret:
-        print("Need INTERAKT_WEBHOOK_SECRET in .env.local", file=sys.stderr)
+        print("Need INTERAKT_API_KEY or INTERAKT_WEBHOOK_SECRET in .env.local", file=sys.stderr)
         return 1
 
     body = build_body(

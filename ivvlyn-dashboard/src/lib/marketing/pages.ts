@@ -56,7 +56,7 @@ function getSharedCss(): string {
 const cache = new Map<MarketingPageKey, LoadedPage>();
 
 export function loadMarketingPage(key: MarketingPageKey): LoadedPage {
-  const cached = cache.get(key);
+  const cached = process.env.NODE_ENV === "production" ? cache.get(key) : undefined;
   if (cached) return cached;
 
   const sourceHtml = readSourceFile(SOURCE_FILES[key]);

@@ -77,7 +77,11 @@ def test_deploy_patch_chain() -> None:
 
     prep_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Prep Zoho Forward")
     assert (
-        "v12 manual-backfill-self-sign" in prep_js
+        "v16 project-names-built-body" in prep_js
+        or "v15 pre-signed-backfill" in prep_js
+        or "v14 interakt-secret-from-apikey" in prep_js
+        or "v13 raw-forward-fallback" in prep_js
+        or "v12 manual-backfill-self-sign" in prep_js
         or "v11 ctwa-persist-fallback" in prep_js
         or "v10 ctwa-body-enrich" in prep_js
     )

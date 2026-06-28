@@ -243,7 +243,7 @@ def _scenarios() -> list[TemplateSpec]:
             ],
         ),
         TemplateSpec(
-            "ssp_sales_new_lead",
+            "ssp_sales_new_lead_9a",
             6,
             "sales",
             [
@@ -486,7 +486,7 @@ def verify_workflow_templates() -> None:
         (n for n in w["nodes"] if n.get("name") == "Notify Salesperson via WhatsApp"),
         None,
     )
-    assert notify and "ssp_sales_new_lead" in str(notify.get("parameters", {}).get("jsonBody", ""))
+    assert notify and "ssp_sales_new_lead_9a" in str(notify.get("parameters", {}).get("jsonBody", ""))
 
     print("OK   workflow template wiring verified")
 

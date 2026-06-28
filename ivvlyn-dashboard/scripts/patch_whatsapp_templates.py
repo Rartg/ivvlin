@@ -161,7 +161,7 @@ WA_HELPERS_JS = (
     "return ('SSP ke active projects — Aapke clients ke liye:\\n1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK apartments\\n3) Singapore Miracle — Navlakha mixed-use flats + commercial\\n4) The Grand Virasat — 200-acre plotted township, AB Bypass\\n5) The Grand Riyasat — Super Corridor, 1800 sqft plots (~90% ready)\\n6) King Estate Maharaja — Super Corridor, 1000/1800 sqft plots (~90% ready)\\n7) Singapore Oracle City — Rau Bypass plotted development\\n8) Luxuria — Gari Pipalya affordable plots').substring(0,1024);} "
     "function ivvBrokerCatalogCTA(){"
     "var g='9644324000';try{g=String($env.SSP_GENERAL_SALES_PHONE||'9644324000').replace(/\\D/g,'').slice(-10);}catch(e){}"
-    "return ('Jis project par brochure ya site visit chahiye, project ka naam reply karein (jaise Marina / Riyasat / Virasat). Queries: +91 '+g+' / 25000 / 26000 / 27000').substring(0,1024);} "
+    "return ('Jis project par brochure ya site visit chahiye, project ka naam reply karein (jaise Marina / Riyasat / Virasat). Queries: +91 '+g+' / 25000 / 27000 / 29000').substring(0,1024);} "
     "function ivvIsMetaProjectUnresolved(nl,bm){nl=nl||{};bm=bm||{};"
     "if(ivvIsBrokerLead(nl,bm))return false;"
     "var src=String(nl.primary_source||nl.source||'').toLowerCase();"
@@ -173,7 +173,7 @@ WA_HELPERS_JS = (
     "return ('Aapne Sarthak Singapore Group ka form bhara — dhanyavaad!\\nHamare active projects:\\n1) Singapore One Street — LIG Square commercial (showrooms, shops, offices)\\n2) Singapore Marina — Vijay Nagar premium 3 & 4 BHK\\n3) Singapore Miracle — Navlakha flats + commercial\\n4) The Grand Virasat — AB Bypass plotted township\\n5) The Grand Riyasat — Super Corridor plots (~90% ready)\\n6) King Estate Maharaja — Super Corridor 1000/1800 sqft plots\\n7) Singapore Oracle City — Rau Bypass plots\\n8) Luxuria — Gari Pipalya affordable plots').substring(0,1024);} "
     "function ivvMetaUnknownProjectCTA(){"
     "var g='9644324000';try{g=String($env.SSP_GENERAL_SALES_PHONE||'9644324000').replace(/\\D/g,'').slice(-10);}catch(e){}"
-    "return ('Kaunsa project aapko interest karta hai? Project ka naam reply karein (jaise Marina / Riyasat / Miracle). Queries: +91 '+g+' / 25000 / 26000 / 27000').substring(0,1024);} "
+    "return ('Kaunsa project aapko interest karta hai? Project ka naam reply karein (jaise Marina / Riyasat / Miracle). Queries: +91 '+g+' / 25000 / 27000 / 29000').substring(0,1024);} "
 )
 
 USE_INTERAKT_JS = (

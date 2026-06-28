@@ -22,17 +22,17 @@ const sandbox = {
 };
 const vm = await import("node:vm");
 vm.runInNewContext(`${resolveSrc}\n${forwardSrc}`, sandbox);
-const { resolveCtwaProjectDisplay, enrichInteraktBodyForZoho, signInteraktBody, buildInteraktBody } = sandbox;
+const { resolveCtwaProjectDisplay, enrichInteraktBodyForZoho, signInteraktBody, buildInteraktBody, extractSecretFromInteraktApiKey } = sandbox;
 
 const cases = [
   [
     "Intrested in Riyasat Mahal, Share the brochure and location #Riyasat Mahal",
-    "The Grand Riyasat",
+    "Riyasat Mahal",
   ],
-  ["Interested in Maharaja, send me details #Maharaja", "King Estate Maharaja"],
+  ["Interested in Maharaja, send me details #Maharaja", "Maharaja"],
   [
     "Interested in Oracle city, send me details #Oracle city",
-    "Singapore Oracle City",
+    "Oracle City",
   ],
   ["Interested in Marina, send me details #marina", "Singapore Marina"],
   ["Interested in Miracle, send me details #miracle", "Singapore Miracle"],
@@ -109,10 +109,10 @@ if (mode === "pipeline") {
   const fromStr = enrichInteraktBodyForZoho(rawStr, cases[0][1]);
   if (!fromStr.enriched) failures.push("string body enrich failed");
 
-  const already = baseBody("Interested in King Estate Maharaja #maharaja");
-  const noDup = enrichInteraktBodyForZoho(already, "King Estate Maharaja");
+  const already = baseBody("Interested in Maharaja #maharaja");
+  const noDup = enrichInteraktBodyForZoho(already, "Maharaja");
   const noDupText = JSON.parse(noDup.bodyStr).data.message.message;
-  const count = (noDupText.match(/Interested in King Estate Maharaja/gi) || []).length;
+  const count = (noDupText.match(/Interested in Maharaja/gi) || []).length;
   if (count > 2) failures.push(`duplicate canonical append: ${noDupText}`);
 
   const built = buildInteraktBody(
@@ -121,6 +121,15 @@ if (mode === "pipeline") {
   );
   if (built.bodyObj.data.customer.traits.project !== cases[0][1]) {
     failures.push("buildInteraktBody traits.project missing");
+  }
+
+  const fakeKey = Buffer.from("api.interakt.ai:test-secret-key-12345").toString("base64");
+  if (extractSecretFromInteraktApiKey(fakeKey) !== "test-secret-key-12345") {
+    failures.push("extractSecretFromInteraktApiKey basic-auth failed");
+  }
+  const interaktStyle = Buffer.from("n-P0FrbDA8TxpEX-secret-trailing-colon:").toString("base64");
+  if (extractSecretFromInteraktApiKey(interaktStyle) !== "n-P0FrbDA8TxpEX-secret-trailing-colon") {
+    failures.push("extractSecretFromInteraktApiKey trailing-colon failed");
   }
 }
 

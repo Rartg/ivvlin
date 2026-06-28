@@ -12,23 +12,29 @@ Create every template in **Meta Business Manager → WhatsApp Manager → Messag
 
 ---
 
-## Checklist (create all 13)
+## Checklist (create all 19)
 
-| # | Template name | When Vaani sends it |
-|---|---------------|---------------------|
-| 1 | `ssp_lead_intro_1` | Welcome — message 1 (brand + video) — Meta lead form only |
-| 2 | `ssp_lead_intro_2` | Welcome — message 2 (property + brochure) |
-| 3 | `ssp_followup_properties` | Follow-up step 1 (~4 hours) |
-| 4 | `ssp_followup_urgent` | Follow-up step 2 (~24 hours) |
-| 5 | `ssp_followup_social` | Follow-up step 3 (~3 days) |
-| 6 | `ssp_followup_comparison` | Follow-up step 4 (~5 days) — 3-property comparison |
-| 7 | `ssp_followup_breakup` | Follow-up step 5 (~8 days) |
-| 8 | `ssp_visit_reminder_24h` | 24 hours before site visit |
-| 9 | `ssp_visit_reminder_2h` | ~2 hours before site visit |
-| 10 | `ssp_visit_no_show` | 1–3 hours after missed visit |
-| 11 | `ssp_visit_post` | ~24 hours after completed visit |
-| 12 | `ssp_sales_new_lead` | **Internal** — notify project salesperson on new lead |
-| 13 | `ssp_sales_location_request` | **Internal** — notify salesperson when lead asks for location/map |
+| # | Template name | Recipient | When Vaani sends it |
+|---|---------------|-----------|---------------------|
+| 1 | `ssp_lead_intro_1` | Lead | Welcome — message 1 (brand + video) — Meta lead form only |
+| 2 | `ssp_lead_intro_2` | Lead | Welcome — message 2 (property + brochure) |
+| 3 | `ssp_followup_properties` | Lead | Follow-up step 1 (~4 hours) |
+| 4 | `ssp_followup_urgent` | Lead | Follow-up step 2 (~24 hours) |
+| 5 | `ssp_followup_social` | Lead | Follow-up step 3 (~3 days) |
+| 6 | `ssp_followup_comparison` | Lead | Follow-up step 4 (~5 days) — 3-property comparison |
+| 7 | `ssp_followup_breakup` | Lead | Follow-up step 5 (~8 days) |
+| 8 | `ssp_site_visit_booked` | **Lead** | Site visit confirmed (date/time + map + SP contact) |
+| 9 | `ssp_visit_reminder_24h` | **Lead** | 24 hours before site visit |
+| 10 | `ssp_visit_reminder_2h` | **Lead** | ~2 hours before site visit |
+| 11 | `ssp_visit_no_show` | Lead | 1–3 hours after missed visit |
+| 12 | `ssp_visit_post` | Lead | ~24 hours after completed visit |
+| 13 | `ssp_sales_new_lead_9a` | **Salesperson** | New lead captured |
+| 14 | `ssp_sales_lead_hot` | **Salesperson** | Lead becomes **hot** (score ≥ 70) |
+| 15 | `ssp_sales_site_visit_booked` | **Salesperson** | Lead books a site visit |
+| 16 | `ssp_sales_visit_reminder_24h` | **Salesperson** | 24 hours before site visit |
+| 17 | `ssp_sales_visit_reminder_2h` | **Salesperson** | ~2 hours before site visit |
+| 18 | `ssp_sales_location_request` | **Salesperson** | Lead asks for location/map |
+| 19 | *(reuse)* | — | All names must match **exactly** in Meta + Interakt + n8n env |
 
 **n8n env vars (defaults):**
 
@@ -40,11 +46,16 @@ SSP_WA_TPL_FOLLOWUP_2=ssp_followup_urgent
 SSP_WA_TPL_FOLLOWUP_3=ssp_followup_social
 SSP_WA_TPL_FOLLOWUP_4=ssp_followup_comparison
 SSP_WA_TPL_FOLLOWUP_5=ssp_followup_breakup
+SSP_WA_TPL_SITE_VISIT_BOOKED=ssp_site_visit_booked
 SSP_WA_TPL_VISIT_24H=ssp_visit_reminder_24h
 SSP_WA_TPL_VISIT_2H=ssp_visit_reminder_2h
 SSP_WA_TPL_VISIT_NO_SHOW=ssp_visit_no_show
 SSP_WA_TPL_VISIT_POST=ssp_visit_post
-SSP_WA_TPL_SALES_NEW_LEAD=ssp_sales_new_lead
+SSP_WA_TPL_SALES_NEW_LEAD=ssp_sales_new_lead_9a
+SSP_WA_TPL_SALES_LEAD_HOT=ssp_sales_lead_hot
+SSP_WA_TPL_SALES_SITE_VISIT_BOOKED=ssp_sales_site_visit_booked
+SSP_WA_TPL_SALES_VISIT_24H=ssp_sales_visit_reminder_24h
+SSP_WA_TPL_SALES_VISIT_2H=ssp_sales_visit_reminder_2h
 SSP_WA_TPL_SALES_LOCATION=ssp_sales_location_request
 SSP_WA_TEMPLATE_LANG=en
 INTERAKT_TEMPLATE_LANG=en
@@ -497,11 +508,46 @@ Singapore Marina
 
 ---
 
-# PART C — SITE VISITS (4 messages)
+# PART C — SITE VISITS (lead + salesperson)
+
+**Lead templates** — sent to customer WhatsApp.  
+**Salesperson templates** (`ssp_sales_*`) — sent to project specialist WhatsApp (template required — no 24h session window).
 
 ---
 
-## 7. `ssp_visit_reminder_24h`
+## 6. `ssp_site_visit_booked` *(NEW — lead)*
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **When** | Immediately after Vaani confirms site visit date/time |
+| **Recipient** | Lead |
+| **Variables** | `{{1}}` = first name · `{{2}}` = project · `{{3}}` = date & time · `{{4}}` = map link · `{{5}}` = salesperson name · `{{6}}` = salesperson phone |
+
+### COPY → Meta template body
+
+```
+Hi {{1}},
+
+Your site visit for {{2}} is confirmed for {{3}}.
+
+📍 Location: {{4}}
+
+Our team member {{5}} will receive you. Contact: {{6}}
+
+Reply RESCHEDULE if you need another time.
+
+— Vaani, Sarthak Singapore Group
+```
+
+### COPY → Meta sample values
+
+**{{1}}** `Harshit` · **{{2}}** `Riyasat Mahal` · **{{3}}** `Sun, 29 Jun, 4:00 PM IST`  
+**{{4}}** `https://maps.google.com/?q=Riyasat+Mahal+Indore` · **{{5}}** `Anil Sindhiya` · **{{6}}** `+91 98934 12663`
+
+---
+
+## 7. `ssp_visit_reminder_24h` *(lead)*
 
 | Field | Value |
 |-------|-------|
@@ -655,15 +701,15 @@ How did you find the visit? Any questions we can help with?
 
 ---
 
-# PART D — SALESPERSON ALERTS (internal, 2 messages)
+# PART D — SALESPERSON ALERTS (internal)
 
 These go to the **project salesperson's personal WhatsApp** (not the lead). Interakt **requires an approved template** — session text will fail with *"Customer has not messaged within last 24 hours"*.
 
-**Source in code:** `scripts/patch_new_lead_salesperson_notify.py`, `scripts/patch_location_request.py`
+**Source in code:** `scripts/patch_new_lead_salesperson_notify.py`, `scripts/patch_location_request.py`, `scripts/patch_visit_manager.py` *(visit reminders — sales variants pending wire-up)*
 
 ---
 
-## 11. `ssp_sales_new_lead`
+## 11. `ssp_sales_new_lead_9a`
 
 | Field | Value |
 |-------|-------|
@@ -745,7 +791,123 @@ Vaani is sending welcome + brochure now. Please call within 15 minutes!
 
 ---
 
-## 12. `ssp_sales_location_request`
+## 12. `ssp_sales_lead_hot` *(NEW)*
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **When** | Lead score crosses **hot** threshold (≥ 70) or status becomes `hot` |
+| **Recipient** | Project salesperson |
+| **Variables** | `{{1}}` = project · `{{2}}` = lead name · `{{3}}` = phone · `{{4}}` = score · `{{5}}` = lead ID · `{{6}}` = last message (max 200 chars) |
+
+### COPY → Meta template body
+
+```
+🔥 HOT LEAD — {{1}}
+
+Name: {{2}}
+Phone: {{3}}
+Score: {{4}}
+Lead ID: {{5}}
+
+Last message: {{6}}
+
+Please call today — high buying intent.
+```
+
+### COPY → Meta sample values
+
+**{{1}}** `Riyasat Mahal` · **{{2}}** `Rahul Sharma` · **{{3}}** `919876543210` · **{{4}}** `75` · **{{5}}** `L-403917` · **{{6}}** `Sunday 4pm site visit confirm karna hai`
+
+---
+
+## 13. `ssp_sales_site_visit_booked` *(NEW)*
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **When** | Lead books / confirms a site visit |
+| **Recipient** | Project salesperson |
+| **Variables** | `{{1}}` = lead name · `{{2}}` = phone · `{{3}}` = project · `{{4}}` = visit date & time · `{{5}}` = score · `{{6}}` = lead ID |
+
+### COPY → Meta template body
+
+```
+🏠 SITE VISIT BOOKED
+
+Lead: {{1}}
+Phone: {{2}}
+Project: {{3}}
+When: {{4}}
+Score: {{5}} ({{6}})
+
+Please be ready at the site. Reply in Interakt if you need to reassign.
+```
+
+### COPY → Meta sample values
+
+**{{1}}** `Rahul Sharma` · **{{2}}** `919876543210` · **{{3}}** `Singapore Marina` · **{{4}}** `Sun, 29 Jun, 4:00 PM IST` · **{{5}}** `72` · **{{6}}** `L-403917`
+
+---
+
+## 14. `ssp_sales_visit_reminder_24h` *(NEW)*
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **When** | 24 hours before scheduled site visit |
+| **Recipient** | Project salesperson |
+| **Variables** | `{{1}}` = lead name · `{{2}}` = phone · `{{3}}` = project · `{{4}}` = date & time |
+
+### COPY → Meta template body
+
+```
+⏰ VISIT TOMORROW
+
+Lead: {{1}}
+Phone: {{2}}
+Project: {{3}}
+Scheduled: {{4}}
+
+Please confirm you will receive the client at the site.
+```
+
+### COPY → Meta sample values
+
+**{{1}}** `Rahul Sharma` · **{{2}}** `919876543210` · **{{3}}** `Riyasat Mahal` · **{{4}}** `Sun, 29 Jun, 4:00 PM IST`
+
+---
+
+## 15. `ssp_sales_visit_reminder_2h` *(NEW)*
+
+| Field | Value |
+|-------|-------|
+| **Category** | Utility |
+| **When** | ~2 hours before scheduled site visit |
+| **Recipient** | Project salesperson |
+| **Variables** | `{{1}}` = lead name · `{{2}}` = phone · `{{3}}` = project · `{{4}}` = time · `{{5}}` = map link |
+
+### COPY → Meta template body
+
+```
+⏰ VISIT IN 2 HOURS
+
+Lead: {{1}}
+Phone: {{2}}
+Project: {{3}}
+Time: {{4}}
+Map: {{5}}
+
+Client is on the way — please be at the site.
+```
+
+### COPY → Meta sample values
+
+**{{1}}** `Rahul Sharma` · **{{2}}** `919876543210` · **{{3}}** `Singapore Marina` · **{{4}}** `4:00 PM today` · **{{5}}** `https://maps.google.com/?q=Singapore+Marina+Indore`
+
+---
+
+## 16. `ssp_sales_location_request`
 
 | Field | Value |
 |-------|-------|
@@ -766,6 +928,8 @@ Vaani is sending welcome + brochure now. Please call within 15 minutes!
 | `{{6}}` | Google Maps link (`map_link`) or `—` |
 | `{{7}}` | `Your contact shown to lead: {SP name} — {SP phone}` or `—` if no SP name |
 
+> **Meta rule:** `{{7}}` must appear **before** the closing static line — variables cannot be the last line of the template body.
+
 ### COPY → Meta template body
 
 ```
@@ -780,8 +944,8 @@ Message: {{4}}
 Address: {{5}}
 Map: {{6}}
 
-Vaani shared map + address with the lead.
 {{7}}
+Vaani shared map + address with the lead.
 ```
 
 ### COPY → Meta sample values
@@ -835,25 +999,42 @@ Message: Please share location and google maps link
 Address: Vijay Nagar, Near Bombay Hospital, Indore
 Map: https://maps.google.com/?q=Singapore+Marina+Indore
 
-Vaani shared map + address with the lead.
 Your contact shown to lead: Pooja Joshi — +91 98765 43210
+Vaani shared map + address with the lead.
 ```
 
 ---
 
-# PART E — Set up templates in Interakt
+# PART E — Set up templates + webhook in Interakt
 
 SSP uses **Interakt** as the messaging provider (`MESSAGING_PROVIDER=interakt`). Templates must exist in **Meta** first, then sync to Interakt.
 
+### Step 0 — Paste n8n webhook URL (do this first)
+
+1. Log in to [Interakt](https://app.interakt.ai).
+2. Go to **Settings** → **Developer Settings** (or **Integrations** → **Webhooks**).
+3. **Webhook URL** — paste exactly:
+
+```
+https://n8n.ivvlin.com/webhook/interakt-inbound
+```
+
+4. Enable event: **`message_received`** (minimum).
+5. Save.
+
+> Vaani receives all inbound WhatsApp here → Supabase + Zoho + AI reply. No separate Zoho/bothooks URL in Interakt.
+
 ### Step 1 — Create in Meta Business Manager (priority order)
 
-**If you run Meta Lead Ads, create these first** (leads cannot receive WhatsApp without them):
+**New Vaani number — create these first:**
 
-1. `ssp_lead_intro_1` — intro video bubble
-2. `ssp_lead_intro_2` — property + brochure bubble
-3. `ssp_sales_new_lead` + `ssp_sales_location_request` — salesperson alerts
-
-Then create follow-up and visit templates from the checklist.
+1. `ssp_sales_new_lead_9a` + `ssp_sales_lead_hot` — salesperson alerts
+2. `ssp_sales_site_visit_booked` + `ssp_site_visit_booked` — visit booking
+3. `ssp_visit_reminder_24h` + `ssp_sales_visit_reminder_24h` — 24h reminders (lead + salesperson)
+4. `ssp_visit_reminder_2h` + `ssp_sales_visit_reminder_2h` — 2h reminders (lead + salesperson)
+5. `ssp_sales_location_request`
+6. Follow-up templates (`ssp_followup_*`)
+7. Meta lead form only: `ssp_lead_intro_1` + `ssp_lead_intro_2`
 
 1. Open [Meta Business Suite](https://business.facebook.com) → **WhatsApp Manager** → **Message templates**.
 2. Click **Create template**.
@@ -870,7 +1051,7 @@ Then create follow-up and visit templates from the checklist.
 1. Log in to [Interakt](https://app.interakt.ai).
 2. Go to **Settings** → **WhatsApp** → **Templates** (or **Campaigns → Templates** depending on UI version).
 3. Click **Sync templates from Meta** / **Refresh** — approved Meta templates should appear with the same name.
-4. Confirm each of the **13 template names** shows status **Approved** in Interakt.
+4. Confirm each of the **19 template names** shows status **Approved** in Interakt.
 5. If a template is missing: re-check the name spelling in Meta (must be identical) and sync again.
 
 ### Step 3 — Configure n8n environment variables
@@ -883,7 +1064,12 @@ INTERAKT_API_KEY=<your Interakt API key>
 INTERAKT_COUNTRY_CODE=+91
 INTERAKT_TEMPLATE_LANG=en
 SSP_WA_TEMPLATE_LANG=en
-SSP_WA_TPL_SALES_NEW_LEAD=ssp_sales_new_lead
+SSP_WA_TPL_SALES_NEW_LEAD=ssp_sales_new_lead_9a
+SSP_WA_TPL_SALES_LEAD_HOT=ssp_sales_lead_hot
+SSP_WA_TPL_SALES_SITE_VISIT_BOOKED=ssp_sales_site_visit_booked
+SSP_WA_TPL_SITE_VISIT_BOOKED=ssp_site_visit_booked
+SSP_WA_TPL_SALES_VISIT_24H=ssp_sales_visit_reminder_24h
+SSP_WA_TPL_SALES_VISIT_2H=ssp_sales_visit_reminder_2h
 SSP_WA_TPL_SALES_LOCATION=ssp_sales_location_request
 ```
 
@@ -897,14 +1083,14 @@ For internal alerts to deliver reliably:
 
 1. In Interakt → **Contacts** → add each salesperson phone (`91XXXXXXXXXX` format).
 2. Optionally tag them as `salesperson` for your own tracking.
-3. Salespeople do **not** need to message first if you use approved templates — that is the whole point of `ssp_sales_new_lead` and `ssp_sales_location_request`.
+3. Salespeople do **not** need to message first if you use approved templates — that is the whole point of `ssp_sales_new_lead_9a` and `ssp_sales_location_request`.
 
 ### Step 5 — Smoke test
 
 1. Send a test CTWA lead on a test number.
 2. In n8n execution log, open **Notify Salesperson via WhatsApp** — payload should show:
    ```json
-   { "type": "Template", "template": { "name": "ssp_sales_new_lead", "languageCode": "en", "bodyValues": [...] } }
+   { "type": "Template", "template": { "name": "ssp_sales_new_lead_9a", "languageCode": "en", "bodyValues": [...] } }
    ```
 3. Salesperson should receive the exact filled example from Part D within seconds.
 4. If error *template not found*: sync Interakt again or check name/lang.
@@ -933,12 +1119,17 @@ This applies template-based salesperson notify patches to the live workflow.
 | `ssp_followup_social` | 2 | `patch_whatsapp_templates.py` | ✅ step 3 — always template |
 | `ssp_followup_comparison` | 2 | `patch_whatsapp_templates.py` | ✅ step 4 — always template |
 | `ssp_followup_breakup` | 3 | `patch_whatsapp_templates.py` | ✅ step 5 — always template |
-| `ssp_visit_reminder_24h` | 3 | `patch_whatsapp_templates.py` | ✅ |
-| `ssp_visit_reminder_2h` | 4 | `patch_whatsapp_templates.py` | ✅ |
+| `ssp_site_visit_booked` | 6 | `patch_visit_map_send.py` | 🔜 wire after Meta approve |
+| `ssp_visit_reminder_24h` | 3 | `patch_whatsapp_templates.py` | ✅ lead |
+| `ssp_visit_reminder_2h` | 4 | `patch_whatsapp_templates.py` | ✅ lead |
 | `ssp_visit_no_show` | 2 | `patch_whatsapp_templates.py` | ✅ |
 | `ssp_visit_post` | 3 | `patch_whatsapp_templates.py` | ✅ |
-| `ssp_sales_new_lead` | 6 | `patch_new_lead_salesperson_notify.py` | ✅ **new** |
-| `ssp_sales_location_request` | 7 | `patch_location_request.py` | ✅ **new** |
+| `ssp_sales_new_lead_9a` | 6 | `patch_new_lead_salesperson_notify.py` | ✅ |
+| `ssp_sales_lead_hot` | 6 | *(pending)* | 🔜 create template first |
+| `ssp_sales_site_visit_booked` | 6 | `patch_visit_map_send.py` | 🔜 replace session text |
+| `ssp_sales_visit_reminder_24h` | 4 | `patch_visit_manager.py` | 🔜 parallel to lead 24h |
+| `ssp_sales_visit_reminder_2h` | 5 | `patch_visit_manager.py` | 🔜 parallel to lead 2h |
+| `ssp_sales_location_request` | 7 | `patch_location_request.py` | ✅ |
 | ~~`ssp_followup_email_nudge`~~ | — | *(removed)* | ❌ do not create |
 
 ---
@@ -948,5 +1139,7 @@ This applies template-based salesperson notify patches to the live workflow.
 - **Meta lead form:** requires `ssp_lead_intro_1` + `ssp_lead_intro_2` — create before launching lead ads.
 - **CTWA / inbound WhatsApp:** welcome bubbles are session text; templates optional while 24h window is open.
 - **Follow-up engine:** always sends approved templates; Claude fills variables only. Free-form starts when lead replies.
-- **Salesperson alerts:** must use templates on Interakt — prioritize `ssp_sales_new_lead` and `ssp_sales_location_request`.
+- **Salesperson alerts:** must use templates — prioritize `ssp_sales_new_lead_9a`, `ssp_sales_lead_hot`, `ssp_sales_site_visit_booked`.
+- **Visit reminders:** create **both** lead (`ssp_visit_reminder_*`) and salesperson (`ssp_sales_visit_reminder_*`) pairs.
+- **Interakt webhook:** `https://n8n.ivvlin.com/webhook/interakt-inbound` in **Settings → Developer Settings**.
 - **Emojis:** kept where Vaani uses them. Remove from template body if Meta rejects and resubmit.

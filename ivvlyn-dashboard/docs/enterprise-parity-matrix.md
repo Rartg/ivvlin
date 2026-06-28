@@ -9,7 +9,7 @@
 **Cron `curl` snippets:** [`docs/cron-examples.md`](./cron-examples.md)
 
 | Capability | Interakt / WATI (target) | Ivvlin today | MVP must-ship (plan) |
-|------------|---------------------------|--------------|----------------------|
+|------------|---------------------------|--------------|----------------------|Is it 
 | Team inbox + assignment | Queues, ownership, collision control | Inbox UI + realtime; Phase 2: assignee, SLA due from inbound, notes, thread lock | Scale: Redis fast-lane + `worker:outbound` for drain |
 | Broadcasts / campaigns | Segments, templates, schedule, analytics | MVP: `/dashboard/campaigns`, segment filters, schedule + cron dispatch, queue fan-out | Meta template rails + richer analytics |
 | Automation / journeys | Event triggers, quiet hours, caps | n8n / external | Rules engine MVP in-app |
