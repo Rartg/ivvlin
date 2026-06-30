@@ -1794,12 +1794,50 @@ function boldSalespersonInText(text, lead) {
 function splitProseLines(block) {
   return block
     .replace(/([.!?])\s+(?=[A-Z\u0900-\u097F*😊👍])/g, "$1\n")
-    .replace(/,\s+(?=Main |Aap |Yeh |Hamare |Site |Kya |Kab |Exact |Perfect |Great )/g, ",\n")
+    .replace(/,\s+(?=Main |Aap |Yeh |Hamare |Site |Kya |Kab |Exact |Perfect |Great |For )/g, ",\n")
     .trim();
 }
 
+function numberProjectOptions(t) {
+  const re =
+    /\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\*?/gi;
+  const matches = t.match(re) || [];
+  if (matches.length < 2 || /\n\s*\d+\)/.test(t)) return t;
+  let n = 0;
+  return t.replace(re, (x) => {
+    n += 1;
+    const bare = x.replace(/\*/g, "");
+    return `${n}) *${bare}*`;
+  });
+}
+
+function structureWhatsAppProse(text) {
+  let t = String(text || "").trim();
+  if (!t) return t;
+  t = t.replace(/\\n/g, "\n");
+
+  t = t.replace(
+    /^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\n]*[!?.])\s+/i,
+    "$1\n\n",
+  );
+  t = t.replace(/([.!?])\s+([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}])/gu, "$1\n\n$2");
+  t = t.replace(
+    /\b((?:\d+|two|teen|do)\s+strong\s+options?\s+hain?|options?\s+hain?|choices?\s+hain?)\s+—\s+/gi,
+    "$1:\n\n",
+  );
+  t = t.replace(/\)\s+ya\s+(?=\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi, ")\n\n");
+  t = t.replace(/\s+ya\s+(?=\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi, "\n\n");
+  t = numberProjectOptions(t);
+  t = t.replace(/([.!)])\s+(Aap\s+[^?\n]{8,}\?)\s*$/i, "$1\n\n$2");
+  t = t.replace(/([.!)])\s+(Kya\s+[^?\n]{8,}\?)\s*$/i, "$1\n\n$2");
+  t = t.replace(/\s+—\s+(?=[A-Za-z\u0900-\u097F][^?\n]{3,}\?)\s*$/u, "\n\n");
+  t = t.replace(/([.!?])\s+(For\s+[^,]+,\s)/i, "$1\n\n$2");
+
+  return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function polishWhatsAppLayout(text, lead) {
-  let t = fixBrokenUrls(String(text || "").trim());
+  let t = structureWhatsAppProse(fixBrokenUrls(String(text || "").trim()));
   if (!t) return t;
 
   const urlProt = protectUrls(t);

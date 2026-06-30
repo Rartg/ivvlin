@@ -447,7 +447,8 @@ INTERAKT_LEAD_CAPTURE_BODY = (
 
 INTERAKT_REPLY_BODY = (
     "={{ (function(){ "
-    f"var useInterakt = {USE_INTERAKT_JS}; "
+    + _interakt_helpers_js()
+    + f"var useInterakt = {USE_INTERAKT_JS}; "
     "var ext = $('Extract Phone Number').first().json || {}; "
     "var raw = String($json.phone || ext.phone || ext.clean_phone || '').trim(); "
     "var digits = raw.replace(/\\D/g, ''); "
@@ -455,6 +456,7 @@ INTERAKT_REPLY_BODY = (
     "var msg = String(($('Parse Enhanced Reply').first().json || {}).reply_text || $json.reply_text || '').trim(); "
     "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
     "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "
+    "msg = structureWhatsAppProse(msg); "
     "if (msg.length > 4096) msg = msg.substring(0, 4096); "
     "if (!digits) throw new Error('wa_send_missing_to'); "
     "if (useInterakt) { "
