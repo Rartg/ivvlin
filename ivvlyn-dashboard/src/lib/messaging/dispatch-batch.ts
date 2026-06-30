@@ -6,6 +6,8 @@ import {
   type WhatsAppTemplateHeader,
 } from "@/lib/messaging/whatsapp-send-plan";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
+import { interaktMessagingEnabled, sendInteraktText } from "@/lib/messaging/interakt-send";
+import { insertLeadMessage } from "@/lib/messaging/log-lead-message";
 
 type JobRow = Record<string, unknown>;
 
@@ -312,20 +314,21 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
 
   let { data: leadRow } = await svc
     .from("leads")
-    .select("phone")
+    .select("id, phone")
     .eq("client_id", clientId)
     .eq("lead_id", leadId)
     .maybeSingle();
   if (!(leadRow as { phone?: string | null } | null)?.phone && looksLikeUuid(leadId)) {
     const byUuid = await svc
       .from("leads")
-      .select("phone")
+      .select("id, phone")
       .eq("client_id", clientId)
       .eq("id", leadId)
       .maybeSingle();
     leadRow = byUuid.data;
   }
 
+  const leadUuid = (leadRow as { id?: string | null } | null)?.id ?? null;
   const phoneFromLead = normalizeRecipient((leadRow as { phone?: string | null } | null)?.phone ?? null);
   const toPhoneJob = normalizeRecipient(jobStr(jr, "to_phone") ?? null);
   const to = toPhoneJob ?? phoneFromLead;
@@ -358,21 +361,33 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
     return true;
   }
 
-  const canSend =
+  const interaktKey = String(process.env.INTERAKT_API_KEY ?? "").trim();
+  const useInterakt =
+    interaktMessagingEnabled() &&
+    !!interaktKey &&
+    to &&
+    plan !== null &&
+    (plan.kind === "text" || plan.kind === "media");
+
+  const canSendMeta =
     client?.whatsapp_enabled &&
     client.whatsapp_phone_id &&
     client.whatsapp_access_token &&
     to &&
     plan !== null;
 
+  const canSend = canSendMeta || useInterakt;
+
   if (!canSend) {
     const err = !to
       ? "Lead phone missing"
       : !plan
         ? "Empty or invalid payload (text or template required)"
-        : !client?.whatsapp_enabled
+        : !client?.whatsapp_enabled && !interaktKey
           ? "WhatsApp disabled for client"
-          : "WhatsApp credentials incomplete";
+          : useInterakt
+            ? "Interakt send unavailable"
+            : "WhatsApp credentials incomplete";
 
     const attempts = jobNum(jr, "attempts", 0);
     const maxAttempts = jobNum(jr, "max_attempts", 8);
@@ -396,32 +411,44 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
   }
 
   const result =
-    plan!.kind === "template"
-      ? await sendWhatsAppTemplate({
-          phoneNumberId: client!.whatsapp_phone_id!,
-          accessToken: client!.whatsapp_access_token!,
+    useInterakt && plan!.kind === "text"
+      ? await sendInteraktText({
+          apiKey: interaktKey,
           toDigits: to!,
-          templateName: plan.templateName,
-          languageCode: plan.languageCode,
-          bodyParams: plan.bodyParams,
-          header: plan.header,
-          buttons: plan.buttons,
+          body: plan.body,
         })
-      : plan!.kind === "media"
-        ? await sendWhatsAppMedia({
-            phoneNumberId: client!.whatsapp_phone_id!,
-            accessToken: client!.whatsapp_access_token!,
+      : useInterakt && plan!.kind === "media"
+        ? await sendInteraktText({
+            apiKey: interaktKey,
             toDigits: to!,
-            mediaType: plan.mediaType,
-            link: plan.link,
-            caption: plan.caption,
+            body: [plan.caption?.trim(), plan.link].filter(Boolean).join("\n\n"),
           })
-        : await sendWhatsAppText({
-            phoneNumberId: client!.whatsapp_phone_id!,
-            accessToken: client!.whatsapp_access_token!,
-            toDigits: to!,
-            body: plan.body,
-          });
+        : plan!.kind === "template"
+          ? await sendWhatsAppTemplate({
+              phoneNumberId: client!.whatsapp_phone_id!,
+              accessToken: client!.whatsapp_access_token!,
+              toDigits: to!,
+              templateName: plan.templateName,
+              languageCode: plan.languageCode,
+              bodyParams: plan.bodyParams,
+              header: plan.header,
+              buttons: plan.buttons,
+            })
+          : plan!.kind === "media"
+            ? await sendWhatsAppMedia({
+                phoneNumberId: client!.whatsapp_phone_id!,
+                accessToken: client!.whatsapp_access_token!,
+                toDigits: to!,
+                mediaType: plan.mediaType,
+                link: plan.link,
+                caption: plan.caption,
+              })
+            : await sendWhatsAppText({
+                phoneNumberId: client!.whatsapp_phone_id!,
+                accessToken: client!.whatsapp_access_token!,
+                toDigits: to!,
+                body: plan.body,
+              });
 
   if (result.ok) {
     await svc
@@ -442,6 +469,16 @@ export async function processOutboundJobById(svc: SupabaseClient, jobId: string)
         delivery_status: "sent",
         whatsapp_message_id: result.messageId,
         queue_status: "sent",
+      });
+    }
+    if (leadUuid && plan?.kind === "text" && plan.body.trim()) {
+      await insertLeadMessage(svc, {
+        leadUuid,
+        message_body: plan.body.trim(),
+        direction: "outbound",
+        sender_type: "agent",
+        provider_message_id: result.messageId,
+        channel: "whatsapp",
       });
     }
     await clearSlaClock(svc, clientId, leadId);

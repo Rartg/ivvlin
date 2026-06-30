@@ -689,7 +689,7 @@ def patch_budget_matcher_project_list(w: dict) -> None:
     Fetch Projects returns one n8n item per row; .first().json is a single object, not an array.
     Meta lead forms: resolve project from form_id before field heuristics.
     """
-    marker = "[ivvlyn] budget matcher ctwa video v7 router-slug-priority"
+    marker = "[ivvlyn] budget matcher ctwa video v8 organic-greeting"
     meta_js = (ROOT / "scripts" / "meta_form_project_map.js").read_text(encoding="utf-8")
     js = meta_js + r"""
 const lead = $('Normalize Lead Data').item.json;
@@ -836,6 +836,11 @@ function projectBySlug(slug) {
 const budgetText = lead.budget || '';
 const budgetCr = parseBudgetCrores(budgetText);
 const leadMsgRaw = rawLeadMessage();
+function isBareGreeting(msg) {
+  const s = String(msg || '').trim().toLowerCase().replace(/[!.,?]+$/g, '').replace(/\\s+/g, ' ');
+  return /^(hi|hii|hey|hello|namaste|good\\s*(morning|afternoon|evening)|gm)(\\s+there)?$/.test(s);
+}
+const organicGreeting = isBareGreeting(leadMsgRaw);
 const isCtwaLead = lead.ctwa_matched === true
   || String(lead.ctwa_matched || '').toLowerCase() === 'true'
   || String(lead.source || lead.primary_source || '').toLowerCase().includes('ctwa');
@@ -843,7 +848,9 @@ const routerCtwaSlug = String(lead.ctwa_project_slug || lead.extra?.ctwa_project
 const adProject = isCtwaLead
   ? (safeField(lead.ad_project) || safeField(lead.project_interest) || safeField(lead.project) || '')
   : (safeField(lead.ad_project) || safeField(lead.project) || safeField(lead.project_interest) || safeField(lead.primary_project_name) || '');
-const interestHay = norm([leadMsgRaw, lead.message, safeField(lead.project), safeField(lead.project_interest), adProject, safeField(lead.property_interest)].filter(Boolean).join(' '));
+const interestHay = organicGreeting
+  ? norm(leadMsgRaw)
+  : norm([leadMsgRaw, lead.message, safeField(lead.project), safeField(lead.project_interest), adProject, safeField(lead.property_interest)].filter(Boolean).join(' '));
 const isCommercial = /\b(commercial|showroom|shop|office|retail)\b/.test(interestHay);
 const hasNavlakhaShops = /navlakha/.test(interestHay) && /\b(shop|shops|commercial)\b/.test(interestHay);
 const isMetaLeadForm = String(lead.source || lead.primary_source || '').toLowerCase().includes('meta_lead_form');
@@ -926,7 +933,7 @@ if (projectList.length > 0) {
   const isBrokerLead = metaIsBrokerFormId(metaFormId)
     || String(lead.form_kind || lead.extra?.form_kind || '').toLowerCase() === 'brokers'
     || metaSlugFromForm === 'brokers-form';
-  if (!primaryProject && !metaFormId && !hasProjectSignal && !isBrokerLead && !isCtwaLead) {
+  if (!primaryProject && !metaFormId && !hasProjectSignal && !isBrokerLead && !isCtwaLead && !organicGreeting) {
     if (!isMetaLeadForm) {
       primaryProject = projectList.find((p) => p.is_primary) || projectList[0];
     }
@@ -994,6 +1001,7 @@ return [{json:{
   is_broker_lead: brokerLead,
   meta_project_unresolved: metaProjectUnresolved,
   meta_form_id: metaFormId || '',
+  organic_greeting: organicGreeting,
 }}];"""
     for n in w.get("nodes", []):
         if n.get("name") != "Budget Matcher":

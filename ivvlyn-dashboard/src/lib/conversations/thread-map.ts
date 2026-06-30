@@ -1,5 +1,6 @@
 import type { Channel } from "@/lib/types";
 import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
+import { formatMessageBodyForDisplay } from "@/lib/messaging/format-message-body";
 
 /** Mirrors `ThreadMessage` from ConversationThread without importing client module. */
 export type ThreadMessageShape = {
@@ -55,7 +56,7 @@ export function conversationTimeIso(row: ConversationRowInput): string {
 
 /** Short snippet for inbox list rows (handles media + whitespace). */
 export function inboxPreviewText(body: string): string {
-  const t = body.trim();
+  const t = formatMessageBodyForDisplay(body).trim();
   if (!t) return "";
   if (t.startsWith(MEDIA_PREFIX)) return "📎 Media";
   if (t.includes("ivvlyn-media://") || t.includes("![") || /^\[(image|audio|video|document)\]/i.test(t)) {

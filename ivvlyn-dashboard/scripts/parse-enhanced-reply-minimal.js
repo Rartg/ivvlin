@@ -1013,6 +1013,35 @@ function threadSaysOngoingConversation(threadNorm, threadMsgCount) {
   return customerLines >= 2;
 }
 
+function isBareGreeting(messageBody) {
+  const s = String(messageBody || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+$/g, "")
+    .replace(/\s+/g, " ");
+  return /^(hi|hii|hey|hello|namaste|good\s*(morning|afternoon|evening)|gm)(\s+there)?$/.test(s);
+}
+
+function isCtwaContextLead(lead) {
+  return (
+    lead?.ctwa_matched === true ||
+    String(lead?.ctwa_matched || "").toLowerCase() === "true" ||
+    String(lead?.source || lead?.primary_source || "")
+      .toLowerCase()
+      .includes("ctwa") ||
+    !!String(lead?.ctwa_project_slug || "").trim()
+  );
+}
+
+function buildOrganicGreetingReply(lead) {
+  const who = toDisplayName(lead?.name) || "there";
+  return (
+    `Hi ${who}! 😊 Main Vaani hoon, Sarthak Singapore Group se.\n\n` +
+    "Indore mein hamare kai premium projects hain — apartments, commercial aur plotted townships.\n\n" +
+    "Aap kis type ki property dekh rahe hain? Project ka naam bata dijiye (jaise Marina / Riyasat / Miracle) — main brochure aur site visit details arrange kar deti hoon."
+  );
+}
+
 /**
  * When Supabase thread is empty (wrong lead_id, logging lag) but the customer is clearly mid-conversation
  * (product words, follow-ups), treat as ongoing so we strip a wrongly regenerated full intro.
@@ -1906,6 +1935,20 @@ try {
 }
 lead = applyCustomerRequestedProjectFromInbound(lead, threadNorm);
 const inboundEarly = parseInboundDisplay(lead?.message_body || lead?.message || "");
+let handledOrganicGreeting = false;
+if (isBareGreeting(inboundEarly) && !isCtwaContextLead(lead) && !isBrokerLead(lead)) {
+  if (!threadSaysOngoingConversation(threadNorm, threadMsgCount)) {
+    lead = {
+      ...lead,
+      primary_project_name: "",
+      property_interest: "",
+      project_interest: "",
+      organic_greeting: true,
+    };
+    text = buildOrganicGreetingReply(lead);
+    handledOrganicGreeting = true;
+  }
+}
 if (isBrokerLead(lead)) {
   const brokerPick = resolveBrokerCatalogPick(inboundEarly, threadNorm);
   if (brokerPick) {
@@ -1929,13 +1972,17 @@ if (suppressMetaEcho) {
   text = buildInvestmentCrossSellReply(lead);
 }
 text = fixBadSalutation(text, lead?.name);
-text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
-text = enforceProjectMedia(text, lead, threadNorm);
-text = enforceProjectLocation(text, lead);
+if (!handledOrganicGreeting) {
+  text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
+  text = enforceProjectMedia(text, lead, threadNorm);
+  text = enforceProjectLocation(text, lead);
+}
 const visitBundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, text);
 text = applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount);
 text = fixBrokenUrls(text);
-text = ensureMapLinkPresent(text, lead);
+if (!handledOrganicGreeting) {
+  text = ensureMapLinkPresent(text, lead);
+}
 if (visitBundleTurn) {
   text = enforceSiteVisitDetailsBundle(text, lead);
 }
@@ -1948,10 +1995,10 @@ text = enforceSalespersonContactRequest(text, lead);
 text = enforceNoPricePolicy(text, lead, threadNorm);
 text = stripRepeatedHiOpener(text, lead, threadNorm, threadMsgCount);
 const inboundDisplay = parseInboundDisplay(lead?.message_body || lead?.message || "");
-if (!String(text || "").trim()) {
+if (!handledOrganicGreeting && !String(text || "").trim()) {
   text = buildMandatoryAssetReply(lead, threadNorm) || "";
 }
-if (wantsPricingInquiry(inboundDisplay) || wantsPricingInquiryInThread(threadNorm)) {
+if (!handledOrganicGreeting && (wantsPricingInquiry(inboundDisplay) || wantsPricingInquiryInThread(threadNorm))) {
   text = buildNoPriceReply(lead, threadNorm);
 } else if (wantsMultipleBrochures(inboundDisplay, threadNorm)) {
   const neededBrochures = resolveMultiBrochureProjects(inboundDisplay, threadNorm).length;

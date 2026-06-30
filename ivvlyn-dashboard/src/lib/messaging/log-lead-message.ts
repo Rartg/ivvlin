@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizePhoneDigits, resolveLeadIdByCustomerPhone } from "@/lib/messaging/inbound-customer-message";
+import { formatMessageBodyForDisplay } from "@/lib/messaging/format-message-body";
 
 export type LeadMessageInsert = {
   leadUuid: string;
@@ -101,13 +102,15 @@ export function parseInteraktWebhookMessage(body: Record<string, unknown>): {
     ? (template.body as Array<{ text?: string }>).map((b) => b.text ?? "").join(" ")
     : clean(template.body ?? "");
 
-  const text = clean(
-    msg.message ??
-      msg.body ??
-      msg.text ??
-      templateBody ??
-      (msg.message_content as string | undefined) ??
-      "",
+  const text = formatMessageBodyForDisplay(
+    clean(
+      msg.message ??
+        msg.body ??
+        msg.text ??
+        templateBody ??
+        (msg.message_content as string | undefined) ??
+        "",
+    ),
   );
 
   const providerId = clean(msg.id ?? msg.message_id ?? "");
@@ -145,6 +148,12 @@ export function parseInteraktWebhookMessage(body: Record<string, unknown>): {
       meta.includes("ivvlyn")
     ) {
       sender_type = "vaani_ai";
+    }
+    const rawBody = clean(
+      msg.message ?? msg.body ?? msg.text ?? templateBody ?? (msg.message_content as string | undefined) ?? "",
+    );
+    if (sender_type === "interakt_bot" || (rawBody.startsWith("[{") && rawBody.includes('"type"'))) {
+      return { skip: true, reason: "outbound_interakt_echo", interakt_type: eventType };
     }
   }
 

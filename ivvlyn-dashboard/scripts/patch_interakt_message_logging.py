@@ -41,7 +41,39 @@ const tplBody = Array.isArray(tpl.body)
   ? tpl.body.map((b) => clean(b?.text)).filter(Boolean).join(' ')
   : clean(tpl.body || '');
 
-const text = clean(msg.message || msg.body || msg.text || tplBody || msg.message_content || '');
+function looksLikeOpaqueToken(s) {{
+  const t = clean(s);
+  return t.length > 80 && t.includes('.') && /^[A-Za-z0-9._-]+$/.test(t);
+}}
+
+function formatTemplateComponents(raw) {{
+  const s = clean(raw);
+  if (!s.startsWith('[{{')) return s;
+  try {{
+    const arr = JSON.parse(s);
+    if (!Array.isArray(arr)) return s;
+    const parts = [];
+    for (const comp of arr) {{
+      if (comp?.type === 'body' && Array.isArray(comp.parameters)) {{
+        const texts = comp.parameters
+          .filter((p) => p && p.type === 'text' && p.text)
+          .map((p) => clean(p.text))
+          .filter((t) => t && !looksLikeOpaqueToken(t));
+        if (texts.length) parts.push(texts.join(' — '));
+      }}
+      if (comp?.type === 'button' && comp.sub_type === 'url') {{
+        parts.push('[More Info]');
+      }}
+    }}
+    return parts.length ? parts.join('\\n') : s;
+  }} catch (e) {{
+    return s;
+  }}
+}}
+
+const text = formatTemplateComponents(
+  clean(msg.message || msg.body || msg.text || tplBody || msg.message_content || '')
+);
 
 if (!text) {{
   return [{{ json: {{ skip: true, reason: 'no_text', interakt_type: eventType }} }}];
@@ -59,6 +91,10 @@ if (!inbound) {{
   const meta = JSON.stringify(msg.meta_data || msg.meta || {{}}).toLowerCase();
   if (cb.toLowerCase().includes('vaani') || cb.toLowerCase().includes('ivvlyn') || meta.includes('vaani') || meta.includes('ivvlyn')) {{
     sender_type = 'vaani_ai';
+  }}
+  const rawBody = clean(msg.message || msg.body || msg.text || tplBody || msg.message_content || '');
+  if (sender_type === 'interakt_bot' || (rawBody.startsWith('[{{') && rawBody.includes('"type"'))) {{
+    return [{{ json: {{ skip: true, reason: 'outbound_interakt_echo', interakt_type: eventType }} }}];
   }}
 }}
 

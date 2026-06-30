@@ -5,7 +5,7 @@ import { AlertCircle, Check, CheckCheck, Clock3, ImageIcon, Loader2, Mic, Send, 
 import type { Channel } from "@/lib/types";
 import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { rowToThreadMessage, isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
+import { rowToThreadMessage, isInternalInboxMarker, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import { mergeConversationMetadata } from "@/lib/conversations/merge-metadata";
 import { n8nMessageToThreadMessage, messageSenderLabel, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { encodeMediaMessage, MEDIA_PREFIX } from "@/lib/messaging/media-message";
@@ -327,7 +327,7 @@ export default function ConversationThread({
             (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
           );
         });
-        const preview = String(row.message_body ?? "").trim().replace(/\s+/g, " ").slice(0, 140);
+        const preview = inboxPreviewText(String(row.message_body ?? ""));
         if (preview && lead?.lead_id) {
           onMessageSent?.(lead.lead_id, preview);
         }

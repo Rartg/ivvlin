@@ -26,6 +26,7 @@ import RelativeTime from "@/components/ui/relative-time";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { compareInboxItems, isInboxNoiseMessage } from "@/lib/inbox/inbox-surface-message";
 import { fetchLatestN8nPreviewsByLeadUuid, n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
+import { formatMessageBodyForDisplay, isInteraktBotEchoRow } from "@/lib/messaging/format-message-body";
 import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
@@ -407,8 +408,9 @@ export default function ConversationsClient({
         { event: "INSERT", schema: "public", table: "messages" },
         (payload) => {
           const row = payload.new as N8nMessageRow;
+          if (isInteraktBotEchoRow(row)) return;
           const leadUuid = String(row.lead_id ?? "").trim();
-          const body = String(row.message_body ?? "").trim();
+          const body = formatMessageBodyForDisplay(String(row.message_body ?? "").trim());
           if (!leadUuid || isInboxNoiseMessage(body)) return;
           const preview = inboxPreviewText(body);
           const created_at = row.created_at ?? new Date().toISOString();

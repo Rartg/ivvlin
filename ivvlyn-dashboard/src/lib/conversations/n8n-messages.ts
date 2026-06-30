@@ -3,6 +3,11 @@ import type { ThreadMessage } from "@/components/dashboard/ConversationThread";
 import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { Channel } from "@/lib/types";
 import { isInboxNoiseMessage, pickInboxSurfaceFromMessages } from "@/lib/inbox/inbox-surface-message";
+import {
+  dedupeInteraktTemplateEchoes,
+  formatMessageBodyForDisplay,
+  isInteraktBotEchoRow,
+} from "@/lib/messaging/format-message-body";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -36,12 +41,13 @@ export function messageSenderLabel(
   const st = String(senderType || "").toLowerCase();
   if (st === "vaani_ai" || st === "automated") return "Vaani";
   if (st === "follow_up") return "Follow-up";
-  if (st === "interakt_bot" || st === "chatbot" || st === "bot" || st === "automation") return "Chatbot";
+  if (st === "interakt_bot" || st === "chatbot" || st === "bot" || st === "automation") return "Template";
   if (st === "agent" || st === "human" || st === "vaani_human") return "Agent";
   return null;
 }
 
 export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): ThreadMessage | null {
+  if (isInteraktBotEchoRow(row)) return null;
   const dir = String(row.direction || "").toLowerCase();
   const direction: "inbound" | "outbound" =
     dir === "outbound" || dir === "out" ? "outbound" : "inbound";
@@ -55,7 +61,7 @@ export function n8nMessageToThreadMessage(row: N8nMessageRow, idx: number): Thre
       st === "chatbot" ||
       st === "bot");
   const created = row.created_at || new Date().toISOString();
-  const body = String(row.message_body || "").trim();
+  const body = formatMessageBodyForDisplay(String(row.message_body || "").trim());
   if (isInboxNoiseMessage(body)) return null;
   const id = row.id
     ? String(row.id)
@@ -89,7 +95,7 @@ export async function fetchN8nMessagesForLeadKeys(
     .order("created_at", { ascending: false })
     .limit(THREAD_MESSAGE_LIMIT);
   if (error) return [];
-  const rows = (data ?? []) as N8nMessageRow[];
+  const rows = dedupeInteraktTemplateEchoes((data ?? []) as N8nMessageRow[]);
   return rows.reverse();
 }
 

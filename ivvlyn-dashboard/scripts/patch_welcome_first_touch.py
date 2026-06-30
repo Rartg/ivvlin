@@ -11,7 +11,7 @@ import json
 import uuid
 from typing import Any
 
-MARKER = "[ivvlyn] welcome first touch v3 broker-catalog"
+MARKER = "[ivvlyn] welcome first touch v4 organic-greeting"
 NODE_CTX = "Welcome Brochure Context"
 
 WELCOME_CTX_JS = f"""// {MARKER}
@@ -85,7 +85,16 @@ CLAUDE_WELCOME_JSON_BODY = (
     "      + '4) End asking which project their client is interested in (name the project).\\n'"
     "      + 'Rules: Hinglish OK. Feminine Hindi (karti, bheji). Do NOT send a single-project brochure yet. "
     "Return ONLY message text.')"
-    "    : ('NEW LEAD — WhatsApp first touch. A trust intro VIDEO was already sent in the previous bubble; do NOT mention video.\\n' +"
+    "    : (bm.organic_greeting && !nd.ctwa_matched && !bm.ctwa_matched"
+    "      ? ('NEW ORGANIC WHATSAPP LEAD — bare greeting (Hi/Hello). Intro VIDEO already sent; do NOT mention video.\\n'"
+    "        + 'Customer name: ' + who + '\\n'"
+    "        + 'Their message: ' + leadMsg + '\\n\\n'"
+    "        + 'Write ONE complete WhatsApp message (customer-visible only):\\n'"
+    "        + '1) Open: Hi ' + who + '! Main Vaani hoon, Sarthak Singapore Group se.\\n'"
+    "        + '2) One line that SSG has multiple premium projects in Indore (apartments, commercial, plots).\\n'"
+    "        + '3) Ask what type of property they are looking for — do NOT pitch a single project yet.\\n'"
+    "        + 'Rules: Hinglish OK. Feminine Hindi. No brochure URL yet. Return ONLY message text.')"
+    "      : ('NEW LEAD — WhatsApp first touch. A trust intro VIDEO was already sent in the previous bubble; do NOT mention video.\\n' +"
     "    'Customer name: ' + who + '\\n' +"
     "    'Their message: ' + leadMsg + '\\n' +"
     "    'Source: ' + String(nd.source || 'whatsapp') + '\\n' +"
@@ -103,7 +112,7 @@ CLAUDE_WELCOME_JSON_BODY = (
     "    '4) End with ONE engaging question (BHK / budget / site visit / commercial vs residential as relevant).\\n' +"
     "    'Rules: Same language as customer (Hinglish if they used English+Hindi mix). Feminine Hindi for Vaani (karti, bheji). ' +"
     "    'Do NOT write a second Hi ' + who + ' line. Do NOT return only the greeting — minimum 4 lines total. ' +"
-    "    'Return ONLY the message text, no JSON, no markdown.');"
+    "    'Return ONLY the message text, no JSON, no markdown.'));"
     "  return {"
     "    model: fc.claude_model || 'claude-haiku-4-5-20251001',"
     "    max_tokens: (() => { const v = fc.max_tokens; const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) && n > 0 ? n : 700; })(),"
@@ -171,6 +180,15 @@ function extractClaudeText(raw) {{
   return String(r.content?.[0]?.text || r.text || '').trim();
 }}
 
+function buildOrganicGreetingWelcome(lead) {{
+  const who = toDisplayFirstName(lead?.name) || 'there';
+  return (
+    'Hi ' + who + '! 😊 Main Vaani hoon, Sarthak Singapore Group se.\\n\\n' +
+    'Indore mein hamare kai premium projects hain — apartments, commercial aur plotted townships.\\n\\n' +
+    'Aap kis type ki property dekh rahe hain? Project ka naam bata dijiye (jaise Marina / Riyasat / Miracle) — main brochure aur site visit details arrange kar deti hoon.'
+  );
+}}
+
 function buildBrokerWelcomeMessage(lead) {{
   const who = toDisplayFirstName(lead?.name) || 'there';
   const catalog =
@@ -201,6 +219,7 @@ function isBrokerLead(lead, bm) {{
 
 function buildWelcomeMessage(lead, bm) {{
   if (isBrokerLead(lead, bm)) return buildBrokerWelcomeMessage(lead);
+  if (bm.organic_greeting && !bm.ctwa_matched) return buildOrganicGreetingWelcome(lead);
   const who = toDisplayFirstName(lead?.name) || 'there';
   const proj = bm.primary_project || {{}};
   const projectName = String(
@@ -246,7 +265,7 @@ if (!text || text.length < 40) {{
 {{
   const broker = isBrokerLead(lead, bm);
   const forcedBrochure = String(bm.primary_brochure_url || bm.alternate_brochure_url || '').trim();
-  if (!broker && forcedBrochure) {{
+  if (!broker && !bm.organic_greeting && forcedBrochure) {{
     text = text.replace(/https?:\\/\\/drive\\.google\\.com\\/[^\\s)]+/gi, forcedBrochure);
     if (!text.includes(forcedBrochure)) {{
       text += '\\n\\nYeh lo brochure — saari details isme hain:\\n' + forcedBrochure;

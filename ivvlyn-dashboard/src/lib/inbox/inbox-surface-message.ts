@@ -1,6 +1,7 @@
 import { istDateParts } from "@/lib/site-visits/ist-time";
 import { inboxPreviewText } from "@/lib/conversations/thread-map";
 import type { N8nMessageRow } from "@/lib/conversations/n8n-messages";
+import { formatMessageBodyForDisplay } from "@/lib/messaging/format-message-body";
 import {
   SSP_CTWA_PREFILLS,
   normalizeCtwaMessage,
@@ -67,18 +68,21 @@ export function pickInboxSurfaceFromMessages(
   if (!rows.length) return null;
 
   const sorted = [...rows].sort((a, b) => msgTime(b) - msgTime(a));
-  const meaningful = sorted.filter((m) => !isInboxNoiseMessage(String(m.message_body ?? "")));
+  const meaningful = sorted.filter((m) => {
+    const body = formatMessageBodyForDisplay(String(m.message_body ?? ""));
+    return !isInboxNoiseMessage(body);
+  });
   if (!meaningful.length) return null;
 
   const latest = meaningful[0]!;
-  const latestBody = String(latest.message_body ?? "").trim();
+  const latestBody = formatMessageBodyForDisplay(String(latest.message_body ?? "").trim());
 
   const leadIsFromPriorDay = !isSameIstDay(leadCreatedAt, new Date().toISOString());
   const latestIsCtwa = isCtwaPrefillMessage(latestBody);
 
   if (leadIsFromPriorDay && latestIsCtwa) {
     for (const m of meaningful.slice(1)) {
-      const body = String(m.message_body ?? "").trim();
+      const body = formatMessageBodyForDisplay(String(m.message_body ?? "").trim());
       if (!body) continue;
       if (!isCtwaPrefillMessage(body) || normMsg(body) !== normMsg(latestBody)) {
         return {
