@@ -1,6 +1,6 @@
-import { endOfMonth, startOfMonth } from "date-fns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
+import { istMonthEndUtcIso, istMonthKey, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 
 export type ClientCreditUsage = {
   used: number;
@@ -34,8 +34,9 @@ export async function fetchClientCreditUsage(
   clientId: string,
 ): Promise<ClientCreditUsage> {
   const now = new Date();
-  const monthStart = startOfMonth(now);
-  const monthEnd = endOfMonth(now);
+  const monthKey = istMonthKey(now);
+  const monthStartIso = istMonthStartUtcIso(monthKey);
+  const monthEndIso = istMonthEndUtcIso(monthKey);
 
   const { data: clientRow } = await supabase
     .from("clients")
@@ -51,8 +52,8 @@ export async function fetchClientCreditUsage(
       .from("leads")
       .select("id", { count: "exact", head: true })
       .eq("client_id", clientId)
-      .gte("created_at", monthStart.toISOString())
-      .lte("created_at", monthEnd.toISOString()),
+      .gte("created_at", monthStartIso)
+      .lte("created_at", monthEndIso),
     supabase.from("leads").select("id", { count: "exact", head: true }).eq("client_id", clientId),
   ]);
 

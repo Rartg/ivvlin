@@ -1,8 +1,9 @@
-import { format } from "date-fns";
+import { Suspense } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import LeadCreditsClient from "@/components/dashboard/lead-credits/LeadCreditsClient";
 import { fetchLeadCreditsReport, parseMonthKey } from "@/lib/dashboard/lead-credits-history";
+import { istMonthKey } from "@/lib/site-visits/ist-time";
 
 export default async function LeadCreditsPage({
   searchParams,
@@ -49,7 +50,7 @@ export default async function LeadCreditsPage({
   const resolved = searchParams ? await searchParams : undefined;
   const monthParam = typeof resolved?.month === "string" ? resolved.month : undefined;
   const report = await fetchLeadCreditsReport(supabase, clientId);
-  const initialMonthKey = parseMonthKey(monthParam, format(new Date(), "yyyy-MM"));
+  const initialMonthKey = parseMonthKey(monthParam, istMonthKey(new Date()));
 
   return (
     <>
@@ -63,7 +64,9 @@ export default async function LeadCreditsPage({
             {report.planName}
           </p>
         </div>
-        <LeadCreditsClient report={report} initialMonthKey={initialMonthKey} />
+        <Suspense fallback={<div className="text-[13px] text-[#888]">Loading credits…</div>}>
+          <LeadCreditsClient report={report} initialMonthKey={initialMonthKey} />
+        </Suspense>
       </div>
     </>
   );

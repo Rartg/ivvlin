@@ -41,6 +41,53 @@ export function istMonthKey(isoOrDate: Date | string): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
+/** Human label for an IST month key, e.g. `2026-06` → `June 2026`. */
+export function istMonthLabel(monthKey: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey.trim());
+  if (!m) return monthKey;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const anchor = istWallClockToUtcIso(year, month, 15, 12, 0);
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: SITE_VISIT_TZ,
+    month: "long",
+    year: "numeric",
+  }).format(new Date(anchor));
+}
+
+/** Inclusive IST calendar months from `from` through `to`, oldest first. */
+export function istMonthKeysBetween(from: Date | string, to: Date | string): string[] {
+  const startKey = istMonthKey(from);
+  const endKey = istMonthKey(to);
+  const keys: string[] = [];
+  let [y, m] = startKey.split("-").map(Number);
+  const [ey, em] = endKey.split("-").map(Number);
+  while (y < ey || (y === ey && m <= em)) {
+    keys.push(`${y}-${String(m).padStart(2, "0")}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return keys;
+}
+
+/** UTC ISO for IST month start (00:00 IST on day 1). */
+export function istMonthStartUtcIso(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  return istWallClockToUtcIso(y, m, 1, 0, 0);
+}
+
+/** UTC ISO for last millisecond of an IST calendar month. */
+export function istMonthEndUtcIso(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextStart = new Date(istWallClockToUtcIso(nextY, nextM, 1, 0, 0));
+  return new Date(nextStart.getTime() - 1).toISOString();
+}
+
 export function istWeekday(isoOrDate: Date | string): number {
   const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
   const label = new Intl.DateTimeFormat("en-US", {

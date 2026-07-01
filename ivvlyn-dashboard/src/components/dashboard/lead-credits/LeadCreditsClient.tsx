@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, MessageCircle } from "lucide-react";
 import type { LeadCreditMonth, LeadCreditsReport } from "@/lib/dashboard/lead-credits-history";
 import RelativeTime from "@/components/ui/relative-time";
@@ -26,6 +27,9 @@ function stageLabel(stage: string | null) {
 
 function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    setOpen(defaultOpen);
+  }, [defaultOpen, month.monthKey]);
   const usedPct = pctUsed(month.leadsUsed, month.creditsLimit);
 
   return (
@@ -159,31 +163,88 @@ function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpe
 }
 
 export default function LeadCreditsClient({ report, initialMonthKey }: Props) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const current = useMemo(
     () => report.months.find((m) => m.isCurrentMonth) ?? report.months[0] ?? null,
     [report.months],
   );
 
+  const selectedKey = useMemo(() => {
+    const fromUrl = searchParams.get("month");
+    if (fromUrl && report.months.some((m) => m.monthKey === fromUrl)) return fromUrl;
+    if (initialMonthKey && report.months.some((m) => m.monthKey === initialMonthKey)) {
+      return initialMonthKey;
+    }
+    return current?.monthKey ?? report.months[0]?.monthKey ?? "";
+  }, [searchParams, report.months, initialMonthKey, current?.monthKey]);
+
+  const selected = useMemo(
+    () => report.months.find((m) => m.monthKey === selectedKey) ?? current,
+    [report.months, selectedKey, current],
+  );
+
+  function onMonthChange(monthKey: string) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("month", monthKey);
+    router.push(`/dashboard/lead-credits?${params.toString()}`, { scroll: false });
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#666]">View month</p>
+          <label className="mt-1.5 block">
+            <span className="sr-only">Select billing month</span>
+            <select
+              value={selectedKey}
+              onChange={(e) => onMonthChange(e.target.value)}
+              className="w-full min-w-[200px] rounded-xl border border-white/15 bg-[#141414] px-3 py-2.5 text-[14px] font-medium text-white outline-none ring-violet-500/40 focus:border-violet-400/50 focus:ring-2 sm:w-auto"
+            >
+              {report.months.map((month) => (
+                <option key={month.monthKey} value={month.monthKey}>
+                  {month.monthLabel}
+                  {month.isCurrentMonth ? " (current)" : ""}
+                  {` — ${month.leadsUsed} leads`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {selected ? (
+          <p className="text-[12px] text-[#888]">
+            Showing <span className="font-medium text-[#ccc]">{selected.monthLabel}</span>
+            {selected.isCurrentMonth ? " · current billing month" : " · past month"}
+          </p>
+        ) : null}
+      </div>
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">Lead credits (this month)</p>
+          <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">
+            Lead credits ({selected?.monthLabel ?? "this month"})
+          </p>
           <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">
-            {current?.leadsUsed ?? 0}
+            {selected?.leadsUsed ?? 0}
             <span className="text-[14px] font-normal text-[#888]"> / {report.monthlyLimit}</span>
           </p>
-          <p className="mt-1 text-[11px] text-[#888]">{current?.creditsRemaining ?? report.monthlyLimit} remaining</p>
+          <p className="mt-1 text-[11px] text-[#888]">{selected?.creditsRemaining ?? report.monthlyLimit} remaining</p>
         </div>
         <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.08] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-violet-300/80">Vaani qualified (this month)</p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{current?.qualifiedCount ?? 0}</p>
+          <p className="text-[10px] uppercase tracking-[0.14em] text-violet-300/80">
+            Vaani qualified ({selected?.monthLabel ?? "this month"})
+          </p>
+          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{selected?.qualifiedCount ?? 0}</p>
           <p className="mt-1 text-[11px] text-[#a78bfa]">Score ≥ 50 or progressed by Vaani</p>
         </div>
         <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">Site visits (this month)</p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{current?.siteVisitsFromLeads ?? 0}</p>
-          <p className="mt-1 text-[11px] text-[#888]">From leads captured this month</p>
+          <p className="text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">
+            Site visits ({selected?.monthLabel ?? "this month"})
+          </p>
+          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{selected?.siteVisitsFromLeads ?? 0}</p>
+          <p className="mt-1 text-[11px] text-[#888]">From leads captured in this month</p>
         </div>
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">All-time leads</p>
@@ -216,7 +277,7 @@ export default function LeadCreditsClient({ report, initialMonthKey }: Props) {
           <MonthPanel
             key={month.monthKey}
             month={month}
-            defaultOpen={month.monthKey === (initialMonthKey ?? current?.monthKey)}
+            defaultOpen={month.monthKey === selectedKey}
           />
         ))}
       </div>
