@@ -79,4 +79,39 @@ Latest live verification snapshot:
 - Live verification found no bad Follow-Up references to `Clean Client Config` / `Fetch Client Config 1`.
 - Live Follow-Up send/notify nodes contain `[ivvlyn] followup engine hardening v1`.
 
+## Next Workflow To Patch Later
+
+Workflow 3: `Incoming Reply` / Smart Router
+
+Status:
+
+- Not patched yet.
+- Not deployed.
+- Only mapped and inspected after Follow-Up deployment.
+
+Starting node:
+
+- `Incoming Reply`
+
+Reachable nodes:
+
+- 78 nodes from `Incoming Reply`.
+
+Initial risk findings:
+
+- Several nodes still reference `Clean Client Config`; some are probably safe because `Fetch Client Config 1` is reachable, but this needs node-by-node confirmation.
+- `Stage Calculator` references `Brochure Gate` and `Send Brochure via WhatsApp`, which are outside the Incoming Reply path. It uses `try/catch`, but behavior should be tested.
+- `Outbound Cooldown Guard` references `Dedup Inbound Message`, `Normalize Lead Data`, `Persist Lead - Supabase`, and `Prep Existing Payload`; some are outside this path and need safety review.
+- `Create Site Visit Record` references `Budget Matcher` and `Enrich Lead Brochure URL`; these are outside this path and may affect site-visit scheduling.
+- `Log Outbound Message` references Lead Capture nodes like `Normalize Lead Data`, `Persist Lead - Supabase`, and `Prepare WA Request`; it has fallback logic but should be hardened for this path.
+- `Send Enhanced WA Reply` should be tested for phone normalization and safe auth/provider selection.
+
+Recommended next steps:
+
+- Fetch latest live n8n workflow first.
+- Patch Workflow 3 locally only.
+- Build a real-phone dry-run test around `6265447844` or another known test phone for inbound replies.
+- Test cases: normal customer reply, duplicate inbound message, DND re-engagement, human mode, cold locked lead, site visit booking request, location request, price request, soft acknowledgment, missing phone, and missing token.
+- Only deploy after live-derived JSON tests pass.
+
 For the next deployment cycle, fetch the latest n8n workflow first, patch only the selected workflow path, run its tests, then update n8n through the workflow API.
