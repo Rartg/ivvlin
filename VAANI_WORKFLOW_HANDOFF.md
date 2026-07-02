@@ -29,7 +29,7 @@ Scripts:
 
 ## Workflow 2: Follow-Up Engine
 
-Patched locally only, not deployed live yet:
+Patched locally and deployed live on 2026-07-02:
 
 - WhatsApp send nodes now use `Merge Client Into Lead` for phone ID/token instead of wrong Lead Capture nodes.
 - Removed cross-flow references to `Clean Client Config` and `Fetch Client Config 1` from Follow-Up send/notify nodes.
@@ -70,6 +70,13 @@ Read-only Supabase lookup:
 ## Deployment status
 
 - Lead Capture hardening was deployed live earlier.
-- Follow-Up Engine hardening is committed locally but not deployed live yet.
+- Follow-Up Engine hardening was deployed live after tests passed.
 
-Before live deploy, fetch the latest n8n workflow, apply `patch_followup_engine_hardening.py`, run the tests above, then update n8n through the workflow API.
+Latest live verification snapshot:
+
+- `/tmp/vaani-live-after-followup-hardening.json`
+- Live workflow stayed active with 380 nodes.
+- Live verification found no bad Follow-Up references to `Clean Client Config` / `Fetch Client Config 1`.
+- Live Follow-Up send/notify nodes contain `[ivvlyn] followup engine hardening v1`.
+
+For the next deployment cycle, fetch the latest n8n workflow first, patch only the selected workflow path, run its tests, then update n8n through the workflow API.

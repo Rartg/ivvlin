@@ -145,7 +145,11 @@ def _patch_smart_action_site_visit_guard(workflow: dict[str, Any]) -> None:
     code = parameters.get("jsCode")
     if not isinstance(code, str):
         raise SystemExit("Smart Action Calculator: missing jsCode")
-    if SITE_VISIT_GUARD_MARKER in code:
+    if SITE_VISIT_GUARD_MARKER in code or (
+        "const visitStage = String(item.json.stage || '').toLowerCase();" in code
+        and "site_visit_booked" in code
+        and "site_visit_completed" in code
+    ):
         return
     needle = "  let actionNeeded = 'none';\n  let newStep = step;\n"
     guard = (
