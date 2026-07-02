@@ -157,7 +157,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nfor (const item of $input.all()) {\n  const now = new Date();\n  const lastContact = new Date(item.json.last_contact || item.json.created_at);\n  const hoursSinceLast = (now - lastContact) / (1000 * 60 * 60);\n  \n  // IST is UTC+5:30\n  const currentHourIST = (now.getUTCHours() + 5 + (now.getUTCMinutes() + 30) / 60) % 24;\n  const isBusinessHours = currentHourIST >= 9 && currentHourIST <= 21;\n  \n  const step = Number(item.json.follow_up_step);\n  let score = Number(item.json.score);\n  const oldStatus = item.json.status;\n  \n  let actionNeeded = 'none';\n  let newStep = step;\n  \n  if (step === 1 && hoursSinceLast >= 4 && isBusinessHours) {\n    actionNeeded = 'whatsapp_properties';\n    newStep = 2;\n  } else if (step === 1 && hoursSinceLast >= 4 && !isBusinessHours) {\n    actionNeeded = 'none';\n  } else if (step === 2 && hoursSinceLast >= 24) {\n    actionNeeded = 'sms_urgent';\n    newStep = 3;\n  } else if (step === 3 && hoursSinceLast >= 72) {\n    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n  } else if (step === 4 && hoursSinceLast >= 120) {\n    actionNeeded = 'email_comparison';\n    newStep = 5;\n  } else if (step === 5 && hoursSinceLast >= 192) {\n    actionNeeded = 'whatsapp_breakup';\n    newStep = 6;\n  } else if (step === 6 && hoursSinceLast >= 336) {\n    // 15 days passed — lock this lead permanently\n    // Vaani will NEVER reply to this lead again\n    // Salesperson must handle manually (campaigns, manual messages)\n    actionNeeded = 'move_to_cold';\n    newStep = 7;\n  }\n  \n  // Score decay\n  if (hoursSinceLast > 168) score -= 15;\n  else if (hoursSinceLast > 48) score -= 5;\n  score = Math.max(0, score);\n  \n  let newStatus;\n  if (score >= 70) newStatus = 'hot';\n  else if (score >= 40) newStatus = 'warm';\n  else if (score >= 20) newStatus = 'cold';\n  else newStatus = 'lost';\n  \n  // After 15 days, force status to cold regardless of score\n  if (newStep === 7) newStatus = 'cold';\n  \n  const notifyOwner = (oldStatus === 'hot' && newStatus === 'warm') || \n                      actionNeeded === 'move_to_cold' || \n                      actionNeeded === 'whatsapp_breakup';\n  \n  item.json.action_needed = actionNeeded;\n  item.json.new_score = score;\n  item.json.new_status = newStatus;\n  item.json.new_step = newStep;\n  item.json.old_status = oldStatus;\n  item.json.notify_owner = notifyOwner;\n  // Flag to lock Vaani out permanently after 15 days\n  item.json.set_cold_locked = (newStep === 7);\n}\n\nreturn $input.all();\n"
+        "jsCode": "\nfor (const item of $input.all()) {\n  const now = new Date();\n  const lastContactRaw =\n    item.json.last_contact_at ||\n    item.json.last_contact ||\n    item.json.last_reply_at ||\n    item.json.created_at;\n  const lastContact = new Date(lastContactRaw); // [ivvlyn] followup timing fix\n  const hoursSinceLast = (now - lastContact) / (1000 * 60 * 60);\n  \n  // IST is UTC+5:30\n  const currentHourIST = (now.getUTCHours() + 5 + (now.getUTCMinutes() + 30) / 60) % 24;\n  const isBusinessHours = currentHourIST >= 9 && currentHourIST <= 21;\n  \n  const step = Number(item.json.follow_up_step);\n  let score = Number(item.json.score);\n  const oldStatus = item.json.status;\n  \n  let actionNeeded = 'none';\n  let newStep = step;\n\n  // [ivvlyn] followup site visit guard - visit manager owns booked/completed leads\n  const visitStage = String(item.json.stage || '').toLowerCase();\n  if (visitStage === 'site_visit_booked' || visitStage === 'site_visit_completed') {\n    item.json.action_needed = 'none';\n    item.json.new_score = score;\n    item.json.new_status = oldStatus || item.json.status;\n    item.json.new_step = step;\n    item.json.old_status = oldStatus;\n    item.json.notify_owner = false;\n    item.json.set_cold_locked = false;\n    continue;\n  }\n\n  // [ivvlyn] followup timing fix\n  // [ivvlyn] followup templates ready gate\n  const templatesFlag = String($env.SSP_FOLLOWUP_TEMPLATES_READY || '').trim().toLowerCase();\n  const hasInterakt = !!String($env.INTERAKT_API_KEY || '').trim();\n  const followupTemplatesReady =\n    templatesFlag === 'true' || (templatesFlag !== 'false' && hasInterakt);\n  const paused = item.json.follow_up_paused === true || String(item.json.follow_up_paused).toLowerCase() === 'true';\n  const coldLocked = item.json.cold_locked === true || String(item.json.cold_locked).toLowerCase() === 'true';\n  const dnd = item.json.dnd === true || String(item.json.dnd).toLowerCase() === 'true';\n  const humanMode = String(item.json.mode || '').toLowerCase() === 'human';\n  if (!followupTemplatesReady || paused || coldLocked || dnd || humanMode || step === 0 || step >= 7) {\n    item.json.action_needed = 'none';\n    item.json.new_score = score;\n    item.json.new_status = oldStatus || item.json.status;\n    item.json.new_step = step;\n    item.json.old_status = oldStatus;\n    item.json.notify_owner = false;\n    item.json.set_cold_locked = false;\n    continue;\n  }\n\n  \n  if (step === 1 && hoursSinceLast >= 4 && isBusinessHours) {\n    actionNeeded = 'whatsapp_properties';\n    newStep = 2;\n  } else if (step === 1 && hoursSinceLast >= 4 && !isBusinessHours) {\n    actionNeeded = 'none';\n  } else if (step === 2 && hoursSinceLast >= 24) {\n    actionNeeded = 'whatsapp_urgent'; // [ivvlyn] followup whatsapp only v2 template-params\n    newStep = 3;\n  } else if (step === 3 && hoursSinceLast >= 72) {\n    actionNeeded = 'whatsapp_social_proof';\n    newStep = 4;\n    } else if (step === 4 && hoursSinceLast >= 120) {\n    actionNeeded = 'whatsapp_comparison'; // [ivvlyn] whatsapp comparison instead of email\n    newStep = 5;\n  } else if (step === 5 && hoursSinceLast >= 192) {\n    actionNeeded = 'whatsapp_breakup';\n    newStep = 6;\n  } else if (step === 6 && hoursSinceLast >= 336) {\n    // 15 days passed — lock this lead permanently\n    // Vaani will NEVER reply to this lead again\n    // Salesperson must handle manually (campaigns, manual messages)\n    actionNeeded = 'move_to_cold';\n    newStep = 7;\n  }\n  \n  // Score decay\n  if (hoursSinceLast > 168) score -= 15;\n  else if (hoursSinceLast > 48) score -= 5;\n  score = Math.max(0, score);\n  \n  let newStatus;\n  if (score >= 70) newStatus = 'hot';\n  else if (score >= 40) newStatus = 'warm';\n  else if (score >= 20) newStatus = 'cold';\n  else newStatus = 'lost';\n  \n  // After 15 days, force status to cold regardless of score\n  if (newStep === 7) newStatus = 'cold';\n  \n  const notifyOwner = (oldStatus === 'hot' && newStatus === 'warm') || \n                      actionNeeded === 'move_to_cold' || \n                      actionNeeded === 'whatsapp_breakup';\n  \n  item.json.action_needed = actionNeeded;\n  item.json.new_score = score;\n  item.json.new_status = newStatus;\n  item.json.new_step = newStep;\n  item.json.old_status = oldStatus;\n  item.json.notify_owner = notifyOwner;\n  // Flag to lock Vaani out permanently after 15 days\n  item.json.set_cold_locked = (newStep === 7);\n}\n\nreturn $input.all();\n"
       },
       "id": "4ab89acc-2f73-439a-9092-a7f24d3f5486",
       "name": "Smart Action Calculator",
@@ -206,7 +206,7 @@
                 "conditions": [
                   {
                     "leftValue": "={{ $json.action_needed }}",
-                    "rightValue": "sms_urgent",
+                    "rightValue": "whatsapp_urgent",
                     "operator": {
                       "type": "string",
                       "operation": "equals"
@@ -216,7 +216,7 @@
                 "combinator": "and"
               },
               "renameOutput": true,
-              "outputKey": "sms_urgent"
+              "outputKey": "whatsapp_urgent"
             },
             {
               "conditions": {
@@ -252,7 +252,7 @@
                 "conditions": [
                   {
                     "leftValue": "={{ $json.action_needed }}",
-                    "rightValue": "email_comparison",
+                    "rightValue": "whatsapp_comparison",
                     "operator": {
                       "type": "string",
                       "operation": "equals"
@@ -262,7 +262,7 @@
                 "combinator": "and"
               },
               "renameOutput": true,
-              "outputKey": "email_comparison"
+              "outputKey": "whatsapp_comparison"
             },
             {
               "conditions": {
@@ -375,7 +375,7 @@
             },
             {
               "name": "messages",
-              "value": "={{ (() => { const lead = $('Route By Action').item.json; const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite a WhatsApp property follow-up 130-150 words. Mention 2 specific properties with details. Create urgency. End with weekend site visit offer. Use 4-6 emojis naturally. Sound like a real person, not a bot. Return ONLY the message.`; return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+              "value": "={{ (() => {\nconst lead = $('Route By Action').item.json || {};\nvar rawName = String(lead.name || '').trim();\nvar low = rawName.toLowerCase();\nvar displayName = 'there (omit placeholder names)';\nif (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && low !== 'customer' && low !== 'whatsapp') {\n  var sp = rawName.indexOf(' ');\n  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n}\nvar task = \"Fill template ssp_followup_properties (2 params). params[0]=lead first name or 'there'. params[1]=middle paragraph ONLY (fits after 'Hope you are doing well.'): mention 2 specific matching properties with brief details, light urgency, 50-90 words. No greeting or sign-off.\";\nvar rules = \"\\\\n\\\\nVaani voice rules (mandatory): Vaani is a female advisor \\u2014 use feminine Hindi/Hinglish when she speaks about herself (karti hoon, bheji, karungi, sakti hoon; never karta/bheja/sakta). Greet with the lead's real first name only if provided below and not a placeholder. Never use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead \\u2014 omit the name or say Hi there. When comparing or recommending properties: highlight only strengths and differentiators \\u2014 never list cons, downsides, negatives, drawbacks, or \\u274c/minus points for any project.\\\\n\\\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON \\u2014 no markdown fences, no extra text: {\\\\\\\"params\\\\\\\":[\\\\\\\"value1\\\\\\\",\\\\\\\"value2\\\\\\\", ...]}. Vaani sends an approved WhatsApp template \\u2014 params are variable values ONLY (not the full message). The template already includes the Hi greeting, closing lines, and signature. Never put the lead's name in params[1+] unless that variable is the name field. Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param.\";\nvar prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n  + ' in ' + String(lead.location_preference || '')\n  + '\\nBudget: ' + String(lead.budget || 'flexible')\n  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n  + '\\nScore: ' + String(lead.new_score)\n  + '\\n\\n' + task + rules;\nreturn [{\"role\":\"user\",\"content\":prompt}];\n})() }}"
             }
           ]
         },
@@ -415,7 +415,7 @@
             {
               "id": "id-4",
               "name": "message_summary",
-              "value": "Property recommendations sent",
+              "value": "={{ (() => { try { const t = $('Claude - Properties Message').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
               "type": "string"
             },
             {
@@ -423,6 +423,24 @@
               "name": "automated",
               "value": true,
               "type": "boolean"
+            },
+            {
+              "id": "id-lead_uuid",
+              "name": "lead_uuid",
+              "value": "={{ $('Route By Action').item.json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-client_id",
+              "name": "client_id",
+              "value": "={{ $('Route By Action').item.json.client_id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-message_body",
+              "name": "message_body",
+              "value": "={{ (() => { try { const t = $('Claude - Properties Message').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
+              "type": "string"
             }
           ]
         },
@@ -507,14 +525,14 @@
             },
             {
               "name": "messages",
-              "value": "={{ (() => { const lead = $('Route By Action').item.json; const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite an urgent SMS under 155 characters. Create urgency (limited units/price increase/high demand). Include call-to-action. Return ONLY the message.`; return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+              "value": "={{ (() => {\nconst lead = $('Route By Action').item.json || {};\nvar rawName = String(lead.name || '').trim();\nvar low = rawName.toLowerCase();\nvar displayName = 'there (omit placeholder names)';\nif (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && low !== 'customer' && low !== 'whatsapp') {\n  var sp = rawName.indexOf(' ');\n  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n}\nvar task = \"Fill template ssp_followup_urgent (3 params). params[0]=lead first name or 'there'. params[1]=project display name (e.g. Singapore Marina). params[2]=one urgency sentence (limited units, high demand, or booking window) \\u2014 15-30 words. Never mention price, rate, or rupee amounts.\";\nvar rules = \"\\\\n\\\\nVaani voice rules (mandatory): Vaani is a female advisor \\u2014 use feminine Hindi/Hinglish when she speaks about herself (karti hoon, bheji, karungi, sakti hoon; never karta/bheja/sakta). Greet with the lead's real first name only if provided below and not a placeholder. Never use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead \\u2014 omit the name or say Hi there. When comparing or recommending properties: highlight only strengths and differentiators \\u2014 never list cons, downsides, negatives, drawbacks, or \\u274c/minus points for any project.\\\\n\\\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON \\u2014 no markdown fences, no extra text: {\\\\\\\"params\\\\\\\":[\\\\\\\"value1\\\\\\\",\\\\\\\"value2\\\\\\\", ...]}. Vaani sends an approved WhatsApp template \\u2014 params are variable values ONLY (not the full message). The template already includes the Hi greeting, closing lines, and signature. Never put the lead's name in params[1+] unless that variable is the name field. Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param.\";\nvar prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n  + ' in ' + String(lead.location_preference || '')\n  + '\\nBudget: ' + String(lead.budget || 'flexible')\n  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n  + '\\nScore: ' + String(lead.new_score)\n  + '\\n\\n' + task + rules;\nreturn [{\"role\":\"user\",\"content\":prompt}];\n})() }}"
             }
           ]
         },
         "options": {}
       },
       "id": "2692987e-cdd4-4059-8b3a-557a642917df",
-      "name": "Claude - SMS Urgent",
+      "name": "Claude - WhatsApp Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -525,27 +543,33 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://api.msg91.com/api/v5/sms",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
+            },
             {
               "name": "authkey",
               "value": "={{ $('Route By Action').item.json.msg91_key }}"
             },
             {
-              "name": "content-type",
+              "name": "Content-Type",
               "value": "application/json"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { \"sender\": \"DIVEKAR\", \"route\": \"4\", \"country\": \"91\", \"sms\": [{ \"message\": $json.content[0].text, \"to\": [$('Route By Action').item.json.phone.replace('+', '')]}] } }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ function toDisplayFirstName(raw){var n=String(raw||'').trim().replace(/\\s+/g,' ');if(!n)return'';var low=n.toLowerCase();if(/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low))return'';var first=n.split(/\\s+/)[0]||'';if(/^(test|followup|demo)$/i.test(first))return'';return first;} function fixVaaniHindiFeminine(text){var t=String(text||'');t=t.replace(/\\bsocha aapko touch karta hoon\\b/gi,'socha aapko touch karti hoon');t=t.replace(/\\btouch karta hoon\\b/gi,'touch karti hoon');t=t.replace(/\\bkarwa deta hoon\\b/gi,'karwa deti hoon');t=t.replace(/\\barrange karwa deta\\b/gi,'arrange karwa deti');t=t.replace(/\\bkar sakta hoon\\b/gi,'kar sakti hoon');t=t.replace(/\\bkar dunga\\b/gi,'kar dungi');t=t.replace(/\\bMaine aapke email par([^\\n]+?) bheja hai\\b/gi,'Maine aapke email par$1 bheji hai');t=t.replace(/\\bMaine aapko([^\\n]+?) bheja hai\\b/gi,'Maine aapko$1 bheji hai');return t;} function fixBadNameGreeting(text,rawName){var t=String(text||'').trim();var first=toDisplayFirstName(rawName);if(!first){t=t.replace(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)(followup|follow-up|test|demo|user|lead|customer)\\s*[!,.]?\\s*/i,'$1$2');return fixVaaniHindiFeminine(t);}var m=t.match(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)/i);if(m){var rest=t.slice(m[0].length);for(var i=0;i<3;i++){rest=rest.replace(new RegExp('^'+first+'[!,.\\s]*','i'),'');rest=rest.replace(/^(?:mr|mrs|ms)\\.?\\s*\\S+[!,.\\s]*/i,'');}t=m[1]+(m[2]||' ')+first+'! '+rest.replace(/^\\s+/,'');}else if(t){t='Hi '+first+'! '+t;}return fixVaaniHindiFeminine(t);} function ivvStripLeadingGreeting(text,rawName){var t=String(text||'').trim();if(!t)return t;var first=toDisplayFirstName(rawName);if(first){var esc=first.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');t=t.replace(new RegExp('^((?:hi|hey|hello|hii|namaste)[!,\\.\\\\s]*)+'+esc+'[!,\\.\\\\s]*','i'),'').trim();}t=t.replace(/^((?:hi|hey|hello|hii|namaste)[!,\\.\\s]*)+/i,'').trim();return t;} function ivvPrependVaaniIntro(body,rawName){var b=String(body||'').trim();if(!b)return b;if(/\\bvaani\\b/i.test(b))return b;if(b.length>80&&/\\bvaani\\b/i.test(b))return b;var who=toDisplayFirstName(rawName)||'there';var stripped=ivvStripLeadingGreeting(b,rawName);if(!stripped&&b.length>20)return b;b=stripped||b;var intro='Hi '+who+'! Main Vaani hoon, Sarthak Singapore Group se.';return b?intro+'\\n\\n'+b:intro;} function numberProjectOptions(t){var re=/\\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\\*?/gi;var m=t.match(re)||[];if(m.length<2||/\\n\\s*\\d+\\)/.test(t))return t;var n=0;return t.replace(re,function(x){n+=1;var bare=x.replace(/\\*/g,'');return n+') *'+bare+'*';});} function structureWhatsAppProse(text){var t=String(text||'').trim();if(!t)return t;t=t.replace(/\\\\n/g,'\\n');t=t.replace(/^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\\n]*[!?.])\\s+/i,'$1\\n\\n');t=t.replace(/([.!?])\\s+([\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}])/gu,'$1\\n\\n$2');t=t.replace(/\\b((?:\\d+|two|teen|do)\\s+strong\\s+options?\\s+hain?|options?\\s+hain?|choices?\\s+hain?)\\s+—\\s+/gi,'$1:\\n\\n');t=t.replace(/\\)\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,')\\n\\n');t=t.replace(/\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,'\\n\\n');t=numberProjectOptions(t);t=t.replace(/([.!)])\\s+(Aap\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/([.!)])\\s+(Kya\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/\\s+—\\s+(?=[A-Za-z\\u0900-\\u097F][^?\\n]{3,}\\?)\\s*$/u,'\\n\\n');t=t.replace(/([.!?])\\s+(For\\s+[^,]+,\\s)/i,'$1\\n\\n$2');return t.replace(/[ \\t]+\\n/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();} function polishVaaniMessage(text,rawName){return structureWhatsAppProse(fixBadNameGreeting(String(text||''),rawName));} var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var lead = $('Route By Action').item.json || {}; var msg = polishVaaniMessage(String($json.content && $json.content[0] && $json.content[0].text || '').trim(), lead.name); if (!msg) throw new Error('followup_wa_missing_claude_text'); var rawTo = String(lead.phone || '').trim(); var digits = rawTo.replace(/\\D/g, ''); if (digits.startsWith('9191') && digits.length === 14 && /^[6-9]/.test(digits.slice(4))) digits = '91' + digits.slice(4); if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; if (!digits) throw new Error('followup_wa_missing_phone'); if (useInterakt) {   var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();   if (!cc.startsWith('+')) cc = '+' + cc.replace(/\\D/g, '');   var local = digits;   var ccDigits = cc.replace(/\\D/g, '');   if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);   return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; } var inner = {}; inner.body = msg.substring(0, 4096); var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; return o; })() }}",
+        "options": {},
+        "authentication": "none",
+        "sendQuery": false
       },
       "id": "2aabd144-b49b-44c1-8716-83233772584f",
-      "name": "Send SMS - Urgent",
+      "name": "Send WhatsApp - Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -572,13 +596,13 @@
             {
               "id": "id-3",
               "name": "channel",
-              "value": "sms",
+              "value": "whatsapp",
               "type": "string"
             },
             {
               "id": "id-4",
               "name": "message_summary",
-              "value": "Urgent SMS sent",
+              "value": "={{ (() => { try { const t = $('Claude - WhatsApp Urgent').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
               "type": "string"
             },
             {
@@ -586,13 +610,31 @@
               "name": "automated",
               "value": true,
               "type": "boolean"
+            },
+            {
+              "id": "id-lead_uuid",
+              "name": "lead_uuid",
+              "value": "={{ $('Route By Action').item.json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-client_id",
+              "name": "client_id",
+              "value": "={{ $('Route By Action').item.json.client_id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-message_body",
+              "name": "message_body",
+              "value": "={{ (() => { try { const t = $('Claude - WhatsApp Urgent').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
+              "type": "string"
             }
           ]
         },
         "options": {}
       },
       "id": "bcf07919-a498-4fa1-839c-1777d0e2a00a",
-      "name": "Prepare Log - SMS",
+      "name": "Prepare Log - Urgent",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
@@ -624,7 +666,7 @@
         "options": {}
       },
       "id": "078c7084-48be-4d10-9115-43f003d86edf",
-      "name": "Check Notify Owner - SMS",
+      "name": "Check Notify Owner - Urgent",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
@@ -670,7 +712,7 @@
             },
             {
               "name": "messages",
-              "value": "={{ (() => { const lead = $('Route By Action').item.json; const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite a WhatsApp social proof message 120-140 words. Share a specific success story with client testimonial. Make it relatable and inspiring. Soft call-to-action for private showing. Use 3-5 emojis naturally. Sound like sharing a friend's success story. Return ONLY the message.`; return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+              "value": "={{ (() => {\nconst lead = $('Route By Action').item.json || {};\nvar rawName = String(lead.name || '').trim();\nvar low = rawName.toLowerCase();\nvar displayName = 'there (omit placeholder names)';\nif (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && low !== 'customer' && low !== 'whatsapp') {\n  var sp = rawName.indexOf(' ');\n  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n}\nvar task = \"Fill template ssp_followup_social (2 params). params[0]=lead first name or 'there'. params[1]=one success story paragraph with relatable client testimonial \\u2014 40-80 words. No greeting or sign-off.\";\nvar rules = \"\\\\n\\\\nVaani voice rules (mandatory): Vaani is a female advisor \\u2014 use feminine Hindi/Hinglish when she speaks about herself (karti hoon, bheji, karungi, sakti hoon; never karta/bheja/sakta). Greet with the lead's real first name only if provided below and not a placeholder. Never use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead \\u2014 omit the name or say Hi there. When comparing or recommending properties: highlight only strengths and differentiators \\u2014 never list cons, downsides, negatives, drawbacks, or \\u274c/minus points for any project.\\\\n\\\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON \\u2014 no markdown fences, no extra text: {\\\\\\\"params\\\\\\\":[\\\\\\\"value1\\\\\\\",\\\\\\\"value2\\\\\\\", ...]}. Vaani sends an approved WhatsApp template \\u2014 params are variable values ONLY (not the full message). The template already includes the Hi greeting, closing lines, and signature. Never put the lead's name in params[1+] unless that variable is the name field. Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param.\";\nvar prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n  + ' in ' + String(lead.location_preference || '')\n  + '\\nBudget: ' + String(lead.budget || 'flexible')\n  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n  + '\\nScore: ' + String(lead.new_score)\n  + '\\n\\n' + task + rules;\nreturn [{\"role\":\"user\",\"content\":prompt}];\n})() }}"
             }
           ]
         },
@@ -710,7 +752,7 @@
             {
               "id": "id-4",
               "name": "message_summary",
-              "value": "Social proof story sent",
+              "value": "={{ (() => { try { const t = $('Claude - Social Proof').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
               "type": "string"
             },
             {
@@ -718,6 +760,24 @@
               "name": "automated",
               "value": true,
               "type": "boolean"
+            },
+            {
+              "id": "id-lead_uuid",
+              "name": "lead_uuid",
+              "value": "={{ $('Route By Action').item.json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-client_id",
+              "name": "client_id",
+              "value": "={{ $('Route By Action').item.json.client_id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-message_body",
+              "name": "message_body",
+              "value": "={{ (() => { try { const t = $('Claude - Social Proof').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
+              "type": "string"
             }
           ]
         },
@@ -806,7 +866,8 @@
             }
           ]
         },
-        "options": {}
+        "options": {},
+        "jsonBody": "={{ JSON.stringify((() => {\nconst lead = $('Route By Action').item.json || {};\nvar rawName = String(lead.name || '').trim();\nvar low = rawName.toLowerCase();\nvar displayName = 'there (omit placeholder names)';\nif (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && low !== 'customer' && low !== 'whatsapp') {\n  var sp = rawName.indexOf(' ');\n  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n}\nvar rules = \"\\\\n\\\\nVaani voice rules (mandatory): Vaani is a female advisor \\u2014 use feminine Hindi/Hinglish when she speaks about herself (karti hoon, bheji, karungi, sakti hoon; never karta/bheja/sakta). Greet with the lead's real first name only if provided below and not a placeholder. Never use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead \\u2014 omit the name or say Hi there. When comparing or recommending properties: highlight only strengths and differentiators \\u2014 never list cons, downsides, negatives, drawbacks, or \\u274c/minus points for any project.\\\\n\\\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON \\u2014 no markdown fences, no extra text: {\\\\\\\"params\\\\\\\":[\\\\\\\"value1\\\\\\\",\\\\\\\"value2\\\\\\\", ...]}. Vaani sends an approved WhatsApp template \\u2014 params are variable values ONLY (not the full message). The template already includes the Hi greeting, closing lines, and signature. Never put the lead's name in params[1+] unless that variable is the name field. Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param.\";\nvar task = 'Fill template ssp_followup_comparison (2 params). params[0]=lead first name or there. params[1]=WhatsApp 3-property comparison body ONLY (template supplies Hi and closing): for each property include name, location, BHK/size, 3-4 positive highlights (unique per project), lifestyle and investment appeal. No cons or negatives. Never mention price, rate, rupee amounts, lakh, crore, or per sq ft numbers. WhatsApp-friendly short lines, *bold* property names. 280-380 words. End with CTA to reply for site visit or call.';\nvar prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n  + ' in ' + String(lead.location_preference || '')\n  + '\\nBudget: ' + String(lead.budget || 'flexible')\n  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n  + '\\nScore: ' + String(lead.new_score)\n  + '\\n\\n' + task + rules;\nreturn {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 900,\n  system: String(lead.system_prompt || ''),\n  messages: [{ role: 'user', content: prompt }],\n};\n})()) }}"
       },
       "id": "c01493c1-85c4-466d-9720-04a970897741",
       "name": "Claude - Email Comparison",
@@ -815,7 +876,8 @@
       "position": [
         672,
         4336
-      ]
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -898,7 +960,7 @@
             {
               "id": "id-4",
               "name": "message_summary",
-              "value": "Property comparison email sent",
+              "value": "3-property comparison sent on WhatsApp",
               "type": "string"
             },
             {
@@ -990,7 +1052,7 @@
             },
             {
               "name": "messages",
-              "value": "={{ (() => { const lead = $('Route By Action').item.json; const prompt = `FOLLOW-UP CONTEXT:\\nLead: ${lead.name}\\nInterest: ${lead.bhk_preference || 'property'} in ${lead.location_preference || ''}\\nBudget: ${lead.budget || 'flexible'}\\nFollow-up step: ${lead.follow_up_step}\\nScore: ${lead.new_score}\\n\\nWrite a warm goodbye message under 80 words. Tone: Understanding friend, zero pressure. We understand they might be busy, no hard feelings, we're here whenever ready. Include 2-3 emojis. Sound human and caring, NOT salesy. Return ONLY the message.`; return [{\\\"role\\\":\\\"user\\\",\\\"content\\\":prompt}]; })() }}"
+              "value": "={{ (() => {\nconst lead = $('Route By Action').item.json || {};\nvar rawName = String(lead.name || '').trim();\nvar low = rawName.toLowerCase();\nvar displayName = 'there (omit placeholder names)';\nif (rawName && low !== 'test' && low !== 'followup' && low !== 'follow-up' && low !== 'whatsapp lead' && low !== 'unknown' && low !== 'lead' && low !== 'demo' && low !== 'customer' && low !== 'whatsapp') {\n  var sp = rawName.indexOf(' ');\n  displayName = sp > 0 ? rawName.slice(0, sp) : rawName;\n}\nvar task = \"Fill template ssp_followup_breakup (3 params). params[0]=lead first name or 'there'. params[1]=one warm understanding sentence (zero pressure, they may be busy). params[2]=project or area name to explore later. No greeting or sign-off.\";\nvar rules = \"\\\\n\\\\nVaani voice rules (mandatory): Vaani is a female advisor \\u2014 use feminine Hindi/Hinglish when she speaks about herself (karti hoon, bheji, karungi, sakti hoon; never karta/bheja/sakta). Greet with the lead's real first name only if provided below and not a placeholder. Never use Mr./Mrs./Ms. Never greet with placeholder names like Followup, Test, or WhatsApp Lead \\u2014 omit the name or say Hi there. When comparing or recommending properties: highlight only strengths and differentiators \\u2014 never list cons, downsides, negatives, drawbacks, or \\u274c/minus points for any project.\\\\n\\\\nOUTPUT FORMAT (mandatory): Return ONLY valid JSON \\u2014 no markdown fences, no extra text: {\\\\\\\"params\\\\\\\":[\\\\\\\"value1\\\\\\\",\\\\\\\"value2\\\\\\\", ...]}. Vaani sends an approved WhatsApp template \\u2014 params are variable values ONLY (not the full message). The template already includes the Hi greeting, closing lines, and signature. Never put the lead's name in params[1+] unless that variable is the name field. Never include price, rate, rupee amounts, lakh/crore figures, or per sq ft numbers in any param.\";\nvar prompt = 'FOLLOW-UP CONTEXT:\\nLead first name: ' + displayName\n  + '\\nInterest: ' + String(lead.bhk_preference || 'property')\n  + ' in ' + String(lead.location_preference || '')\n  + '\\nBudget: ' + String(lead.budget || 'flexible')\n  + '\\nFollow-up step: ' + String(lead.follow_up_step)\n  + '\\nScore: ' + String(lead.new_score)\n  + '\\n\\n' + task + rules;\nreturn [{\"role\":\"user\",\"content\":prompt}];\n})() }}"
             }
           ]
         },
@@ -1030,7 +1092,7 @@
             {
               "id": "id-4",
               "name": "message_summary",
-              "value": "Final breakup message sent",
+              "value": "={{ (() => { try { const t = $('Claude - Breakup Message').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
               "type": "string"
             },
             {
@@ -1038,6 +1100,24 @@
               "name": "automated",
               "value": true,
               "type": "boolean"
+            },
+            {
+              "id": "id-lead_uuid",
+              "name": "lead_uuid",
+              "value": "={{ $('Route By Action').item.json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-client_id",
+              "name": "client_id",
+              "value": "={{ $('Route By Action').item.json.client_id }}",
+              "type": "string"
+            },
+            {
+              "id": "id-message_body",
+              "name": "message_body",
+              "value": "={{ (() => { try { const t = $('Claude - Breakup Message').item.json.content; return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); } catch (e) { return ''; } })() }}",
+              "type": "string"
             }
           ]
         },
@@ -1617,7 +1697,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const raw = item.json.body || item.json;\n\n  const channel =\n    raw.channel ||\n    item.json.channel ||\n    'whatsapp';\n\n  const instaPsid =\n    raw.instagram_psid ||\n    item.json.instagram_psid ||\n    '';\n\n  const fbPsid =\n    raw.facebook_psid ||\n    item.json.facebook_psid ||\n    '';\n\n  const clientId =\n    raw.client_id ||\n    item.json.client_id ||\n    '';\n\n  let phone =\n    raw.phone ||\n    raw.senderId ||\n    raw.messages?.[0]?.from ||\n    item.json.phone ||\n    item.json.senderId ||\n    '';\n\n  phone = String(phone)\n    .replace(/^whatsapp:/i, '')\n    .replace(/\\D/g, '');\n\n  if (phone.length === 10) {\n    phone = '91' + phone;\n  }\n\n  const profileName =\n    raw.extra?.name ||\n    raw.profile_name ||\n    raw.name ||\n    item.json.profile_name ||\n    '';\n\n  results.push({\n    json: {\n      ...item.json,\n      body: raw,\n      channel,\n      instagram_psid: instaPsid,\n      facebook_psid: fbPsid,\n      client_id: clientId,\n      clean_phone: phone,\n      phone,\n      senderId: raw.senderId || item.json.senderId || '',\n      profile_name: profileName,\n    },\n  });\n}\n\nreturn results;\n"
+        "jsCode": "const items = $input.all();\nconst results = [];\n\nfunction normalizePhone(raw) {\n  let cleaned = String(raw || '')\n    .replace(/^whatsapp:/i, '')\n    .replace(/[\\s\\-\\(\\)\\[\\]]/g, '')\n    .trim();\n  let digits = cleaned.replace(/\\D/g, '');\n  if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits;\n  while (digits.startsWith('0') && digits.length > 10) digits = digits.replace(/^0+/, '');\n  const display = digits ? '+' + digits : '';\n  return { digits, display };\n}\n\nfor (const item of items) {\n  const raw = item.json.body || item.json;\n\n  const channel =\n    raw.channel ||\n    item.json.channel ||\n    'whatsapp';\n\n  const instaPsid =\n    raw.instagram_psid ||\n    item.json.instagram_psid ||\n    '';\n\n  const fbPsid =\n    raw.facebook_psid ||\n    item.json.facebook_psid ||\n    '';\n\n  const clientId =\n    raw.client_id ||\n    item.json.client_id ||\n    '';\n\n  const normalized = normalizePhone(\n    raw.phone ||\n    raw.senderId ||\n    raw.messages?.[0]?.from ||\n    item.json.phone ||\n    item.json.senderId ||\n    ''\n  );\n\n  const profileName =\n    raw.extra?.name ||\n    raw.profile_name ||\n    raw.name ||\n    item.json.profile_name ||\n    '';\n\n  results.push({\n    json: {\n      ...item.json,\n      body: raw,\n      channel,\n      instagram_psid: instaPsid,\n      facebook_psid: fbPsid,\n      client_id: clientId,\n      clean_phone: normalized.display,\n      phone: normalized.digits,\n      phone_digits: normalized.digits,\n      phone_display: normalized.display,\n      senderId: raw.senderId || item.json.senderId || '',\n      profile_name: profileName,\n    },\n  });\n}\n\nreturn results;\n"
       },
       "id": "c00f1550-154a-487a-b5e2-ff5779d26cc2",
       "name": "Normalize Phone",
@@ -2043,11 +2123,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -2072,11 +2152,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2090,7 +2170,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({\n  lead_id: $json.lead_id,\n  name: (($json.name || \"Unknown\") + \"\").trim(),\n  phone: (($json.phone || \"\") + \"\").replace(/\\D/g, \"\").trim(),\n  email: (($json.email || \"\") + \"\").trim(),\n  primary_source: (($json.primary_source || $json.source || \"whatsapp_inbound\") + \"\").trim(),\n  message: (($json.message || \"\") + \"\").trim(),\n  budget: $json.budget,\n  bhk_preference: $json.bhk_preference,\n  location_preference: $json.location_preference,\n  status: $json.status,\n  score: $json.score,\n  stage: $json.stage,\n  follow_up_step: $json.follow_up_step,\n  preferred_lang: $json.preferred_lang,\n  mode: $json.mode,\n  dnd: false,\n  follow_up_paused: false,\n  assigned_to: $json.assigned_to,\n  created_at: $json.created_at,\n  instagram_psid: (($json.instagram_psid || \"\") + \"\").trim(),\n  facebook_psid: (($json.facebook_psid || \"\") + \"\").trim(),\n  preferred_channel: (($json.preferred_channel || \"whatsapp\") + \"\").trim(),\n  client_id: (($json.client_id || \"1afe3351-fcc2-4aec-ba14-3b02666cddbb\") + \"\").trim(),\n  channel: (($json.channel || \"whatsapp\") + \"\").trim()\n}) }}\n",
+        "jsonBody": "={{ JSON.stringify({\n  lead_id: $json.lead_id,\n  name: (($json.name || \"Unknown\") + \"\").trim(),\n  phone: (($json.phone || $json.phone_display || \"\") + \"\").trim(),\n  email: (($json.email || \"\") + \"\").trim(),\n  primary_source: (($json.primary_source || $json.source || \"whatsapp_inbound\") + \"\").trim(),\n  message: (($json.message || \"\") + \"\").trim(),\n  budget: $json.budget,\n  bhk_preference: $json.bhk_preference,\n  location_preference: $json.location_preference,\n  status: $json.status,\n  score: $json.score,\n  stage: $json.stage,\n  follow_up_step: $json.follow_up_step,\n  preferred_lang: $json.preferred_lang,\n  mode: $json.mode,\n  dnd: false,\n  follow_up_paused: false,\n  assigned_to: $json.assigned_to,\n  created_at: $json.created_at,\n  last_contact_at: $now.toISO(), // [ivvlyn] followup timing fix\n  instagram_psid: (($json.instagram_psid || \"\") + \"\").trim(),\n  facebook_psid: (($json.facebook_psid || \"\") + \"\").trim(),\n  preferred_channel: (($json.preferred_channel || \"whatsapp\") + \"\").trim(),\n  client_id: (($json.client_id || \"1afe3351-fcc2-4aec-ba14-3b02666cddbb\") + \"\").trim(),\n  channel: (($json.channel || \"whatsapp\") + \"\").trim()\n}) }}\n",
         "options": {}
       },
       "id": "8e0fe169-97b8-4ba0-b498-9a7d8d62b04f",
@@ -2105,17 +2185,17 @@
     {
       "parameters": {
         "method": "PATCH",
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?phone=eq.{{ $('Build Dedup Filter').item.json.clean_phone }}",
+        "url": "={{ (() => {\n  const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  const dedup = $('Dedup Logic').item.json || {};\n  const leadId = String(dedup.existing_lead_id || '').trim();\n  if (leadId) return base + '/rest/v1/leads?lead_id=eq.' + encodeURIComponent(leadId);\n  const filter = String($('Build Dedup Filter').item.json.dedup_filter || '').trim();\n  if (filter) return base + '/rest/v1/leads?' + filter;\n  throw new Error('duplicate_update_missing_filter');\n})() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2153,13 +2233,13 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://graph.facebook.com/v18.0/1124732580715083/messages",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "Authorization",
-              "value": "Bearer EAAR531NWoW8BRLqcW3PlZA0D1kvcEVzPwnAm6EuPgWQ7Ogon53Mf1OMXZBTbnvLAnZA6bJtjas5eArguDxZAAuTQhZCUt90A533mFO1fdsmfRk125fGqEUW0sirkWlZCb8Pn1U5HSZCXwDZAfaMcyRdZBqHiLPniKHSuqv8g6iPHMnzyDnAcJ5HLJLzJerkvDFvsFGO0ZBAse6l8TRxY0gAM7eeid84cHw5UpQifL2QYFqZCOXSvhdvbyrCS035gqLvT5kBLZCi7MpoJC4eQbZBcSfZC4KByJIwnZCqNIaZCWAZDZD"
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
             },
             {
               "name": "Content-Type",
@@ -2169,8 +2249,9 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"916265447844\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"❄️ COLD LEAD — 15 Days Cycle Complete\\n\\nClient: Sarthak Singapore Group\\nLead: \" + $('Route By Action').item.json.name + \"\\nPhone: \" + $('Route By Action').item.json.phone + \"\\nScore: \" + $('Route By Action').item.json.new_score + \"\\nBudget: \" + ($('Route By Action').item.json.budget || 'N/A') + \"\\nSource: \" + ($('Route By Action').item.json.source || 'N/A') + \"\\n\\n🔒 Vaani has been locked out. You must now:\\n• Send campaigns manually via old number\\n• Reply manually if they message\\n• Vaani will NOT respond to this lead\"\n  }\n} }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nfunction salesTo(){ var lead = {}; try { lead = $('Merge Client Into Lead').item.json || {}; } catch(e) {} var t = String(lead.primary_salesperson_phone || lead.salesperson || lead.salesperson_phone || '').replace(/\\D/g, ''); if (t.startsWith('9191') && t.length === 14 && /^[6-9]/.test(t.slice(4))) t = '91' + t.slice(4); if (t.length === 10 && /^[6-9]/.test(t)) t = '91' + t; return t; } var lead = {}; try { lead = $('Route By Action').item.json || {}; } catch(e) {} var body = 'COLD LEAD - 15 day cycle complete\\n\\nClient: Sarthak Singapore Group\\nLead: ' + String(lead.name || '') + '\\nPhone: ' + String(lead.phone || '') + '\\nScore: ' + String(lead.new_score || '') + '\\nBudget: ' + String(lead.budget || 'N/A') + '\\nSource: ' + String(lead.source || 'N/A') + '\\n\\nVaani has been locked out. Salesperson must handle this lead manually.'; var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var to = salesTo(); if (!to) throw new Error('notify_missing_sales_phone'); if (useInterakt) { var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); var ccDigits = ccNorm.replace(/\\D/g, ''); var local = to; if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); return JSON.stringify({ countryCode: ccNorm, phoneNumber: local, type: 'Text', data: { message: String(body || '').substring(0, 4096) } }); } return JSON.stringify({ messaging_product: 'whatsapp', to: to, type: 'text', text: { body: String(body || '').substring(0, 4096) } }); })() }}",
+        "options": {},
+        "authentication": "none"
       },
       "id": "bf297a98-618d-48df-9cd8-5f24b4e995f5",
       "name": "Notify Salesperson - Cold Lead",
@@ -2231,11 +2312,11 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": \"916265447844\", \"type\": \"text\", \"text\": {\"body\": \"🔔 \" + $('Route By Action').item.json.name + \" | Score: \" + $('Route By Action').item.json.new_score + \" | Urgent SMS sent.\"}} }}",
+        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": \"916265447844\", \"type\": \"text\", \"text\": {\"body\": \"🔔 \" + $('Route By Action').item.json.name + \" | Score: \" + $('Route By Action').item.json.new_score + \" | Urgent WhatsApp sent.\"}} }}",
         "options": {}
       },
       "id": "90f62949-6c59-458f-be9e-070a52c57737",
-      "name": "Notify Salesperson - SMS",
+      "name": "Notify Salesperson - Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -2277,13 +2358,13 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://graph.facebook.com/v18.0/1124732580715083/messages",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "Authorization",
-              "value": "Bearer EAAR531NWoW8BRLqcW3PlZA0D1kvcEVzPwnAm6EuPgWQ7Ogon53Mf1OMXZBTbnvLAnZA6bJtjas5eArguDxZAAuTQhZCUt90A533mFO1fdsmfRk125fGqEUW0sirkWlZCb8Pn1U5HSZCXwDZAfaMcyRdZBqHiLPniKHSuqv8g6iPHMnzyDnAcJ5HLJLzJerkvDFvsFGO0ZBAse6l8TRxY0gAM7eeid84cHw5UpQifL2QYFqZCOXSvhdvbyrCS035gqLvT5kBLZCi7MpoJC4eQbZBcSfZC4KByJIwnZCqNIaZCWAZDZD"
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
             },
             {
               "name": "Content-Type",
@@ -2293,8 +2374,9 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": \"916265447844\", \"type\": \"text\", \"text\": {\"body\": \"📧 Comparison email sent to \" + $('Route By Action').item.json.name + \" | Score: \" + $('Route By Action').item.json.new_score}} }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nfunction salesTo(){ var lead = {}; try { lead = $('Merge Client Into Lead').item.json || {}; } catch(e) {} var t = String(lead.primary_salesperson_phone || lead.salesperson || lead.salesperson_phone || '').replace(/\\D/g, ''); if (t.startsWith('9191') && t.length === 14 && /^[6-9]/.test(t.slice(4))) t = '91' + t.slice(4); if (t.length === 10 && /^[6-9]/.test(t)) t = '91' + t; return t; } var lead = {}; try { lead = $('Route By Action').item.json || {}; } catch(e) {} var body = 'Comparison message sent to ' + String(lead.name || 'lead') + ' | Score: ' + String(lead.new_score || ''); var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var to = salesTo(); if (!to) throw new Error('notify_missing_sales_phone'); if (useInterakt) { var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); var ccDigits = ccNorm.replace(/\\D/g, ''); var local = to; if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); return JSON.stringify({ countryCode: ccNorm, phoneNumber: local, type: 'Text', data: { message: String(body || '').substring(0, 4096) } }); } return JSON.stringify({ messaging_product: 'whatsapp', to: to, type: 'text', text: { body: String(body || '').substring(0, 4096) } }); })() }}",
+        "options": {},
+        "authentication": "none"
       },
       "id": "6726061a-1be1-480e-b158-1aa935a6a2f6",
       "name": "Notify Salesperson - Email",
@@ -2594,11 +2676,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2608,7 +2690,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": $('Prepare Log - Properties').item.json.lead_id,\n  \"type\": \"whatsapp_properties\",\n  \"channel\": \"whatsapp\",\n  \"direction\": \"outbound\",\n  \"content\": $('Prepare Log - Properties').item.json.message_summary || '',\n  \"is_automated\": $('Prepare Log - Properties').item.json.automated !== false,\n  \"status\": \"sent\"\n} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Prepare Log - Properties').item.json.lead_id, \"client_id\": $('Prepare Log - Properties').item.json.client_id || null, \"type\": \"whatsapp_properties\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": $('Prepare Log - Properties').item.json.message_body || $('Prepare Log - Properties').item.json.message_summary || \"\", \"is_automated\": $('Prepare Log - Properties').item.json.automated !== false, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "ac93f8b5-6e59-41d5-aaf0-f3968f8555cb",
@@ -2629,11 +2711,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2643,11 +2725,11 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": $('Prepare Log - SMS').item.json.lead_id,\n  \"type\": \"sms_urgent\",\n  \"channel\": \"sms\",\n  \"direction\": \"outbound\",\n  \"content\": $('Prepare Log - SMS').item.json.message_summary || '',\n  \"is_automated\": $('Prepare Log - SMS').item.json.automated !== false,\n  \"status\": \"sent\"\n} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Prepare Log - Urgent').item.json.lead_id, \"client_id\": $('Prepare Log - Urgent').item.json.client_id || null, \"type\": \"whatsapp_urgent\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": $('Prepare Log - Urgent').item.json.message_body || $('Prepare Log - Urgent').item.json.message_summary || \"\", \"is_automated\": $('Prepare Log - Urgent').item.json.automated !== false, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "00fe4d6f-c956-40f5-91f3-582e1a15cfa9",
-      "name": "Log to Supabase - SMS",
+      "name": "Log to Supabase - Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -2664,11 +2746,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2678,7 +2760,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": $('Prepare Log - Social Proof').item.json.lead_id,\n  \"type\": \"whatsapp_social_proof\",\n  \"channel\": \"whatsapp\",\n  \"direction\": \"outbound\",\n  \"content\": $('Prepare Log - Social Proof').item.json.message_summary || '',\n  \"is_automated\": $('Prepare Log - Social Proof').item.json.automated !== false,\n  \"status\": \"sent\"\n} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Prepare Log - Social Proof').item.json.lead_id, \"client_id\": $('Prepare Log - Social Proof').item.json.client_id || null, \"type\": \"whatsapp_social_proof\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": $('Prepare Log - Social Proof').item.json.message_body || $('Prepare Log - Social Proof').item.json.message_summary || \"\", \"is_automated\": $('Prepare Log - Social Proof').item.json.automated !== false, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "744db12c-0662-4978-9234-1309114cacbe",
@@ -2699,11 +2781,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2734,11 +2816,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2748,7 +2830,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": $('Prepare Log - Breakup').item.json.lead_id,\n  \"type\": \"whatsapp_breakup\",\n  \"channel\": \"whatsapp\",\n  \"direction\": \"outbound\",\n  \"content\": $('Prepare Log - Breakup').item.json.message_summary || '',\n  \"is_automated\": $('Prepare Log - Breakup').item.json.automated !== false,\n  \"status\": \"sent\"\n} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Prepare Log - Breakup').item.json.lead_id, \"client_id\": $('Prepare Log - Breakup').item.json.client_id || null, \"type\": \"whatsapp_breakup\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": $('Prepare Log - Breakup').item.json.message_body || $('Prepare Log - Breakup').item.json.message_summary || \"\", \"is_automated\": $('Prepare Log - Breakup').item.json.automated !== false, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "87c0e564-6e9b-48b9-a286-7991c880e96c",
@@ -2769,11 +2851,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2783,7 +2865,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": $('Route By Visit Action').item.json.lead_id,\n  \"type\": \"reminder_24hr\",\n  \"channel\": \"whatsapp\",\n  \"direction\": \"outbound\",\n  \"content\": \"24hr visit reminder sent\",\n  \"is_automated\": true,\n  \"status\": \"sent\"\n} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Route By Visit Action').item.json.lead_id, \"client_id\": $('Route By Visit Action').item.json.client_id || null, \"type\": \"reminder_24hr\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": \"24hr visit reminder sent\", \"is_automated\": true, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "76cd0c9e-b808-4337-a42c-cdfbce88605c",
@@ -2813,7 +2895,7 @@
     },
     {
       "parameters": {
-        "content": "🔵 WORKFLOW 2: Smart Follow-Up Engine\n\nTRIGGER: Every 1 Hour (24/7)\nReads all active leads → Safety check (DND, human mode, business hours) → 6-step follow-up:\nStep 1: WhatsApp property recommendations (4hrs)\nStep 2: SMS urgency angle (24hrs)\nStep 3: WhatsApp social proof (3 days)\nStep 4: Email comparison (5 days)\nStep 5: WhatsApp breakup (8 days)\nStep 6: Move to cold (14 days)\nAI generates unique message each time. Salesperson notified at critical stages.",
+        "content": "🔵 WORKFLOW 2: Smart Follow-Up Engine\n\n[ivvlyn] followup whatsapp only v2 template-params\n[ivvlyn] whatsapp comparison instead of email\nTRIGGER: Every 1 Hour (24/7)\nChannels: WhatsApp only\nStep 1: WhatsApp property recommendations (4hrs)\nStep 2: WhatsApp urgency (24hrs)\nStep 3: WhatsApp social proof (3 days)\nStep 4: WhatsApp 3-property comparison (5 days)\nStep 5: WhatsApp breakup (8 days)\nStep 6: Move to cold (14 days)\nAI generates unique message each time. Salesperson notified at critical stages.",
         "height": 350,
         "width": 500,
         "color": 3
@@ -2861,17 +2943,17 @@
     },
     {
       "parameters": {
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?select=*",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?select=*&client_id=eq.{{ encodeURIComponent(String($env.SSP_CLIENT_ID || '370d4053-be24-4368-8f8b-68d8d9da4b03')) }}&follow_up_step=gte.1&follow_up_step=lte.6&cold_locked=eq.false&follow_up_paused=eq.false&dnd=eq.false&status=not.in.(closed,lost)&mode=neq.human",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -2895,11 +2977,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2934,11 +3016,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -2956,7 +3038,7 @@
         "options": {}
       },
       "id": "127de617-9619-4276-a1b7-bcb59b8442ce",
-      "name": "Update Lead - SMS",
+      "name": "Update Lead - Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -2973,11 +3055,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -3012,11 +3094,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -3051,11 +3133,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -3090,11 +3172,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -3128,11 +3210,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3155,11 +3237,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3182,11 +3264,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3209,11 +3291,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3332,11 +3414,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3360,11 +3442,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3426,11 +3508,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -3713,7 +3795,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const n = $('Normalize Phone').first().json;\nconst ch = n.channel || 'whatsapp';\nlet filter = '';\n\nif (ch.startsWith('instagram') && n.instagram_psid) {\n  filter = `instagram_psid=eq.${n.instagram_psid}`;\n} else if (ch.startsWith('facebook') && n.facebook_psid) {\n  filter = `facebook_psid=eq.${n.facebook_psid}`;\n} else if (n.clean_phone) {\n  filter = `phone=eq.${n.clean_phone}`;\n} else {\n  filter = '';\n}\n\nreturn [\n  {\n    json: {\n      ...n,\n      dedup_filter: filter,\n    },\n  },\n];\n"
+        "jsCode": "const n = $('Normalize Phone').first().json;\nconst ch = n.channel || 'whatsapp';\nconst enc = (x) => encodeURIComponent(String(x));\nlet filter = '';\n\nfunction phoneVariants(raw) {\n  let d = String(raw || '').replace(/\\D/g, '');\n  if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;\n  while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');\n  const variants = new Set();\n  if (d) {\n    variants.add(d);\n    variants.add('+' + d);\n    if (d.startsWith('91') && d.length > 10) variants.add(d.slice(2));\n  }\n  const rawTrim = String(raw || '').trim();\n  if (rawTrim) variants.add(rawTrim);\n  return [...variants].filter(Boolean);\n}\n\nif (ch.startsWith('instagram') && n.instagram_psid) {\n  filter = 'instagram_psid=eq.' + enc(n.instagram_psid);\n} else if (ch.startsWith('facebook') && n.facebook_psid) {\n  filter = 'facebook_psid=eq.' + enc(n.facebook_psid);\n} else {\n  const variants = phoneVariants(n.clean_phone || n.phone || n.phone_digits);\n  if (variants.length) {\n    const orExpr = variants.map((v) => 'phone.eq.' + enc(v)).join(',');\n    filter = n.client_id\n      ? 'and=(or(' + orExpr + '),client_id.eq.' + enc(n.client_id) + ')'\n      : 'or=(' + orExpr + ')';\n  }\n}\n\nreturn [\n  {\n    json: {\n      ...n,\n      dedup_filter: filter,\n    },\n  },\n];\n"
       },
       "id": "c80b1ee9-3275-4a37-9294-b431b6ec3281",
       "name": "Build Dedup Filter",
@@ -3732,11 +3814,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -3975,11 +4057,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4079,11 +4161,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -4101,7 +4183,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const lead=$input.first().json;\nconst calc=$('Smart Action Calculator')\n  .item.json;\nconst client=$('Fetch Client Config 2')\n  .first().json[0]||{};\nreturn [{json:{\n  ...calc,\n  client:client,\n  wa_enabled:client.whatsapp_enabled||false,\n  sms_enabled:client.sms_enabled||false,\n  ig_enabled:client.instagram_enabled||false,\n  fb_enabled:client.facebook_enabled||false,\n  msg91_key:client.msg91_auth_key||'',\n  wa_phone_id:client.whatsapp_phone_id||'',\n  wa_token:client.whatsapp_access_token||'',\n  salesperson:client.salesperson_phone||'',\n  system_prompt:client.system_prompt||''\n}}];"
+        "jsCode": "// [ivvlyn] merge client config fix v3-all-items\nconst calcItems = $('Smart Action Calculator').all();\nif (!calcItems.length) return [];\nconst raw = $('Fetch Client Config 2').first().json || {};\nconst client = Array.isArray(raw) ? (raw[0] || {}) : raw;\nconst interaktKey = String($env.INTERAKT_API_KEY || '').trim();\nreturn calcItems.map((item) => {\n  const calc = item.json || {};\n  return { json: {\n    ...calc,\n    client,\n    wa_enabled: !!(client.whatsapp_enabled || interaktKey),\n    sms_enabled: client.sms_enabled || false,\n    ig_enabled: client.instagram_enabled || false,\n    fb_enabled: client.facebook_enabled || false,\n    msg91_key: client.msg91_auth_key || '',\n    wa_phone_id: client.whatsapp_phone_id || String($env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(),\n    wa_token: client.whatsapp_access_token || String($env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(),\n    salesperson: calc.primary_salesperson_phone || '',\n    primary_salesperson_name: calc.primary_salesperson_name || '',\n    primary_salesperson_phone: calc.primary_salesperson_phone || '',\n    system_prompt: client.system_prompt || ''\n  } };\n});"
       },
       "id": "dba5a944-7fa6-47b8-948c-c0be8656fc28",
       "name": "Merge Client Into Lead",
@@ -4153,11 +4235,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4207,19 +4289,10 @@
           "conditions": [
             {
               "id": "id-1",
-              "leftValue": "={{ $json.sms_enabled }}",
+              "leftValue": "={{ $json.wa_enabled }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true"
-              }
-            },
-            {
-              "id": "id-2",
-              "leftValue": "={{ $json.msg91_key }}",
-              "rightValue": "",
-              "operator": {
-                "type": "string",
-                "operation": "notEquals"
               }
             }
           ],
@@ -4228,7 +4301,7 @@
         "options": {}
       },
       "id": "fc7efabe-992c-4406-84fb-5a596681fd30",
-      "name": "SMS Enabled Check",
+      "name": "WA Enabled Check - Urgent",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
@@ -4245,11 +4318,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4263,11 +4336,11 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"client_id\": $('Route By Action').item.json.client_id, \"log_type\": \"claude_api\", \"channel\": \"sms\", \"lead_id\": $('Route By Action').item.json.lead_id, \"tokens_used\": 600, \"workflow_name\": \"follow_up_engine\", \"status\": \"success\"} }}",
+        "jsonBody": "={{ {\"client_id\": $('Route By Action').item.json.client_id, \"log_type\": \"claude_api\", \"channel\": \"whatsapp\", \"lead_id\": $('Route By Action').item.json.lead_id, \"tokens_used\": 600, \"workflow_name\": \"follow_up_engine\", \"status\": \"success\"} }}",
         "options": {}
       },
       "id": "a402f5b0-494b-4e4a-958a-85c087699697",
-      "name": "Track Credit - SMS",
+      "name": "Track Credit - Urgent",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
@@ -4279,7 +4352,7 @@
     {
       "parameters": {},
       "id": "4e4855a2-a813-4ee8-8fd5-fe89610b9bf4",
-      "name": "NoOp - Skip SMS",
+      "name": "NoOp - Skip WA Urgent",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
@@ -4328,11 +4401,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4379,11 +4452,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4397,7 +4470,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"client_id\": $('Route By Action').item.json.client_id, \"log_type\": \"claude_api\", \"channel\": \"email\", \"lead_id\": $('Route By Action').item.json.lead_id, \"tokens_used\": 600, \"workflow_name\": \"follow_up_engine\", \"status\": \"success\"} }}",
+        "jsonBody": "={{ {\"client_id\": $('Route By Action').item.json.client_id, \"log_type\": \"claude_api\", \"channel\": \"whatsapp\", \"lead_id\": $('Route By Action').item.json.lead_id, \"tokens_used\": 600, \"workflow_name\": \"follow_up_engine\", \"status\": \"success\"} }}",
         "options": {}
       },
       "id": "2908da3b-67a6-4912-8472-5602a0755e25",
@@ -4451,11 +4524,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4501,11 +4574,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -4597,11 +4670,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4611,7 +4684,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"lead_id\": $('Route By Visit Action').item.json.lead_id, \"type\": \"reminder_2hr\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": \"2hr reminder with maps sent\", \"is_automated\": true, \"status\": \"sent\"} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Route By Visit Action').item.json.lead_id, \"client_id\": $('Route By Visit Action').item.json.client_id || null, \"type\": \"reminder_2hr\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": \"2hr reminder with maps sent\", \"is_automated\": true, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "6b249e36-ddbe-4e64-bdd6-0b581276298a",
@@ -4719,11 +4792,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4841,11 +4914,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4881,11 +4954,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -4895,7 +4968,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"lead_id\": $('Route By Visit Action').item.json.lead_id, \"type\": \"post_visit_followup\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": \"Post visit follow-up sent\", \"is_automated\": true, \"status\": \"sent\"} }}",
+        "jsonBody": "={{ JSON.stringify({ \"lead_id\": $('Route By Visit Action').item.json.lead_id, \"client_id\": $('Route By Visit Action').item.json.client_id || null, \"type\": \"post_visit_followup\", \"channel\": \"whatsapp\", \"direction\": \"outbound\", \"content\": \"Post visit follow-up sent\", \"is_automated\": true, \"status\": \"sent\" }) }}",
         "options": {}
       },
       "id": "0b9bc95a-49d1-4a24-b90d-0422563a2550",
@@ -5034,11 +5107,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -5194,11 +5267,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -5364,11 +5437,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -5436,11 +5509,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -5765,13 +5838,13 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v18.0/{{ $('Merge Client Into Lead').item.json.wa_phone_id }}/messages",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $('Merge Client Into Lead').item.json.wa_token }}"
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
             },
             {
               "name": "Content-Type",
@@ -5781,8 +5854,10 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": $('Route By Action').item.json.phone, \"type\": \"text\", \"text\": { \"body\": $json.content[0].text }} }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ function toDisplayFirstName(raw){var n=String(raw||'').trim().replace(/\\s+/g,' ');if(!n)return'';var low=n.toLowerCase();if(/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low))return'';var first=n.split(/\\s+/)[0]||'';if(/^(test|followup|demo)$/i.test(first))return'';return first;} function fixVaaniHindiFeminine(text){var t=String(text||'');t=t.replace(/\\bsocha aapko touch karta hoon\\b/gi,'socha aapko touch karti hoon');t=t.replace(/\\btouch karta hoon\\b/gi,'touch karti hoon');t=t.replace(/\\bkarwa deta hoon\\b/gi,'karwa deti hoon');t=t.replace(/\\barrange karwa deta\\b/gi,'arrange karwa deti');t=t.replace(/\\bkar sakta hoon\\b/gi,'kar sakti hoon');t=t.replace(/\\bkar dunga\\b/gi,'kar dungi');t=t.replace(/\\bMaine aapke email par([^\\n]+?) bheja hai\\b/gi,'Maine aapke email par$1 bheji hai');t=t.replace(/\\bMaine aapko([^\\n]+?) bheja hai\\b/gi,'Maine aapko$1 bheji hai');return t;} function fixBadNameGreeting(text,rawName){var t=String(text||'').trim();var first=toDisplayFirstName(rawName);if(!first){t=t.replace(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)(followup|follow-up|test|demo|user|lead|customer)\\s*[!,.]?\\s*/i,'$1$2');return fixVaaniHindiFeminine(t);}var m=t.match(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)/i);if(m){var rest=t.slice(m[0].length);for(var i=0;i<3;i++){rest=rest.replace(new RegExp('^'+first+'[!,.\\s]*','i'),'');rest=rest.replace(/^(?:mr|mrs|ms)\\.?\\s*\\S+[!,.\\s]*/i,'');}t=m[1]+(m[2]||' ')+first+'! '+rest.replace(/^\\s+/,'');}else if(t){t='Hi '+first+'! '+t;}return fixVaaniHindiFeminine(t);} function ivvStripLeadingGreeting(text,rawName){var t=String(text||'').trim();if(!t)return t;var first=toDisplayFirstName(rawName);if(first){var esc=first.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');t=t.replace(new RegExp('^((?:hi|hey|hello|hii|namaste)[!,\\.\\\\s]*)+'+esc+'[!,\\.\\\\s]*','i'),'').trim();}t=t.replace(/^((?:hi|hey|hello|hii|namaste)[!,\\.\\s]*)+/i,'').trim();return t;} function ivvPrependVaaniIntro(body,rawName){var b=String(body||'').trim();if(!b)return b;if(/\\bvaani\\b/i.test(b))return b;if(b.length>80&&/\\bvaani\\b/i.test(b))return b;var who=toDisplayFirstName(rawName)||'there';var stripped=ivvStripLeadingGreeting(b,rawName);if(!stripped&&b.length>20)return b;b=stripped||b;var intro='Hi '+who+'! Main Vaani hoon, Sarthak Singapore Group se.';return b?intro+'\\n\\n'+b:intro;} function numberProjectOptions(t){var re=/\\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\\*?/gi;var m=t.match(re)||[];if(m.length<2||/\\n\\s*\\d+\\)/.test(t))return t;var n=0;return t.replace(re,function(x){n+=1;var bare=x.replace(/\\*/g,'');return n+') *'+bare+'*';});} function structureWhatsAppProse(text){var t=String(text||'').trim();if(!t)return t;t=t.replace(/\\\\n/g,'\\n');t=t.replace(/^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\\n]*[!?.])\\s+/i,'$1\\n\\n');t=t.replace(/([.!?])\\s+([\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}])/gu,'$1\\n\\n$2');t=t.replace(/\\b((?:\\d+|two|teen|do)\\s+strong\\s+options?\\s+hain?|options?\\s+hain?|choices?\\s+hain?)\\s+—\\s+/gi,'$1:\\n\\n');t=t.replace(/\\)\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,')\\n\\n');t=t.replace(/\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,'\\n\\n');t=numberProjectOptions(t);t=t.replace(/([.!)])\\s+(Aap\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/([.!)])\\s+(Kya\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/\\s+—\\s+(?=[A-Za-z\\u0900-\\u097F][^?\\n]{3,}\\?)\\s*$/u,'\\n\\n');t=t.replace(/([.!?])\\s+(For\\s+[^,]+,\\s)/i,'$1\\n\\n$2');return t.replace(/[ \\t]+\\n/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();} function polishVaaniMessage(text,rawName){return structureWhatsAppProse(fixBadNameGreeting(String(text||''),rawName));} var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var lead = $('Route By Action').item.json || {}; var msg = polishVaaniMessage(String($json.content && $json.content[0] && $json.content[0].text || '').trim(), lead.name); if (!msg) throw new Error('followup_wa_missing_claude_text'); var rawTo = String(lead.phone || '').trim(); var digits = rawTo.replace(/\\D/g, ''); if (digits.startsWith('9191') && digits.length === 14 && /^[6-9]/.test(digits.slice(4))) digits = '91' + digits.slice(4); if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; if (!digits) throw new Error('followup_wa_missing_phone'); if (useInterakt) {   var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();   if (!cc.startsWith('+')) cc = '+' + cc.replace(/\\D/g, '');   var local = digits;   var ccDigits = cc.replace(/\\D/g, '');   if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);   return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; } var inner = {}; inner.body = msg.substring(0, 4096); var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; return o; })() }}",
+        "options": {},
+        "authentication": "none",
+        "sendQuery": false
       },
       "id": "2a54619b-674c-49d9-a450-c6c879aca7a9",
       "name": "Send WhatsApp - Properties",
@@ -5791,19 +5866,18 @@
       "position": [
         1376,
         5280
-      ],
-      "onError": "continueRegularOutput"
+      ]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v18.0/{{ $('Merge Client Into Lead').item.json.wa_phone_id }}/messages",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $('Merge Client Into Lead').item.json.wa_token }}"
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
             },
             {
               "name": "Content-Type",
@@ -5813,8 +5887,10 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": $('Route By Action').item.json.phone, \"type\": \"text\", \"text\": { \"body\": $json.content[0].text }} }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ function toDisplayFirstName(raw){var n=String(raw||'').trim().replace(/\\s+/g,' ');if(!n)return'';var low=n.toLowerCase();if(/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low))return'';var first=n.split(/\\s+/)[0]||'';if(/^(test|followup|demo)$/i.test(first))return'';return first;} function fixVaaniHindiFeminine(text){var t=String(text||'');t=t.replace(/\\bsocha aapko touch karta hoon\\b/gi,'socha aapko touch karti hoon');t=t.replace(/\\btouch karta hoon\\b/gi,'touch karti hoon');t=t.replace(/\\bkarwa deta hoon\\b/gi,'karwa deti hoon');t=t.replace(/\\barrange karwa deta\\b/gi,'arrange karwa deti');t=t.replace(/\\bkar sakta hoon\\b/gi,'kar sakti hoon');t=t.replace(/\\bkar dunga\\b/gi,'kar dungi');t=t.replace(/\\bMaine aapke email par([^\\n]+?) bheja hai\\b/gi,'Maine aapke email par$1 bheji hai');t=t.replace(/\\bMaine aapko([^\\n]+?) bheja hai\\b/gi,'Maine aapko$1 bheji hai');return t;} function fixBadNameGreeting(text,rawName){var t=String(text||'').trim();var first=toDisplayFirstName(rawName);if(!first){t=t.replace(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)(followup|follow-up|test|demo|user|lead|customer)\\s*[!,.]?\\s*/i,'$1$2');return fixVaaniHindiFeminine(t);}var m=t.match(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)/i);if(m){var rest=t.slice(m[0].length);for(var i=0;i<3;i++){rest=rest.replace(new RegExp('^'+first+'[!,.\\s]*','i'),'');rest=rest.replace(/^(?:mr|mrs|ms)\\.?\\s*\\S+[!,.\\s]*/i,'');}t=m[1]+(m[2]||' ')+first+'! '+rest.replace(/^\\s+/,'');}else if(t){t='Hi '+first+'! '+t;}return fixVaaniHindiFeminine(t);} function ivvStripLeadingGreeting(text,rawName){var t=String(text||'').trim();if(!t)return t;var first=toDisplayFirstName(rawName);if(first){var esc=first.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');t=t.replace(new RegExp('^((?:hi|hey|hello|hii|namaste)[!,\\.\\\\s]*)+'+esc+'[!,\\.\\\\s]*','i'),'').trim();}t=t.replace(/^((?:hi|hey|hello|hii|namaste)[!,\\.\\s]*)+/i,'').trim();return t;} function ivvPrependVaaniIntro(body,rawName){var b=String(body||'').trim();if(!b)return b;if(/\\bvaani\\b/i.test(b))return b;if(b.length>80&&/\\bvaani\\b/i.test(b))return b;var who=toDisplayFirstName(rawName)||'there';var stripped=ivvStripLeadingGreeting(b,rawName);if(!stripped&&b.length>20)return b;b=stripped||b;var intro='Hi '+who+'! Main Vaani hoon, Sarthak Singapore Group se.';return b?intro+'\\n\\n'+b:intro;} function numberProjectOptions(t){var re=/\\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\\*?/gi;var m=t.match(re)||[];if(m.length<2||/\\n\\s*\\d+\\)/.test(t))return t;var n=0;return t.replace(re,function(x){n+=1;var bare=x.replace(/\\*/g,'');return n+') *'+bare+'*';});} function structureWhatsAppProse(text){var t=String(text||'').trim();if(!t)return t;t=t.replace(/\\\\n/g,'\\n');t=t.replace(/^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\\n]*[!?.])\\s+/i,'$1\\n\\n');t=t.replace(/([.!?])\\s+([\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}])/gu,'$1\\n\\n$2');t=t.replace(/\\b((?:\\d+|two|teen|do)\\s+strong\\s+options?\\s+hain?|options?\\s+hain?|choices?\\s+hain?)\\s+—\\s+/gi,'$1:\\n\\n');t=t.replace(/\\)\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,')\\n\\n');t=t.replace(/\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,'\\n\\n');t=numberProjectOptions(t);t=t.replace(/([.!)])\\s+(Aap\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/([.!)])\\s+(Kya\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/\\s+—\\s+(?=[A-Za-z\\u0900-\\u097F][^?\\n]{3,}\\?)\\s*$/u,'\\n\\n');t=t.replace(/([.!?])\\s+(For\\s+[^,]+,\\s)/i,'$1\\n\\n$2');return t.replace(/[ \\t]+\\n/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();} function polishVaaniMessage(text,rawName){return structureWhatsAppProse(fixBadNameGreeting(String(text||''),rawName));} var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var lead = $('Route By Action').item.json || {}; var msg = polishVaaniMessage(String($json.content && $json.content[0] && $json.content[0].text || '').trim(), lead.name); if (!msg) throw new Error('followup_wa_missing_claude_text'); var rawTo = String(lead.phone || '').trim(); var digits = rawTo.replace(/\\D/g, ''); if (digits.startsWith('9191') && digits.length === 14 && /^[6-9]/.test(digits.slice(4))) digits = '91' + digits.slice(4); if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; if (!digits) throw new Error('followup_wa_missing_phone'); if (useInterakt) {   var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();   if (!cc.startsWith('+')) cc = '+' + cc.replace(/\\D/g, '');   var local = digits;   var ccDigits = cc.replace(/\\D/g, '');   if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);   return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; } var inner = {}; inner.body = msg.substring(0, 4096); var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; return o; })() }}",
+        "options": {},
+        "authentication": "none",
+        "sendQuery": false
       },
       "id": "bfd3919a-0420-467e-a8b8-bb62dd69b4b0",
       "name": "Send WhatsApp - Social Proof",
@@ -5823,19 +5899,18 @@
       "position": [
         1344,
         4528
-      ],
-      "onError": "continueRegularOutput"
+      ]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v18.0/{{ $('Merge Client Into Lead').item.json.wa_phone_id }}/messages",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $('Merge Client Into Lead').item.json.wa_token }}"
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
             },
             {
               "name": "Content-Type",
@@ -5845,8 +5920,10 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\"messaging_product\": \"whatsapp\", \"to\": $('Route By Action').item.json.phone, \"type\": \"text\", \"text\": { \"body\": $json.content[0].text }} }}",
-        "options": {}
+        "jsonBody": "={{ (function(){ function toDisplayFirstName(raw){var n=String(raw||'').trim().replace(/\\s+/g,' ');if(!n)return'';var low=n.toLowerCase();if(/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low))return'';var first=n.split(/\\s+/)[0]||'';if(/^(test|followup|demo)$/i.test(first))return'';return first;} function fixVaaniHindiFeminine(text){var t=String(text||'');t=t.replace(/\\bsocha aapko touch karta hoon\\b/gi,'socha aapko touch karti hoon');t=t.replace(/\\btouch karta hoon\\b/gi,'touch karti hoon');t=t.replace(/\\bkarwa deta hoon\\b/gi,'karwa deti hoon');t=t.replace(/\\barrange karwa deta\\b/gi,'arrange karwa deti');t=t.replace(/\\bkar sakta hoon\\b/gi,'kar sakti hoon');t=t.replace(/\\bkar dunga\\b/gi,'kar dungi');t=t.replace(/\\bMaine aapke email par([^\\n]+?) bheja hai\\b/gi,'Maine aapke email par$1 bheji hai');t=t.replace(/\\bMaine aapko([^\\n]+?) bheja hai\\b/gi,'Maine aapko$1 bheji hai');return t;} function fixBadNameGreeting(text,rawName){var t=String(text||'').trim();var first=toDisplayFirstName(rawName);if(!first){t=t.replace(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)(followup|follow-up|test|demo|user|lead|customer)\\s*[!,.]?\\s*/i,'$1$2');return fixVaaniHindiFeminine(t);}var m=t.match(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)/i);if(m){var rest=t.slice(m[0].length);for(var i=0;i<3;i++){rest=rest.replace(new RegExp('^'+first+'[!,.\\s]*','i'),'');rest=rest.replace(/^(?:mr|mrs|ms)\\.?\\s*\\S+[!,.\\s]*/i,'');}t=m[1]+(m[2]||' ')+first+'! '+rest.replace(/^\\s+/,'');}else if(t){t='Hi '+first+'! '+t;}return fixVaaniHindiFeminine(t);} function ivvStripLeadingGreeting(text,rawName){var t=String(text||'').trim();if(!t)return t;var first=toDisplayFirstName(rawName);if(first){var esc=first.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');t=t.replace(new RegExp('^((?:hi|hey|hello|hii|namaste)[!,\\.\\\\s]*)+'+esc+'[!,\\.\\\\s]*','i'),'').trim();}t=t.replace(/^((?:hi|hey|hello|hii|namaste)[!,\\.\\s]*)+/i,'').trim();return t;} function ivvPrependVaaniIntro(body,rawName){var b=String(body||'').trim();if(!b)return b;if(/\\bvaani\\b/i.test(b))return b;if(b.length>80&&/\\bvaani\\b/i.test(b))return b;var who=toDisplayFirstName(rawName)||'there';var stripped=ivvStripLeadingGreeting(b,rawName);if(!stripped&&b.length>20)return b;b=stripped||b;var intro='Hi '+who+'! Main Vaani hoon, Sarthak Singapore Group se.';return b?intro+'\\n\\n'+b:intro;} function numberProjectOptions(t){var re=/\\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\\*?/gi;var m=t.match(re)||[];if(m.length<2||/\\n\\s*\\d+\\)/.test(t))return t;var n=0;return t.replace(re,function(x){n+=1;var bare=x.replace(/\\*/g,'');return n+') *'+bare+'*';});} function structureWhatsAppProse(text){var t=String(text||'').trim();if(!t)return t;t=t.replace(/\\\\n/g,'\\n');t=t.replace(/^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\\n]*[!?.])\\s+/i,'$1\\n\\n');t=t.replace(/([.!?])\\s+([\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}])/gu,'$1\\n\\n$2');t=t.replace(/\\b((?:\\d+|two|teen|do)\\s+strong\\s+options?\\s+hain?|options?\\s+hain?|choices?\\s+hain?)\\s+—\\s+/gi,'$1:\\n\\n');t=t.replace(/\\)\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,')\\n\\n');t=t.replace(/\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,'\\n\\n');t=numberProjectOptions(t);t=t.replace(/([.!)])\\s+(Aap\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/([.!)])\\s+(Kya\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/\\s+—\\s+(?=[A-Za-z\\u0900-\\u097F][^?\\n]{3,}\\?)\\s*$/u,'\\n\\n');t=t.replace(/([.!?])\\s+(For\\s+[^,]+,\\s)/i,'$1\\n\\n$2');return t.replace(/[ \\t]+\\n/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();} function polishVaaniMessage(text,rawName){return structureWhatsAppProse(fixBadNameGreeting(String(text||''),rawName));} var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var lead = $('Route By Action').item.json || {}; var msg = polishVaaniMessage(String($json.content && $json.content[0] && $json.content[0].text || '').trim(), lead.name); if (!msg) throw new Error('followup_wa_missing_claude_text'); var rawTo = String(lead.phone || '').trim(); var digits = rawTo.replace(/\\D/g, ''); if (digits.startsWith('9191') && digits.length === 14 && /^[6-9]/.test(digits.slice(4))) digits = '91' + digits.slice(4); if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; if (!digits) throw new Error('followup_wa_missing_phone'); if (useInterakt) {   var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();   if (!cc.startsWith('+')) cc = '+' + cc.replace(/\\D/g, '');   var local = digits;   var ccDigits = cc.replace(/\\D/g, '');   if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);   return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; } var inner = {}; inner.body = msg.substring(0, 4096); var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; return o; })() }}",
+        "options": {},
+        "authentication": "none",
+        "sendQuery": false
       },
       "id": "2f217df7-a722-49c0-a599-bf9a68af6206",
       "name": "Send WhatsApp - Breakup",
@@ -5855,8 +5932,7 @@
       "position": [
         1344,
         3952
-      ],
-      "onError": "continueRegularOutput"
+      ]
     },
     {
       "parameters": {
@@ -6082,11 +6158,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -6117,7 +6193,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const lead = item.json;\n  const signals = lead.signals || {};\n  \n  let score = Number(lead.current_score || lead.score || 25);\n  let blocked = false;\n  let followUpPaused = false;\n  let dnd = lead.dnd || false;\n  \n  // ── HARD OVERRIDES (check first) ──\n  if (signals.remove_requested || signals.spam_or_abuse || \n      lead.intent === 'remove_request') {\n    score = 0;\n    blocked = true;\n    followUpPaused = true;\n    dnd = true;\n  } else {\n    // ── POSITIVE SIGNALS ──\n    if (signals.site_visit_requested) score += 35;\n    if (signals.callback_requested)   score += 20;\n    if (signals.positive_visit_reply) score += 20;\n    if (signals.price_asked)          score += 15;\n    if (signals.budget_shared)        score += 12;\n    if (signals.configuration_shared) score += 10;\n    if (signals.location_asked)       score += 10;\n    if (signals.possession_asked)     score += 10;\n    if (signals.availability_asked)   score += 10;\n    if (signals.timeline_shared)      score += 8;\n    if (signals.positive_engagement)  score += 5;\n    \n    // ── STAGE-BASED HARD BOOSTS ──\n    if (lead.stage === 'site_visit_booked')    score = Math.max(score, 70);\n    if (lead.stage === 'site_visit_completed') score = Math.max(score, 80);\n    \n    // ── NEGATIVE SIGNALS ──\n    if (signals.delay_signal)    score -= 8;\n    if (signals.not_interested)  score -= 40;\n    if (signals.weak_reply)      score += 0;\n  }\n  \n  // Clamp 0-100\n  score = Math.max(0, Math.min(100, score));\n  \n  // ── STATUS BANDS ──\n  let status = 'cold';\n  if (blocked)        status = 'blocked';\n  else if (score >= 70) status = 'hot';\n  else if (score >= 40) status = 'warm';\n  else if (score >= 20) status = 'cold';\n  else                  status = 'lost';\n  \n  // ── OWNER NOTIFY ──\n  const shouldNotify = signals.site_visit_requested || signals.callback_requested ||\n    signals.price_asked || signals.not_interested || blocked || score >= 70;\n  \n  // ── SUMMARY ──\n  const parts = [];\n  if (signals.site_visit_requested) parts.push('requested site visit');\n  if (signals.callback_requested)   parts.push('requested callback');\n  if (signals.price_asked)          parts.push('asked price');\n  if (signals.budget_shared)        parts.push('shared budget');\n  if (signals.configuration_shared) parts.push('shared configuration');\n  if (signals.delay_signal)         parts.push('showing delay intent');\n  if (signals.not_interested)       parts.push('not interested');\n  if (blocked)                      parts.push('blocked/DND');\n  \n  const ownerSummary = parts.length > 0\n    ? 'Lead ' + parts.join(', ')\n    : 'Lead replied — no strong signal yet';\n    \n  results.push({json:{\n    ...lead,\n    new_score: score,\n    score_change: score - Number(lead.score || 25),\n    new_status: status,\n    blocked,\n    dnd,\n    follow_up_paused: followUpPaused,\n    should_notify_owner: shouldNotify,\n    owner_summary: ownerSummary\n  }});\n}\nreturn results;\n"
+        "jsCode": "// [ivvlyn] clear dnd on inbound re-engagement\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const lead = item.json;\n  const signals = lead.signals || {};\n  \n  let score = Number(lead.current_score || lead.score || 25);\n  let blocked = false;\n  let followUpPaused = false;\n  let dnd = lead.dnd || false;\n  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n  if (__inboundMsg && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n    dnd = false;\n  }\n  \n  // ── HARD OVERRIDES (check first) ──\n  if (signals.remove_requested || signals.spam_or_abuse || \n      lead.intent === 'remove_request') {\n    score = 0;\n    blocked = true;\n    followUpPaused = true;\n    dnd = true;\n  } else {\n    // ── POSITIVE SIGNALS ──\n    if (signals.site_visit_requested) score += 35;\n    if (signals.callback_requested)   score += 20;\n    if (signals.positive_visit_reply) score += 20;\n    if (signals.price_asked)          score += 15;\n    if (signals.budget_shared)        score += 12;\n    if (signals.configuration_shared) score += 10;\n    if (signals.location_asked)       score += 10;\n    if (signals.possession_asked)     score += 10;\n    if (signals.availability_asked)   score += 10;\n    if (signals.timeline_shared)      score += 8;\n    if (signals.positive_engagement)  score += 5;\n    \n    // ── STAGE-BASED HARD BOOSTS ──\n    if (lead.stage === 'site_visit_booked')    score = Math.max(score, 70);\n    if (lead.stage === 'site_visit_completed') score = Math.max(score, 80);\n    \n    // ── NEGATIVE SIGNALS ──\n    if (signals.delay_signal)    score -= 8;\n    if (signals.not_interested)  score -= 40;\n    if (signals.weak_reply)      score += 0;\n  }\n  \n  // Clamp 0-100\n  score = Math.max(0, Math.min(100, score));\n  \n  // ── STATUS BANDS ──\n  let status = 'cold';\n  if (blocked)        status = 'blocked';\n  else if (score >= 70) status = 'hot';\n  else if (score >= 40) status = 'warm';\n  else if (score >= 20) status = 'cold';\n  else                  status = 'lost';\n  \n  // ── OWNER NOTIFY ──\n  const shouldNotify = signals.site_visit_requested || signals.callback_requested ||\n    signals.price_asked || signals.not_interested || blocked || score >= 70;\n  \n  // ── SUMMARY ──\n  const parts = [];\n  if (signals.site_visit_requested) parts.push('requested site visit');\n  if (signals.callback_requested)   parts.push('requested callback');\n  if (signals.price_asked)          parts.push('asked price');\n  if (signals.budget_shared)        parts.push('shared budget');\n  if (signals.configuration_shared) parts.push('shared configuration');\n  if (signals.delay_signal)         parts.push('showing delay intent');\n  if (signals.not_interested)       parts.push('not interested');\n  if (blocked)                      parts.push('blocked/DND');\n  \n  const ownerSummary = parts.length > 0\n    ? 'Lead ' + parts.join(', ')\n    : 'Lead replied — no strong signal yet';\n    \n  results.push({json:{\n    ...lead,\n    new_score: score,\n    score_change: score - Number(lead.score || 25),\n    new_status: status,\n    blocked,\n    dnd,\n    follow_up_paused: followUpPaused,\n    should_notify_owner: shouldNotify,\n    owner_summary: ownerSummary\n  }});\n}\nreturn results;\n"
       },
       "id": "9022f315-6bc3-4d14-a67c-ae96cf6a1591",
       "name": "Rule-Based Scoring Engine",
@@ -6336,17 +6412,17 @@
     {
       "parameters": {
         "method": "PATCH",
-        "url": "={{ $env.SUPABASE_URL + '/rest/v1/leads?phone=eq.' + encodeURIComponent(String($('Extract Phone Number').first().json.phone || '')) + '&client_id=eq.' + encodeURIComponent(String((() => { const cj = $('Fetch Client Config 1').first().json; const c = Array.isArray(cj) ? (cj[0]||{}) : (cj||{}); return c.id || ''; })())) }}",
+        "url": "={{ (() => {\n  const rb = $('Rule-Based Scoring Engine').first().json || {};\n  const lid = String(rb.lead_id || rb.id || '').trim();\n  const cid = String(rb.client_id || '').trim();\n  const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  if (lid) return base + '/rest/v1/leads?lead_id=eq.' + encodeURIComponent(lid);\n  const raw = String($('Extract Phone Number').first().json.phone || rb.phone || '').trim();\n  let d = raw.replace(/\\D/g, '');\n  if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;\n  while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');\n  const variants = new Set();\n  if (d) {\n    variants.add(d);\n    variants.add('+' + d);\n    if (d.startsWith('91') && d.length > 10) variants.add(d.slice(2));\n  }\n  if (raw) variants.add(raw);\n  const orExpr = [...variants].filter(Boolean).map((v) => 'phone.eq.' + encodeURIComponent(v)).join(',');\n  if (orExpr && cid) return base + '/rest/v1/leads?and=(or(' + orExpr + '),client_id.eq.' + encodeURIComponent(cid) + ')';\n  throw new Error('update_lead_missing_lead_id');\n})() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -6360,7 +6436,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"score\": $('Stage Calculator').item.json.new_score,\n  \"status\": $('Stage Calculator').item.json.new_status,\n  \"stage\": $('Stage Calculator').item.json.next_stage,\n  \"dnd\": $('Stage Calculator').item.json.dnd || false,\n  \"blocked\": $('Stage Calculator').item.json.blocked || false,\n  \"follow_up_paused\": $('Stage Calculator').item.json.follow_up_paused || false,\n  \"last_reply_at\": $now.toISO(),\n  \"preferred_language\": $('Stage Calculator').item.json.preferred_language || 'en',\n  \"brochure_sent\": $('Stage Calculator').item.json.brochure_sent || false,\n  \"alternate_brochure_sent\": $('Stage Calculator').item.json.alternate_brochure_sent || false,\n  \"ad_project\": $('Stage Calculator').item.json.ad_project || '',\n  \"source\": $('Stage Calculator').item.json.source || 'whatsapp'\n} }}",
+        "jsonBody": "={{ (() => {function __ivvDbStage(s){const m={intro_sent:'contacted',configuration_sent:'qualified',budget_received:'interested',visit_push:'follow_up',visit_day_collected:'follow_up',visit_time_collected:'follow_up',visit_scheduled:'site_visit_booked',visited:'site_visit_completed',negotiating:'negotiation',closed_won:'won',closed_lost:'lost',blocked:'dnd'};const x=String(s||'new').toLowerCase();return m[x]||x;}\nconst IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;\nconst IST_TZ = 'Asia/Kolkata';\nfunction istDateParts(d) {\n  const p = new Intl.DateTimeFormat('en-CA', { timeZone: IST_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);\n  return {\n    y: Number(p.find((x) => x.type === 'year').value),\n    mo: Number(p.find((x) => x.type === 'month').value),\n    day: Number(p.find((x) => x.type === 'day').value),\n  };\n}\nfunction istWeekday(d) {\n  const w = new Intl.DateTimeFormat('en-US', { timeZone: IST_TZ, weekday: 'short' }).format(d);\n  return ({ Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 })[w.slice(0, 3)] ?? 0;\n}\nfunction istAddDays(y, mo, day, add) {\n  const ms = Date.UTC(y, mo - 1, day + add, 12, 0, 0);\n  return istDateParts(new Date(ms));\n}\nfunction istWallToUtcIso(y, mo, day, h24, mi) {\n  return new Date(Date.UTC(y, mo - 1, day, h24, mi, 0, 0) - IST_OFFSET_MS).toISOString();\n}\nfunction istNowTime(d) {\n  const p = new Intl.DateTimeFormat('en-GB', { timeZone: IST_TZ, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);\n  return {\n    h: Number(p.find((x) => x.type === 'hour').value),\n    m: Number(p.find((x) => x.type === 'minute').value),\n  };\n}\nfunction parseVisitSchedule(st) {\n  const days = { sunday:0, monday:1, tuesday:2, wednesday:3, thursday:4, friday:5, saturday:6,\n    somwar:1, mangalwar:2, budhwar:3, guruwar:4, brihaspativar:4, shukrwar:5, shanivar:6, ravivar:0 };\n  function parseHour(text) {\n    const t = String(text || '').toLowerCase();\n    const b = t.match(/(\\d{1,2})(?::(\\d{2}))?\\s*(?:baje|bje|baj)/);\n    if (b) {\n      let h = parseInt(b[1], 10);\n      const min = b[2] ? parseInt(b[2], 10) : 0;\n      const afternoon = /\\b(din\\s*me|dopahar|afternoon|shaam|sham|evening)\\b/.test(t);\n      if (afternoon && h >= 1 && h <= 11) h += 12;\n      if (h >= 1 && h <= 7 && !/\\b(subah|morning)\\b/.test(t)) h += 12;\n      return { h, m: min };\n    }\n    const c = t.match(/(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)/);\n    if (c) {\n      let h = parseInt(c[1], 10);\n      const min = c[2] ? parseInt(c[2], 10) : 0;\n      if (c[3] === 'pm' && h < 12) h += 12;\n      if (c[3] === 'am' && h === 12) h = 0;\n      return { h, m: min };\n    }\n    return null;\n  }\n  function parseDow(text) {\n    const t = String(text || '').toLowerCase();\n    for (const k in days) { if (new RegExp('\\\\b' + k + '\\\\b', 'i').test(t)) return days[k]; }\n    return null;\n  }\n  const blob = String(st.message_body || st.message || st.message_text || '').trim();\n  const blobLow = blob.toLowerCase();\n  const dow = parseDow(blob);\n  const hm = parseHour(blob);\n  const hasRelative = /\\b(tomorrow|today|kal|parso)\\b/.test(blobLow);\n  if (dow == null && !hm && !hasRelative) return null;\n  const anchor = new Date();\n  let { y, mo, day } = istDateParts(anchor);\n  if (/\\btomorrow\\b|\\bkal\\b/.test(blobLow)) {\n    ({ y, mo, day } = istAddDays(y, mo, day, 1));\n  } else if (/\\bparso\\b/.test(blobLow)) {\n    ({ y, mo, day } = istAddDays(y, mo, day, 2));\n  } else if (dow != null) {\n    const cur = istWeekday(anchor);\n    let delta = (dow - cur + 7) % 7;\n    if (delta === 0 && hm) {\n      const now = istNowTime(anchor);\n      const nowM = now.h * 60 + now.m;\n      const slotM = hm.h * 60 + hm.m;\n      if (slotM <= nowM) delta = 7;\n    }\n    if (delta === 0 && !hm) delta = 7;\n    ({ y, mo, day } = istAddDays(y, mo, day, delta));\n  }\n  const h24 = hm ? hm.h : 11;\n  const mi = hm ? hm.m : 0;\n  return istWallToUtcIso(y, mo, day, h24, mi);\n}\n  const st = $('Stage Calculator').item.json || {};  const rb = $('Rule-Based Scoring Engine').first().json || {};  const nextStage = String(st.next_stage || '');  let nextFollowUp = null;  if (nextStage === 'site_visit_booked') {    nextFollowUp = parseVisitSchedule(st) || null;  }  const patch = {    score: st.new_score != null ? st.new_score : rb.new_score,    status: st.new_status || rb.new_status,    stage: __ivvDbStage(st.next_stage),    dnd: rb.blocked ? true : false,    follow_up_paused: st.follow_up_paused || rb.follow_up_paused || false,    last_reply_at: $now.toISO(),    last_contact_at: $now.toISO(),    last_customer_message_at: $now.toISO(),    preferred_language: st.preferred_language || rb.preferred_language || rb.detected_language || 'en',    brochure_sent: st.brochure_sent || rb.brochure_sent || false,    alternate_brochure_sent: st.alternate_brochure_sent || rb.alternate_brochure_sent || false,  };  if (rb.bhk_preference) patch.bhk_preference = rb.bhk_preference;  if (rb.location_preference) patch.location_preference = rb.location_preference;  if (rb.budget) patch.budget = rb.budget;  if (nextFollowUp) patch.next_follow_up = nextFollowUp;  return patch;})() }}",
         "options": {}
       },
       "id": "8251cb3b-9c76-4ace-ac68-2fe08f8ae486",
@@ -6428,11 +6504,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -6645,11 +6721,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -6681,11 +6757,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -6717,11 +6793,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -6772,11 +6848,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -6872,11 +6948,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7120,17 +7196,17 @@
     },
     {
       "parameters": {
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?phone=eq.{{ encodeURIComponent($json.phone) }}&select=id,phone,zoho_lead_id,stage,status",
+        "url": "={{ (() => {\n  const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  const raw = String($json.phone || '').trim();\n  let d = raw.replace(/\\D/g, '');\n  if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;\n  while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');\n  const variants = new Set();\n  if (d) {\n    variants.add(d);\n    variants.add('+' + d);\n    if (d.startsWith('91') && d.length > 10) variants.add(d.slice(2));\n  }\n  if (raw) variants.add(raw);\n  const orExpr = [...variants].filter(Boolean).map((v) => 'phone.eq.' + encodeURIComponent(v)).join(',');\n  const cid = String($json.client_id || $env.SSP_CLIENT_ID || '').trim();\n  const filter = cid\n    ? 'and=(or(' + orExpr + '),client_id.eq.' + encodeURIComponent(cid) + ')'\n    : 'or=(' + orExpr + ')';\n  return base + '/rest/v1/leads?' + filter + '&select=id,lead_id,phone,zoho_lead_id,stage,status';\n})() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -7201,11 +7277,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7219,7 +7295,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": \"ZL-\" + Math.floor(Math.random() * 1000000),\n  \"zoho_lead_id\": $json.zoho_lead_id,\n  \"name\": $json.name,\n  \"phone\": $json.phone,\n  \"email\": $json.email,\n  \"primary_source\": $json.source,\n  \"source\": $json.source,\n  \"campaign\": $json.campaign,\n  \"message\": $json.message,\n  \"budget\": $json.budget,\n  \"score\": 25,\n  \"status\": \"new\",\n  \"stage\": \"new\",\n  \"mode\": \"ai\",\n  \"dnd\": false,\n  \"follow_up_paused\": false,\n  \"follow_up_step\": 1,\n  \"assigned_to\": $json.assigned_to,\n  \"channel\": $json.channel,\n  \"preferred_channel\": $json.channel,\n  \"communication_line\": \"vaani_new_number\",\n  \"vaani_managed\": true,\n  \"current_owner\": \"vaani\",\n  \"lead_type\": \"fresh_inbound\",\n  \"created_at\": $now.toISO(),\n  \"client_id\": $env.SSP_CLIENT_ID || \"ssp\"\n} }}",
+        "jsonBody": "={{ {\n  \"lead_id\": \"ZL-\" + Math.floor(Math.random() * 1000000),\n  \"zoho_lead_id\": $json.zoho_lead_id,\n  \"name\": $json.name,\n  \"phone\": ((() => { const d = String($json.phone || \"\").replace(/\\D/g, \"\").replace(/^0+/, \"\").replace(/^(?!91)([6-9]\\d{9})$/, \"91$1\"); return d ? \"+\" + d : \"\"; })()),\n  \"email\": $json.email,\n  \"primary_source\": $json.source,\n  \"source\": $json.source,\n  \"campaign\": $json.campaign,\n  \"message\": $json.message,\n  \"budget\": $json.budget,\n  \"score\": 25,\n  \"status\": \"new\",\n  \"stage\": \"new\",\n  \"mode\": \"ai\",\n  \"dnd\": false,\n  \"follow_up_paused\": false,\n  \"follow_up_step\": 1,\n  \"assigned_to\": $json.assigned_to,\n  \"channel\": $json.channel,\n  \"preferred_channel\": $json.channel,\n  \"communication_line\": \"vaani_new_number\",\n  \"vaani_managed\": true,\n  \"current_owner\": \"vaani\",\n  \"lead_type\": \"fresh_inbound\",\n  \"created_at\": $now.toISO(),\n  \"client_id\": $env.SSP_CLIENT_ID || \"ssp\"\n} }}",
         "options": {}
       },
       "id": "11f19fa1-c2b3-4f5f-aa65-d272224ff669",
@@ -7293,11 +7369,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7355,17 +7431,17 @@
     },
     {
       "parameters": {
-        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?phone=eq.{{ encodeURIComponent($json.phone) }}&select=id,phone",
+        "url": "={{ (() => {\n  const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  const raw = String($json.phone || '').trim();\n  let d = raw.replace(/\\D/g, '');\n  if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;\n  while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');\n  const variants = new Set();\n  if (d) {\n    variants.add(d);\n    variants.add('+' + d);\n    if (d.startsWith('91') && d.length > 10) variants.add(d.slice(2));\n  }\n  if (raw) variants.add(raw);\n  const orExpr = [...variants].filter(Boolean).map((v) => 'phone.eq.' + encodeURIComponent(v)).join(',');\n  const cid = String($json.client_id || $env.SSP_CLIENT_ID || '').trim();\n  const filter = cid\n    ? 'and=(or(' + orExpr + '),client_id.eq.' + encodeURIComponent(cid) + ')'\n    : 'or=(' + orExpr + ')';\n  return base + '/rest/v1/leads?' + filter + '&select=id,lead_id,phone,zoho_lead_id,stage,status';\n})() }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -7436,11 +7512,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7454,7 +7530,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"lead_id\": \"ZP-\" + Math.floor(Math.random() * 1000000),\n  \"zoho_lead_id\": $json.zoho_lead_id,\n  \"name\": $json.name,\n  \"phone\": $json.phone,\n  \"email\": $json.email,\n  \"primary_source\": $json.source,\n  \"source\": $json.source,\n  \"campaign\": $json.campaign,\n  \"message\": $json.message,\n  \"score\": 25,\n  \"status\": \"new\",\n  \"stage\": \"new\",\n  \"mode\": \"ai\",\n  \"dnd\": false,\n  \"follow_up_paused\": false,\n  \"follow_up_step\": 1,\n  \"channel\": $json.channel,\n  \"preferred_channel\": $json.channel,\n  \"communication_line\": \"vaani_new_number\",\n  \"vaani_managed\": true,\n  \"current_owner\": \"vaani\",\n  \"lead_type\": \"fresh_inbound\",\n  \"created_at\": $now.toISO(),\n  \"client_id\": $env.SSP_CLIENT_ID || \"ssp\"\n} }}",
+        "jsonBody": "={{ {\n  \"lead_id\": \"ZP-\" + Math.floor(Math.random() * 1000000),\n  \"zoho_lead_id\": $json.zoho_lead_id,\n  \"name\": $json.name,\n  \"phone\": ((() => { const d = String($json.phone || \"\").replace(/\\D/g, \"\").replace(/^0+/, \"\").replace(/^(?!91)([6-9]\\d{9})$/, \"91$1\"); return d ? \"+\" + d : \"\"; })()),\n  \"email\": $json.email,\n  \"primary_source\": $json.source,\n  \"source\": $json.source,\n  \"campaign\": $json.campaign,\n  \"message\": $json.message,\n  \"score\": 25,\n  \"status\": \"new\",\n  \"stage\": \"new\",\n  \"mode\": \"ai\",\n  \"dnd\": false,\n  \"follow_up_paused\": false,\n  \"follow_up_step\": 1,\n  \"channel\": $json.channel,\n  \"preferred_channel\": $json.channel,\n  \"communication_line\": \"vaani_new_number\",\n  \"vaani_managed\": true,\n  \"current_owner\": \"vaani\",\n  \"lead_type\": \"fresh_inbound\",\n  \"created_at\": $now.toISO(),\n  \"client_id\": $env.SSP_CLIENT_ID || \"ssp\"\n} }}",
         "options": {}
       },
       "id": "0ebc552f-9a0e-4015-94e5-2c8c95ceb8aa",
@@ -7515,11 +7591,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7555,11 +7631,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7745,11 +7821,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7809,11 +7885,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -7844,11 +7920,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -7945,11 +8021,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -8145,11 +8221,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -8219,11 +8295,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -8259,11 +8335,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Content-Type",
@@ -8466,7 +8542,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const item = $input.first()?.json || {};\nconst body = item.body || {};\n\nconst clean = (v) => String(v ?? '').trim();\nconst digits = (v) => clean(v).replace(/\\D/g, '');\n\nconst phone = digits(\n  item.phone ||\n  item.clean_phone ||\n  body.phone ||\n  body.senderId ||\n  body.messages?.[0]?.from ||\n  item.senderId ||\n  ''\n);\n\nconst source = clean(\n  item.source ||\n  body.source ||\n  'whatsapp_inbound'\n) || 'whatsapp_inbound';\n\nconst message = clean(\n  item.message ||\n  body.message ||\n  body.text ||\n  ''\n);\n\nconst name = clean(\n  item.name ||\n  body.extra?.name ||\n  body.name ||\n  item.profile_name ||\n  'Unknown'\n) || 'Unknown';\n\nreturn [\n  {\n    json: {\n      ...item,\n      lead_id: item.lead_id || `L-${Math.floor(100000 + Math.random() * 900000)}`,\n      name,\n      phone,\n      email: clean(item.email || body.email || '') || '',\n      source,\n      message,\n      budget: item.budget ?? null,\n      bhk_preference: item.bhk_preference ?? null,\n      location_preference: item.location_preference ?? null,\n      created_at: item.created_at || new Date().toISOString(),\n      score: item.score ?? 25,\n      status: item.status || 'new',\n      follow_up_step: item.follow_up_step ?? 1,\n      mode: item.mode || 'ai',\n      dnd: String(item.dnd ?? 'false'),\n      preferred_lang: item.preferred_lang || 'auto',\n      follow_up_paused: String(item.follow_up_paused ?? 'false'),\n      all_sources: source,\n      stage: item.stage || 'new',\n      last_reply_at: item.last_reply_at || '',\n      assigned_to: item.assigned_to || 'unassigned',\n      instagram_psid: clean(item.instagram_psid || body.instagram_psid || ''),\n      facebook_psid: clean(item.facebook_psid || body.facebook_psid || ''),\n      preferred_channel: clean(item.preferred_channel || item.channel || body.channel || 'whatsapp') || 'whatsapp',\n      client_id: clean(item.client_id || '1afe3351-fcc2-4aec-ba14-3b02666cddbb'),\n      channel: clean(item.channel || body.channel || 'whatsapp') || 'whatsapp',\n      primary_source: source,\n    }\n  }\n];\n"
+        "jsCode": "const item = $input.first()?.json || {};\nconst body = item.body || {};\n\nconst clean = (v) => String(v ?? '').trim();\nfunction normalizePhone(raw) {\n  let digits = clean(raw).replace(/\\D/g, '');\n  if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits;\n  while (digits.startsWith('0') && digits.length > 10) digits = digits.replace(/^0+/, '');\n  return {\n    digits,\n    display: digits ? '+' + digits : '',\n  };\n}\n\nconst normalizedPhone = normalizePhone(\n  item.phone ||\n  item.clean_phone ||\n  body.phone ||\n  body.senderId ||\n  body.messages?.[0]?.from ||\n  item.senderId ||\n  ''\n);\n\nconst source = clean(\n  item.source ||\n  body.source ||\n  'whatsapp_inbound'\n) || 'whatsapp_inbound';\n\nconst message = clean(\n  item.message ||\n  body.message ||\n  body.text ||\n  ''\n);\n\nconst name = clean(\n  item.name ||\n  body.extra?.name ||\n  body.name ||\n  item.profile_name ||\n  'Unknown'\n) || 'Unknown';\n\nreturn [\n  {\n    json: {\n      ...item,\n      lead_id: item.lead_id || 'L-' + Math.floor(100000 + Math.random() * 900000),\n      name,\n      phone: normalizedPhone.display,\n      phone_digits: normalizedPhone.digits,\n      email: clean(item.email || body.email || '') || '',\n      source,\n      message,\n      budget: item.budget ?? null,\n      bhk_preference: item.bhk_preference ?? null,\n      location_preference: item.location_preference ?? null,\n      created_at: item.created_at || new Date().toISOString(),\n      score: item.score ?? 25,\n      status: item.status || 'new',\n      follow_up_step: item.follow_up_step ?? 1,\n      mode: item.mode || 'ai',\n      dnd: String(item.dnd ?? 'false'),\n      preferred_lang: item.preferred_lang || 'auto',\n      follow_up_paused: String(item.follow_up_paused ?? 'false'),\n      all_sources: source,\n      stage: item.stage || 'new',\n      last_reply_at: item.last_reply_at || '',\n      assigned_to: item.assigned_to || 'unassigned',\n      instagram_psid: clean(item.instagram_psid || body.instagram_psid || ''),\n      facebook_psid: clean(item.facebook_psid || body.facebook_psid || ''),\n      preferred_channel: clean(item.preferred_channel || item.channel || body.channel || 'whatsapp') || 'whatsapp',\n      client_id: clean(item.client_id || '1afe3351-fcc2-4aec-ba14-3b02666cddbb'),\n      channel: clean(item.channel || body.channel || 'whatsapp') || 'whatsapp',\n      primary_source: source,\n    }\n  }\n];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -8524,11 +8600,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -8566,11 +8642,11 @@
           "parameters": [
             {
               "name": "apikey",
-              "value": "={{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             },
             {
               "name": "Authorization",
-              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY }}"
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
             }
           ]
         },
@@ -8610,6 +8686,391 @@
       "position": [
         1680,
         3536
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { const prep = $('Prepare Log - Properties').item.json || {}; const body = String(prep.message_body || prep.message_summary || '').trim(); const uuid = String(prep.lead_uuid || prep.id || '').trim(); if (!uuid || !body) return {}; return { lead_id: uuid, channel: 'whatsapp', sender_type: 'follow_up', message_body: body, direction: 'outbound', created_at: prep.timestamp || $now.toISO() }; })()) }}",
+        "options": {}
+      },
+      "id": "6f5c8863-6abd-431f-936b-94ae045da6b0",
+      "name": "Log Followup Message - Properties",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1926,
+        5392
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { const prep = $('Prepare Log - Social Proof').item.json || {}; const body = String(prep.message_body || prep.message_summary || '').trim(); const uuid = String(prep.lead_uuid || prep.id || '').trim(); if (!uuid || !body) return {}; return { lead_id: uuid, channel: 'whatsapp', sender_type: 'follow_up', message_body: body, direction: 'outbound', created_at: prep.timestamp || $now.toISO() }; })()) }}",
+        "options": {}
+      },
+      "id": "6d820014-93ad-4bfb-accf-6d29db11cc67",
+      "name": "Log Followup Message - Social Proof",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1926,
+        4624
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { const prep = $('Prepare Log - Breakup').item.json || {}; const body = String(prep.message_body || prep.message_summary || '').trim(); const uuid = String(prep.lead_uuid || prep.id || '').trim(); if (!uuid || !body) return {}; return { lead_id: uuid, channel: 'whatsapp', sender_type: 'follow_up', message_body: body, direction: 'outbound', created_at: prep.timestamp || $now.toISO() }; })()) }}",
+        "options": {}
+      },
+      "id": "738a0e01-3948-44bf-9ad4-decf1890cced",
+      "name": "Log Followup Message - Breakup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1926,
+        4048
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/leads?id=eq.{{ $('Persist Lead - Supabase').first().json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"last_contact_at\": $now.toISO(),\n  \"follow_up_step\": 1\n} }}",
+        "options": {}
+      },
+      "id": "2e39df4c-692c-440c-805f-35a4425e815c",
+      "name": "Update Lead - Welcome Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2924,
+        5928
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "id-1",
+              "leftValue": "={{ $json.wa_enabled }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "893b84c6-5f9e-4ded-9f49-0a8847b8f79d",
+      "name": "WA Enabled Check - Comparison",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        452,
+        4336
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "62e9ea83-c508-4198-9d47-ef70fb919a8c",
+      "name": "NoOp - Skip WA Comparison",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        452,
+        4496
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function toDisplayFirstName(raw) {\n  const n = String(raw || '').trim().replace(/\\s+/g, ' ');\n  if (!n) return '';\n  const low = n.toLowerCase();\n  if (/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low)) return '';\n  const first = n.split(/\\s+/)[0] || '';\n  if (/^(test|followup|demo)$/i.test(first)) return '';\n  return first;\n}\nconst lead = $('Route By Action').first().json || {};\nconst email = $input.first().json || {};\nconst subject = String(email.email_subject || 'Property comparison').trim();\nconst first = toDisplayFirstName(lead.name);\nconst greet = first ? ('Hi ' + first + '! 👋') : 'Hi there! 👋';\nconst msg =\n  greet + '\\n\\n' +\n  'Maine aapke email par 3 projects ka detailed comparison bheji hai.\\n' +\n  'Subject: ' + subject + '\\n\\n' +\n  'Agar inbox mein na dikhe to spam/promotions check karein. Reply karein agar call ya site visit chahiye.';\nreturn [{ json: { ...email, wa_nudge_text: msg, phone: lead.phone || '' } }];\n"
+      },
+      "id": "a09d1312-9119-47a5-8162-b14689772e47",
+      "name": "Build Email WA Nudge",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1564,
+        4320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'https://api.interakt.ai/v1/public/message/'; var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var id = String(lead.wa_phone_id || $env.SSP_WA_PHONE_ID || $env.WA_PHONE_ID || '').trim(); if (!id) throw new Error('followup_missing_wa_phone_id'); return 'https://graph.facebook.com/v18.0/' + id + '/messages'; })() }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ (function(){ // [ivvlyn] followup engine hardening v1\nif ((function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })()) return 'Basic ' + String($env.INTERAKT_API_KEY || '').trim().replace(/[\\r\\n\\t ]+/g, ''); var lead = $json || {}; try { lead = $('Merge Client Into Lead').item.json || lead; } catch (e) {} var t = String(lead.wa_token || $env.SSP_WA_TOKEN || $env.WA_TOKEN || '').trim(); t = t.replace(/[\\r\\n\\t \\u00a0]+/g, ''); if (!t) throw new Error('followup_missing_wa_token'); return 'Bearer ' + t; })() }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (function(){ function toDisplayFirstName(raw){var n=String(raw||'').trim().replace(/\\s+/g,' ');if(!n)return'';var low=n.toLowerCase();if(/^(test|followup|follow-up|whatsapp lead|unknown|user|lead|na|n\\/a|there|customer|test user|test lead|demo|whatsapp)$/.test(low))return'';var first=n.split(/\\s+/)[0]||'';if(/^(test|followup|demo)$/i.test(first))return'';return first;} function fixVaaniHindiFeminine(text){var t=String(text||'');t=t.replace(/\\bsocha aapko touch karta hoon\\b/gi,'socha aapko touch karti hoon');t=t.replace(/\\btouch karta hoon\\b/gi,'touch karti hoon');t=t.replace(/\\bkarwa deta hoon\\b/gi,'karwa deti hoon');t=t.replace(/\\barrange karwa deta\\b/gi,'arrange karwa deti');t=t.replace(/\\bkar sakta hoon\\b/gi,'kar sakti hoon');t=t.replace(/\\bkar dunga\\b/gi,'kar dungi');t=t.replace(/\\bMaine aapke email par([^\\n]+?) bheja hai\\b/gi,'Maine aapke email par$1 bheji hai');t=t.replace(/\\bMaine aapko([^\\n]+?) bheja hai\\b/gi,'Maine aapko$1 bheji hai');return t;} function fixBadNameGreeting(text,rawName){var t=String(text||'').trim();var first=toDisplayFirstName(rawName);if(!first){t=t.replace(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)(followup|follow-up|test|demo|user|lead|customer)\\s*[!,.]?\\s*/i,'$1$2');return fixVaaniHindiFeminine(t);}var m=t.match(/^(hi|hey|hello|hii|namaste)([!,.\\s]*)/i);if(m){var rest=t.slice(m[0].length);for(var i=0;i<3;i++){rest=rest.replace(new RegExp('^'+first+'[!,.\\s]*','i'),'');rest=rest.replace(/^(?:mr|mrs|ms)\\.?\\s*\\S+[!,.\\s]*/i,'');}t=m[1]+(m[2]||' ')+first+'! '+rest.replace(/^\\s+/,'');}else if(t){t='Hi '+first+'! '+t;}return fixVaaniHindiFeminine(t);} function ivvStripLeadingGreeting(text,rawName){var t=String(text||'').trim();if(!t)return t;var first=toDisplayFirstName(rawName);if(first){var esc=first.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');t=t.replace(new RegExp('^((?:hi|hey|hello|hii|namaste)[!,\\.\\\\s]*)+'+esc+'[!,\\.\\\\s]*','i'),'').trim();}t=t.replace(/^((?:hi|hey|hello|hii|namaste)[!,\\.\\s]*)+/i,'').trim();return t;} function ivvPrependVaaniIntro(body,rawName){var b=String(body||'').trim();if(!b)return b;if(/\\bvaani\\b/i.test(b))return b;if(b.length>80&&/\\bvaani\\b/i.test(b))return b;var who=toDisplayFirstName(rawName)||'there';var stripped=ivvStripLeadingGreeting(b,rawName);if(!stripped&&b.length>20)return b;b=stripped||b;var intro='Hi '+who+'! Main Vaani hoon, Sarthak Singapore Group se.';return b?intro+'\\n\\n'+b:intro;} function numberProjectOptions(t){var re=/\\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\\*?/gi;var m=t.match(re)||[];if(m.length<2||/\\n\\s*\\d+\\)/.test(t))return t;var n=0;return t.replace(re,function(x){n+=1;var bare=x.replace(/\\*/g,'');return n+') *'+bare+'*';});} function structureWhatsAppProse(text){var t=String(text||'').trim();if(!t)return t;t=t.replace(/\\\\n/g,'\\n');t=t.replace(/^((?:Got it|Perfect|Great|Bilkul|Sure|Wonderful|Thanks|Thank you)[^.!?\\n]*[!?.])\\s+/i,'$1\\n\\n');t=t.replace(/([.!?])\\s+([\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}])/gu,'$1\\n\\n$2');t=t.replace(/\\b((?:\\d+|two|teen|do)\\s+strong\\s+options?\\s+hain?|options?\\s+hain?|choices?\\s+hain?)\\s+—\\s+/gi,'$1:\\n\\n');t=t.replace(/\\)\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,')\\n\\n');t=t.replace(/\\s+ya\\s+(?=\\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi,'\\n\\n');t=numberProjectOptions(t);t=t.replace(/([.!)])\\s+(Aap\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/([.!)])\\s+(Kya\\s+[^?\\n]{8,}\\?)\\s*$/i,'$1\\n\\n$2');t=t.replace(/\\s+—\\s+(?=[A-Za-z\\u0900-\\u097F][^?\\n]{3,}\\?)\\s*$/u,'\\n\\n');t=t.replace(/([.!?])\\s+(For\\s+[^,]+,\\s)/i,'$1\\n\\n$2');return t.replace(/[ \\t]+\\n/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim();} function polishVaaniMessage(text,rawName){return structureWhatsAppProse(fixBadNameGreeting(String(text||''),rawName));} var useInterakt = (function(){ var prov = String($env.MESSAGING_PROVIDER || 'auto').toLowerCase(); var iKey = String($env.INTERAKT_API_KEY || '').trim(); if (prov === 'meta') return false; if (prov === 'interakt') return !!iKey; return !!iKey; })(); var lead = $('Route By Action').item.json || {}; var msg = polishVaaniMessage(String($json.wa_nudge_text || '').trim(), lead.name); if (!msg) throw new Error('email_wa_nudge_missing_text'); var rawTo = String($json.phone || lead.phone || '').trim(); var digits = rawTo.replace(/\\D/g, ''); if (digits.startsWith('9191') && digits.length === 14 && /^[6-9]/.test(digits.slice(4))) digits = '91' + digits.slice(4); if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; if (!digits) throw new Error('email_wa_nudge_missing_phone'); if (useInterakt) {   var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim();   if (!cc.startsWith('+')) cc = '+' + cc.replace(/\\D/g, '');   var local = digits;   var ccDigits = cc.replace(/\\D/g, '');   if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length);   return { countryCode: cc, phoneNumber: local, type: 'Text', data: { message: msg.substring(0, 4096) } }; } var inner = {}; inner.body = msg.substring(0, 4096); var o = {}; o.messaging_product = 'whatsapp'; o.to = digits; o.type = 'text'; o.text = inner; return o; })() }}",
+        "options": {}
+      },
+      "id": "bf58e110-91f5-4e05-a5df-85353069eec3",
+      "name": "Send WhatsApp - Email Nudge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1784,
+        4320
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { const prep = $('Prepare Log - Urgent').item.json || {}; const body = String(prep.message_body || prep.message_summary || '').trim(); const uuid = String(prep.lead_uuid || prep.id || '').trim(); if (!uuid || !body) return {}; return { lead_id: uuid, channel: 'whatsapp', sender_type: 'follow_up', message_body: body, direction: 'outbound', created_at: prep.timestamp || $now.toISO() }; })()) }}",
+        "options": {}
+      },
+      "id": "08a6e07c-7516-4a3e-8022-4f3451982e51",
+      "name": "Log Followup Message - Urgent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1926,
+        5008
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ (() => {\n  const rb = $('Rule-Based Scoring Engine').first().json || {};\n  const lid = String(rb.lead_id || rb.id || '').trim();\n  const cid = String(rb.client_id || '').trim();\n  const base = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  if (lid) return base + '/rest/v1/leads?lead_id=eq.' + encodeURIComponent(lid);\n  const raw = String($('Extract Phone Number').first().json.phone || rb.phone || '').trim();\n  let d = raw.replace(/\\D/g, '');\n  if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;\n  while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');\n  const variants = new Set();\n  if (d) {\n    variants.add(d);\n    variants.add('+' + d);\n    if (d.startsWith('91') && d.length > 10) variants.add(d.slice(2));\n  }\n  if (raw) variants.add(raw);\n  const orExpr = [...variants].filter(Boolean).map((v) => 'phone.eq.' + encodeURIComponent(v)).join(',');\n  if (orExpr && cid) return base + '/rest/v1/leads?and=(or(' + orExpr + '),client_id.eq.' + encodeURIComponent(cid) + ')';\n  throw new Error('update_lead_missing_lead_id');\n})() }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY || '') }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {function __ivvDbStage(s){const m={intro_sent:'contacted',configuration_sent:'qualified',budget_received:'interested',visit_push:'follow_up',visit_day_collected:'follow_up',visit_time_collected:'follow_up',visit_scheduled:'site_visit_booked',visited:'site_visit_completed',negotiating:'negotiation',closed_won:'won',closed_lost:'lost',blocked:'dnd'};const x=String(s||'new').toLowerCase();return m[x]||x;}  const rb = $('Rule-Based Scoring Engine').first().json || {};  const patch = {    score: rb.new_score,    status: rb.new_status,    last_reply_at: $now.toISO(),    last_contact_at: $now.toISO(),    last_customer_message_at: $now.toISO(),    dnd: rb.blocked ? true : false,    follow_up_paused: rb.follow_up_paused || false,  };  if (rb.bhk_preference) patch.bhk_preference = rb.bhk_preference;  if (rb.location_preference) patch.location_preference = rb.location_preference;  if (rb.budget) patch.budget = rb.budget;  if (rb.next_stage) patch.stage = __ivvDbStage(rb.next_stage);  else if (rb.stage) patch.stage = __ivvDbStage(rb.stage);  return patch;})() }}"
+      },
+      "id": "589e1446-e2ed-4cbf-a386-483b6bded3f6",
+      "name": "Sync Lead Score - RBSE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1788,
+        3336
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// [ivvlyn] outbound cooldown v7\nconst RAPID_BURST_MS = 4000;\n\nfunction unwrapRow(raw) {\n  if (Array.isArray(raw)) return raw[0] || {};\n  return raw && typeof raw === 'object' ? raw : {};\n}\n\nfunction isDeferralAck(text) {\n  const s = String(text || '').trim();\n  if (!s) return false;\n  const low = s.toLowerCase().replace(/[!.,?]/g, '').replace(/\\s+/g, ' ').trim();\n  if (/^(main|mein)\\s+dekh\\s+let[ai]\\s+hu$/.test(low)) return true;\n  if (/^(main|mein)\\s+soch(?:ta|ti)\\s+hu$/.test(low)) return true;\n  if (/^(baad mein|kal|phir)\\s+(?:baat|dekhenge|batana)/.test(low)) return true;\n  if (s.length <= 28 && /^(ok|thanks|thik)[\\s,]/.test(low) && /dekh|soch|baad/.test(low)) return true;\n  return false;\n}\n\nfunction resolveLeadUuid() {\n  const sources = [\n    () => $input.first().json,\n    () => $('Rule-Based Scoring Engine').first().json,\n    () => $('Read Leads - Reply Detection').first().json,\n    () => $('Persist Lead - Supabase').first().json,\n    () => $('Normalize Lead Data').first().json,\n  ];\n  for (const fn of sources) {\n    try {\n      const row = unwrapRow(fn());\n      const id = String(row.id || '').trim();\n      if (id) return id;\n    } catch (e) {}\n  }\n  return '';\n}\n\nfunction resolveInboundEventId() {\n  try {\n    const prep = $('Prep Existing Payload').first().json || {};\n    if (prep.dedup_event_id) return String(prep.dedup_event_id).trim();\n  } catch (e) {}\n  try {\n    const ded = $('Dedup Inbound Message').first().json || {};\n    if (ded.dedup_event_id) return String(ded.dedup_event_id).trim();\n  } catch (e1) {}\n  try {\n    const wh = $('Incoming Reply').first().json || {};\n    const body = wh.body || wh;\n    if (body.dedup_event_id) return String(body.dedup_event_id).trim();\n  } catch (e2) {}\n  try {\n    const ex = $('Extract Phone Number').first().json || {};\n    const mid = String(ex.message_id || ex.whatsapp_message_id || '').trim();\n    if (mid) return `inbound:wa:${mid}`;\n  } catch (e3) {}\n  return '';\n}\n\nfunction resolveInboundText() {\n  try {\n    const rb = unwrapRow($('Rule-Based Scoring Engine').first().json || {});\n    const t = String(rb.message_body || rb.message || rb.text || '').trim();\n    if (t) return t;\n  } catch (e) {}\n  try {\n    const ex = $('Extract Phone Number').first().json || {};\n    return String(ex.text || ex.message_body || '').trim();\n  } catch (e2) {}\n  return '';\n}\n\nfunction resolveReplyText() {\n  try {\n    const p = $('Parse Enhanced Reply').first().json || {};\n    const t = String(p.reply_text || '').trim();\n    if (t) return t;\n  } catch (e) {}\n  const j = $input.first().json || {};\n  return String(j.reply_text || '').trim();\n}\n\nfunction resolveSuppressSend() {\n  try {\n    const p = $('Parse Enhanced Reply').first().json || {};\n    if (p.suppress_send === true || String(p.suppress_send).toLowerCase() === 'true') return true;\n  } catch (e) {}\n  return false;\n}\n\nasync function postIdempotency(eventId) {\n  const supabaseUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\n  const key = $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY;\n  if (!supabaseUrl || !key) return { claimed: false, reason: 'missing_config' };\n  try {\n    await this.helpers.httpRequest({\n      method: 'POST',\n      url: `${supabaseUrl}/rest/v1/webhook_idempotency`,\n      headers: {\n        apikey: key,\n        Authorization: `Bearer ${key}`,\n        'Content-Type': 'application/json',\n        Prefer: 'return=minimal',\n      },\n      body: {\n        provider: 'vaani',\n        event_id: eventId,\n        payload: { path: 'outbound_send', event_id: eventId },\n        processed_at: new Date().toISOString(),\n      },\n    });\n    return { claimed: true, reason: 'claimed', event_id: eventId };\n  } catch (e) {\n    const sc = Number(e.statusCode || e.httpCode || e.status || 0);\n    const msg = String((e && e.message) || e);\n    if (sc === 409 || /409|23505|duplicate key|already exists/i.test(msg)) {\n      return { claimed: false, reason: 'duplicate_outbound', event_id: eventId };\n    }\n    return { claimed: false, reason: 'claim_error', detail: msg.slice(0, 200), event_id: eventId };\n  }\n}\n\nasync function tryClaimOutbound(leadUuid, inboundEventId, inboundText) {\n  if (isDeferralAck(inboundText)) {\n    return { claimed: false, reason: 'soft_ack_skip' };\n  }\n\n  if (inboundEventId) {\n    const msgId = `outbound:${leadUuid}:${inboundEventId.replace(/^inbound:/, '')}`;\n    const msgClaim = await postIdempotency.call(this, msgId);\n    if (!msgClaim.claimed) {\n      return { claimed: false, reason: 'duplicate_outbound', event_id: msgClaim.event_id || msgId };\n    }\n    return { claimed: true, reason: 'claimed', event_id: msgClaim.event_id || msgId };\n  }\n\n  const burstId = `outbound:${leadUuid}:rapid:${Math.floor(Date.now() / RAPID_BURST_MS)}`;\n  const burst = await postIdempotency.call(this, burstId);\n  if (!burst.claimed) {\n    return { claimed: false, reason: 'burst_coalesce', event_id: burst.event_id || burstId };\n  }\n  return { claimed: true, reason: 'claimed', event_id: burst.event_id || burstId };\n}\n\nlet lead = unwrapRow($input.first().json || {});\nconst leadUuid = resolveLeadUuid();\nconst inboundEventId = resolveInboundEventId();\nconst inboundText = resolveInboundText();\nconst replyText = resolveReplyText();\nconst suppressSend = resolveSuppressSend();\n\nif (suppressSend || !replyText) {\n  return [{\n    json: {\n      ...lead,\n      id: leadUuid || lead.id,\n      reply_text: '',\n      outbound_cooldown_skip: true,\n      cooldown_reason: suppressSend ? 'suppress_send' : 'empty_reply',\n    },\n  }];\n}\n\nconst leadDnd = lead.dnd === true || String(lead.dnd).toLowerCase() === 'true';\nif (leadDnd && !inboundEventId) {\n  return [{ json: { ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'dnd' } }];\n}\n\nif (!leadUuid) {\n  return [{ json: { ...lead, reply_text: replyText, outbound_cooldown_skip: true, cooldown_reason: 'no_lead_uuid_fail_closed' } }];\n}\n\nconst claim = await tryClaimOutbound.call(this, leadUuid, inboundEventId, inboundText);\nif (!claim.claimed) {\n  return [{\n    json: {\n      ...lead,\n      id: leadUuid,\n      reply_text: replyText,\n      outbound_cooldown_skip: true,\n      cooldown_reason: claim.reason,\n      cooldown_event_id: claim.event_id || '',\n    },\n  }];\n}\n\nreturn [{ json: { ...lead, id: leadUuid, reply_text: replyText, outbound_cooldown_skip: false, dnd: false } }];\n"
+      },
+      "id": "449107b6-0dc1-456d-b682-9e8f3f64519e",
+      "name": "Outbound Cooldown Guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        3536
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "133deaa7-48b0-4586-a073-93fca4f15a77",
+              "leftValue": "={{ $json.outbound_cooldown_skip }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a40ba6bb-43ba-436e-a297-ea18db77a277",
+      "name": "Outbound Cooldown Skip?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2144,
+        3536
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "60880475-bcd1-4410-bdcf-8921a01f5beb",
+      "name": "NoOp - Outbound Cooldown",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2144,
+        3664
       ]
     }
   ],
@@ -8690,7 +9151,7 @@
         ],
         [
           {
-            "node": "SMS Enabled Check",
+            "node": "WA Enabled Check - Urgent",
             "type": "main",
             "index": 0
           }
@@ -8704,7 +9165,7 @@
         ],
         [
           {
-            "node": "Claude - Email Comparison",
+            "node": "WA Enabled Check - Comparison",
             "type": "main",
             "index": 0
           }
@@ -8747,7 +9208,7 @@
       "main": [
         [
           {
-            "node": "Log to Supabase - Properties",
+            "node": "Log Followup Message - Properties",
             "type": "main",
             "index": 0
           }
@@ -8759,50 +9220,6 @@
         [
           {
             "node": "Notify Salesperson - Properties",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Claude - SMS Urgent": {
-      "main": [
-        [
-          {
-            "node": "Track Credit - SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Send SMS - Urgent": {
-      "main": [
-        [
-          {
-            "node": "Update Lead - SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Prepare Log - SMS": {
-      "main": [
-        [
-          {
-            "node": "Log to Supabase - SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Check Notify Owner - SMS": {
-      "main": [
-        [
-          {
-            "node": "Notify Salesperson - SMS",
             "type": "main",
             "index": 0
           }
@@ -8824,7 +9241,7 @@
       "main": [
         [
           {
-            "node": "Log to Supabase - Social Proof",
+            "node": "Log Followup Message - Social Proof",
             "type": "main",
             "index": 0
           }
@@ -8868,7 +9285,7 @@
       "main": [
         [
           {
-            "node": "Update Lead - Email",
+            "node": "Build Email WA Nudge",
             "type": "main",
             "index": 0
           }
@@ -8912,7 +9329,7 @@
       "main": [
         [
           {
-            "node": "Log to Supabase - Breakup",
+            "node": "Log Followup Message - Breakup",
             "type": "main",
             "index": 0
           }
@@ -9324,17 +9741,6 @@
         ]
       ]
     },
-    "Log to Supabase - SMS": {
-      "main": [
-        [
-          {
-            "node": "Check Notify Owner - SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Log to Supabase - Social Proof": {
       "main": [
         [
@@ -9395,17 +9801,6 @@
         [
           {
             "node": "Prepare Log - Properties",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Update Lead - SMS": {
-      "main": [
-        [
-          {
-            "node": "Prepare Log - SMS",
             "type": "main",
             "index": 0
           }
@@ -9820,53 +10215,7 @@
     },
     "NoOp - Skip WA Properties": {
       "main": [
-        [
-          {
-            "node": "Update Lead - Properties",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "SMS Enabled Check": {
-      "main": [
-        [
-          {
-            "node": "Claude - SMS Urgent",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "NoOp - Skip SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Track Credit - SMS": {
-      "main": [
-        [
-          {
-            "node": "Send SMS - Urgent",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "NoOp - Skip SMS": {
-      "main": [
-        [
-          {
-            "node": "Update Lead - SMS",
-            "type": "main",
-            "index": 0
-          }
-        ]
+        []
       ]
     },
     "WA Enabled Check - Social Proof": {
@@ -9900,20 +10249,14 @@
     },
     "NoOp - Skip WA Social Proof": {
       "main": [
-        [
-          {
-            "node": "Update Lead - Social Proof",
-            "type": "main",
-            "index": 0
-          }
-        ]
+        []
       ]
     },
     "Track Credit - Email": {
       "main": [
         [
           {
-            "node": "Parse Email Content",
+            "node": "Send WhatsApp - Email Nudge",
             "type": "main",
             "index": 0
           }
@@ -9951,13 +10294,7 @@
     },
     "NoOp - Skip WA Breakup": {
       "main": [
-        [
-          {
-            "node": "Update Lead - Breakup",
-            "type": "main",
-            "index": 0
-          }
-        ]
+        []
       ]
     },
     "Fetch Client Config Visit": {
@@ -10320,6 +10657,11 @@
             "node": "Notify Salesperson via WhatsApp",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Update Lead - Welcome Contact",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -10468,6 +10810,11 @@
             "node": "Fetch Projects Brochure",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Sync Lead Score - RBSE",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -10549,6 +10896,11 @@
     "Update Lead - Enhanced": {
       "main": [
         [
+          {
+            "node": "Outbound Cooldown Guard",
+            "type": "main",
+            "index": 0
+          },
           {
             "node": "Prep Zoho Payload",
             "type": "main",
@@ -10718,7 +11070,7 @@
       "main": [
         [
           {
-            "node": "Send Enhanced WA Reply",
+            "node": "Stage Calculator",
             "type": "main",
             "index": 0
           }
@@ -11411,6 +11763,229 @@
         [
           {
             "node": "Fetch Client Config 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Followup Message - Properties": {
+      "main": [
+        [
+          {
+            "node": "Log to Supabase - Properties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Followup Message - Social Proof": {
+      "main": [
+        [
+          {
+            "node": "Log to Supabase - Social Proof",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Followup Message - Breakup": {
+      "main": [
+        [
+          {
+            "node": "Log to Supabase - Breakup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA Enabled Check - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Claude - WhatsApp Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NoOp - Skip WA Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude - WhatsApp Urgent": {
+      "main": [
+        [
+          {
+            "node": "Track Credit - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Update Lead - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Lead - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Prepare Log - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Log - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Log Followup Message - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Credit - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Supabase - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Check Notify Owner - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Notify Owner - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Notify Salesperson - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NoOp - Skip WA Urgent": {
+      "main": [
+        []
+      ]
+    },
+    "NoOp - Skip WA Comparison": {
+      "main": [
+        []
+      ]
+    },
+    "Build Email WA Nudge": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp - Email Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp - Email Nudge": {
+      "main": [
+        [
+          {
+            "node": "Update Lead - Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA Enabled Check - Comparison": {
+      "main": [
+        [
+          {
+            "node": "Claude - Email Comparison",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NoOp - Skip WA Comparison",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Followup Message - Urgent": {
+      "main": [
+        [
+          {
+            "node": "Log to Supabase - Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync Lead Score - RBSE": {
+      "main": [
+        []
+      ]
+    },
+    "Outbound Cooldown Guard": {
+      "main": [
+        [
+          {
+            "node": "Outbound Cooldown Skip?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outbound Cooldown Skip?": {
+      "main": [
+        [
+          {
+            "node": "NoOp - Outbound Cooldown",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Enhanced WA Reply",
             "type": "main",
             "index": 0
           }
