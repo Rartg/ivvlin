@@ -26,6 +26,7 @@ const fn = new Function(
     wantsSalespersonContact, buildSalespersonContactReply, enforceSalespersonContactRequest,
     wantsCallingTime, buildCallingTimeReply, buildBrokerCatalogPickReply,
     resolveBrokerCatalogPick, isBrokerLead,
+    stripLeakedReplacementPlaceholders,
   };`,
 );
 
@@ -56,6 +57,7 @@ const {
   buildBrokerCatalogPickReply,
   resolveBrokerCatalogPick,
   isBrokerLead,
+  stripLeakedReplacementPlaceholders,
   repairGluedDriveUrls,
   buildBrochureResendReply,
   threadContainsBrochureUrl,
@@ -185,6 +187,24 @@ test("Oracle Rau map ask — Claude location text without URL gets map link", ()
   assert.match(out, /Google Maps/i);
 });
 
+test("Recent batch location ask appends map even when current event is rate", () => {
+  const lead = {
+    name: "Vinita jain",
+    primary_project_name: "Singapore Miracle",
+    property_interest: "Singapore Miracle",
+    primary_salesperson_name: "Nayan Vagrecha",
+    primary_salesperson_phone: "917471185956",
+    message_body: "Rate Kya hai",
+  };
+  const thread =
+    "Customer: Rate Kya hai\n" +
+    "Customer: Location";
+  const noPrice = buildNoPriceReply(lead, thread);
+  const out = ensureMapLinkPresent(noPrice, lead, thread);
+  assert.match(out, /maps\.app\.goo\.gl\/3eH1ySeSxVbbxaVp6/);
+  assert.match(out, /Navlakha Square, Indore/i);
+});
+
 test("buildLocationMapReply includes map for luxuria", () => {
   const lead = { name: "Test", primary_project_name: "Luxuria" };
   const out = buildLocationMapReply(lead, "luxuria");
@@ -273,6 +293,19 @@ test("buildBrochureResendReply uses clean Riyasat link on own line", () => {
   assert.ok(!out.includes("viewIsme"));
 });
 
+test("explicit brochure ask appends brochure when draft forgot link", () => {
+  const lead = applyProjectAssetsToLead(
+    {
+      name: "Ruchita Nagar",
+      primary_project_name: "The Grand Riyasat",
+      message_body: "Brochure bhej do",
+    },
+    "the-grand-riyasat",
+  );
+  const out = enforceProjectMedia("Bilkul, main brochure share kar rahi hoon.", lead, "");
+  assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
+});
+
 test("threadContainsBrochureUrl detects prior send", () => {
   const thread = `Vaani: Yeh lo brochure\n${RIYASAT_BROCHURE}`;
   assert.equal(threadContainsBrochureUrl(thread, RIYASAT_BROCHURE), true);
@@ -330,6 +363,40 @@ test("broker catalog pick 1 maps to One Street", () => {
   assert.match(out, /Singapore One Street/i);
   assert.ok(!/Singapore Miracle/i.test(out));
   assert.ok(out.includes("drive.google.com"));
+});
+
+test("strips leaked replacement placeholders from reply boundaries", () => {
+  const bad = `$1
+
+😊 Hamare paas two premium plotted options hain:
+
+1) *The Grand Virasat* (200 acres, 800+ families, 4000-*12000 sq ft* plots, Kanadiya side) aur 2) *The Grand Riyasat* (77 plots, *1800 sq ft* uniform, Super Corridor, 90% ready)$1
+
+$2`;
+  const out = stripLeakedReplacementPlaceholders(bad);
+  assert.doesNotMatch(out, /\$\d+/);
+  assert.match(out, /The Grand Virasat/);
+  assert.match(out, /The Grand Riyasat/);
+});
+
+test("strips leaked placeholders glued directly onto words (live client-reported bug)", () => {
+  const bad = `Bahut acha!
+So you're interested in 1) 1) Singapore Marina - 3
+BHK aur 4 BHK luxury apartments near Bombay
+Hospital.
+Aap kab site visit ke liye free hain - weekday ya weekend better rahega$1
+$2 2) 2) Singapore Marina
+Vijay Nagar, Indore
+Hamare specialist Pooja Joshi site par milenge$1
+$2 +91 74711 70193
+Call karke apna time fix kar sakte ho.`;
+  const out = stripLeakedReplacementPlaceholders(bad);
+  assert.doesNotMatch(out, /\$\d+/);
+  assert.doesNotMatch(out, /1\)\s+1\)/);
+  assert.doesNotMatch(out, /2\)\s+2\)/);
+  assert.match(out, /rahega\n/);
+  assert.match(out, /milenge\n/);
+  assert.match(out, /\+91 74711 70193/);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

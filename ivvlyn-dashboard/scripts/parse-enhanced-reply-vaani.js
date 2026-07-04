@@ -259,6 +259,23 @@ function enforceProjectSalesperson(text, lead) {
   return t;
 }
 
+/**
+ * Strips leaked JS `.replace()` backreferences (`$1`, `$2`, ...). SSP/Vaani text never legitimately
+ * contains a `$` followed by digits (prices are ₹/Rs/lakh/crore only), so any `$\d+` here is always
+ * leakage — including when glued directly onto a word with no boundary, e.g. "milenge$1" — and is
+ * safe to remove unconditionally rather than only at whitespace/punctuation boundaries.
+ */
+function stripLeakedReplacementPlaceholders(text) {
+  return String(text || "")
+    .replace(/\$\d+/g, "")
+    .replace(/(^|\s)(\d+\))\s+\2(?=\s|$)/g, "$1$2")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 text = stripLeadingPlannerMonologue(String(text || "").trim());
 
 let lead = {};
@@ -283,6 +300,7 @@ text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
 text = fixBadSalutation(text, lead?.name);
 text = enforceFirstTouchVaaniIntro(text, lead, threadNorm, threadMsgCount);
 text = enforceProjectSalesperson(text, lead);
+text = stripLeakedReplacementPlaceholders(text);
 let merge = {};
 try {
   merge = $("Merge Client Into Lead").first().json || {};

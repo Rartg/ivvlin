@@ -4,24 +4,60 @@ type TemplateComponent = {
   sub_type?: string;
   parameters?: TemplateParameter[];
 };
+type JsonRecord = Record<string, unknown>;
 
 function looksLikeOpaqueToken(text: string): boolean {
   const t = text.trim();
   return t.length > 80 && t.includes(".") && /^[A-Za-z0-9._-]+$/.test(t);
 }
 
+/**
+ * Strips leaked JS `.replace()` backreferences (`$1`, `$2`, ...) from stored message bodies.
+ * SSP/Vaani text never legitimately contains a `$` followed by digits (prices are ₹/Rs/lakh/crore
+ * only), so any `$\d+` here is always leakage — including when glued directly onto a word with no
+ * boundary, e.g. "milenge$1" — and is safe to remove unconditionally. Kept in sync with
+ * stripLeakedReplacementPlaceholders in scripts/parse-enhanced-reply-minimal.js.
+ */
+function cleanRenderedMessageText(text: string): string {
+  return String(text ?? "")
+    .replace(/\$\d+/g, "")
+    .replace(/(^|\s)(\d+\))\s+\2(?=\s|$)/g, "$1$2")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function stripJsonFence(raw: string): string {
+  const t = String(raw ?? "").trim();
+  const trailing = t.match(/^([\s\S]*?)\s*```(?:json)?\s*[{[][\s\S]*?[}\]]\s*```\s*$/i);
+  if (trailing?.[1]?.trim()) return trailing[1].trim();
+  const fenced = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced?.[1]) return fenced[1].trim();
+  if (!t.startsWith("{") && !t.startsWith("[") && /[{[]/.test(t)) {
+    const m = t.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+    if (m?.[1]) return m[1].trim();
+  }
+  return t;
+}
+
 /** Turn Interakt/Meta template component JSON into readable chat text. */
 export function formatMessageBodyForDisplay(raw: string): string {
-  const t = String(raw ?? "").trim();
-  if (!t.startsWith("[{")) return t;
+  const t = stripJsonFence(String(raw ?? "").trim());
+  if (!t.startsWith("[{") && !t.startsWith("{")) return cleanRenderedMessageText(t);
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(t);
   } catch {
-    return t;
+    return cleanRenderedMessageText(t);
   }
-  if (!Array.isArray(parsed)) return t;
+
+  const fromObject = formatProviderPayloadObject(parsed);
+  if (fromObject) return cleanRenderedMessageText(fromObject);
+
+  if (!Array.isArray(parsed)) return cleanRenderedMessageText(t);
 
   const parts: string[] = [];
   for (const comp of parsed as TemplateComponent[]) {
@@ -37,15 +73,73 @@ export function formatMessageBodyForDisplay(raw: string): string {
     }
   }
 
-  return parts.length ? parts.join("\n") : t;
+  return cleanRenderedMessageText(parts.length ? parts.join("\n") : t);
+}
+
+function asRecord(value: unknown): JsonRecord | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => String(v ?? "").trim()).filter((v) => v && !looksLikeOpaqueToken(v));
+}
+
+function formatFollowupTemplate(name: string, params: string[]): string {
+  const p = params.map((v) => v.trim());
+  switch (name) {
+    case "ssp_followup_properties":
+      return `Hi ${p[0] || "there"},\n\nHope you are doing well. ${p[1] || ""}\n\nWould you like to schedule a site visit this weekend? Reply YES and we will confirm a slot.\n\n- Vaani, Sarthak Singapore Group`.trim();
+    case "ssp_followup_urgent":
+      return `Hi ${p[0] || "there"},\n\nQuick update on ${p[1] || "our project"}: ${p[2] || ""}\n\nReply to block a visit slot before units move.\n\n- Vaani`.trim();
+    case "ssp_followup_social":
+      return `Hi ${p[0] || "there"},\n\nWanted to share a quick success story: ${p[1] || ""}\n\nHappy to arrange a private showing if you are interested.\n\n- Vaani`.trim();
+    case "ssp_followup_comparison":
+      return `Hi ${p[0] || "there"},\n\n${p[1] || ""}\n\nReply for a site visit or call when ready.\n\n- Vaani, Sarthak Singapore Group`.trim();
+    case "ssp_followup_breakup":
+      return `Hi ${p[0] || "there"},\n\nNo pressure at all - I understand you may be busy. ${p[1] || ""}\n\nWhenever you are ready to explore ${p[2] || "Indore"}, we are here. Wishing you the best.\n\n- Vaani`.trim();
+    default:
+      return p.join(" - ");
+  }
+}
+
+function formatProviderPayloadObject(parsed: unknown): string {
+  const obj = asRecord(parsed);
+  if (!obj) return "";
+
+  const data = asRecord(obj.data);
+  const dataMessage = data && typeof data.message === "string" ? data.message.trim() : "";
+  if (dataMessage) return dataMessage;
+
+  const text = asRecord(obj.text);
+  const textBody = text && typeof text.body === "string" ? text.body.trim() : "";
+  if (textBody) return textBody;
+
+  const template = asRecord(obj.template);
+  const templateName = typeof template?.name === "string" ? template.name : "";
+  const bodyValues = stringList(template?.bodyValues);
+  if (templateName && bodyValues.length) return formatFollowupTemplate(templateName, bodyValues);
+  if (bodyValues.length) return bodyValues.join(" - ");
+
+  const params = stringList(obj.params);
+  const sessionText = typeof obj.session_text === "string" ? obj.session_text.trim() : "";
+  if (sessionText) return sessionText;
+  if (params.length === 2) return formatFollowupTemplate("ssp_followup_properties", params);
+  if (params.length === 3) return formatFollowupTemplate("ssp_followup_urgent", params);
+  if (params.length) return params.join(" - ");
+
+  return "";
 }
 
 export function isInteraktTemplateComponentsJson(raw: string): boolean {
-  const t = String(raw ?? "").trim();
-  if (!t.startsWith("[{")) return false;
+  const t = stripJsonFence(String(raw ?? "").trim());
+  if (!t.startsWith("[{") && !t.startsWith("{")) return false;
   try {
     const parsed = JSON.parse(t);
-    return Array.isArray(parsed) && parsed.some((c) => c && typeof c === "object" && "type" in c);
+    if (Array.isArray(parsed)) return parsed.some((c) => c && typeof c === "object" && "type" in c);
+    const obj = asRecord(parsed);
+    const template = asRecord(obj?.template);
+    return !!template || String(obj?.type || "").toLowerCase() === "template";
   } catch {
     return false;
   }

@@ -1003,6 +1003,83 @@ function shouldSuppressOutboundReply(lead, threadNorm) {
   return false;
 }
 
+function isShortContinuationFragment(text) {
+  const s = parseInboundDisplay(text)
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+$/g, "")
+    .replace(/\s+/g, " ");
+  if (!s) return false;
+  if (isExplicitCustomerRequest(s)) return false;
+  return s.length <= 14 && /^(ha|haan|haa|yes|ok|okay|sir|madam|mam|ji|se|ka|ke|ko|aur|and|then|to|theek|thik)$/.test(s);
+}
+
+function buildShortAcknowledgementReply(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const recent = recentAssistantText(threadNorm, 5);
+  const spName = String(lead?.primary_salesperson_name || "").trim();
+  const who = spName || (/priyanka/i.test(recent) ? "Priyanka mam" : "team");
+
+  if (isDeferralAck(inbound)) {
+    return "Theek hai, noted. Jab aap ready ho, yahin message kar dena.";
+  }
+  if (/number|nmbr|call|phone|bol|bool|bata|mam|sir/i.test(inbound) || /call|number|phone|mam|priyanka/i.test(recent)) {
+    return `Bilkul, main ${who} ko note forward kar dungi. Aapka latest message unhe share kar diya jayega.`;
+  }
+  if (recentAssistantPushedSiteVisit(threadNorm)) {
+    return "Noted. Site visit wali baat confirm hai; timing change karni ho ya koi doubt ho toh yahin message kar dena.";
+  }
+  return "Theek hai, noted. Main yahin hoon; koi bhi question ho toh message kar dena.";
+}
+
+function normalizedRepeatKey(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\+?\d[\d\s-]{7,}\d/g, " ")
+    .replace(/[^\w\u0900-\u097F]+/g, " ")
+    .replace(/\b(hi|hello|hey|hii|namaste|ji|sir|mam|maam|bilkul|perfect|great|wonderful|😊|🙏)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenSimilarity(a, b) {
+  const aa = new Set(normalizedRepeatKey(a).split(" ").filter((x) => x.length > 2));
+  const bb = new Set(normalizedRepeatKey(b).split(" ").filter((x) => x.length > 2));
+  if (!aa.size || !bb.size) return 0;
+  let inter = 0;
+  for (const x of aa) if (bb.has(x)) inter++;
+  return inter / Math.min(aa.size, bb.size);
+}
+
+function looksLikeRepeatedAssistantReply(text, threadNorm) {
+  const t = normalizedRepeatKey(text);
+  if (!t || t.length < 30) return false;
+  const recent = extractRecentAssistantBodies(threadNorm, 5);
+  return recent.some((prev) => {
+    const p = normalizedRepeatKey(prev);
+    if (!p || p.length < 30) return false;
+    if (p.includes(t) || t.includes(p)) return true;
+    return tokenSimilarity(t, p) >= 0.72;
+  });
+}
+
+function makeReplyNonRepeating(text, lead, threadNorm) {
+  const t = String(text || "").trim();
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (!t) return t;
+  if (
+    recentAssistantPushedSiteVisit(threadNorm) &&
+    (isSoftAcknowledgment(inbound) || isShortContinuationFragment(inbound))
+  ) {
+    return buildShortAcknowledgementReply(lead, threadNorm);
+  }
+  if (looksLikeRepeatedAssistantReply(t, threadNorm)) {
+    return buildShortAcknowledgementReply(lead, threadNorm);
+  }
+  return t;
+}
+
 /** Same signals as Claude user message — CRM can lag; thread is authoritative in the same execution. */
 function threadSaysOngoingConversation(threadNorm, threadMsgCount) {
   const tn = String(threadNorm || "");
@@ -1437,6 +1514,23 @@ function fixBrokenUrls(text) {
   return canonicalizeDriveBrochureUrls(t);
 }
 
+/**
+ * Strips leaked JS `.replace()` backreferences (`$1`, `$2`, ...). SSP/Vaani text never legitimately
+ * contains a `$` followed by digits (prices are ₹/Rs/lakh/crore only), so any `$\d+` here is always
+ * leakage — including when glued directly onto a word with no boundary, e.g. "milenge$1" — and is
+ * safe to remove unconditionally rather than only at whitespace/punctuation boundaries.
+ */
+function stripLeakedReplacementPlaceholders(text) {
+  return String(text || "")
+    .replace(/\$\d+/g, "")
+    .replace(/(^|\s)(\d+\))\s+\2(?=\s|$)/g, "$1$2")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function stripDuplicateBlocks(text, threadNorm, opts) {
   const preserveVisitBundle = !!(opts && opts.preserveVisitBundle);
   const forceMap = !!(opts && opts.forceMap);
@@ -1675,14 +1769,22 @@ function textPromisesLocationWithoutMap(text) {
   );
 }
 
-function ensureMapLinkPresent(text, lead) {
+function recentCustomerAskedLocation(threadNorm, limit = 4) {
+  const msgs = parseThreadMessages(threadNorm).filter((m) => /^Customer$/i.test(m.role));
+  const recent = msgs.slice(Math.max(0, msgs.length - limit));
+  return recent.some((m) => wantsLocation(parseInboundDisplay(m.body)));
+}
+
+function ensureMapLinkPresent(text, lead, threadNorm) {
   const inboundRaw = parseInboundDisplay(lead?.message_body || lead?.message || "");
   if (wantsSalespersonContact(inboundRaw)) return String(text || "").trim();
-  const needsMap = wantsLocation(inboundRaw) || textPromisesLocationWithoutMap(text);
+  const threadAskedLocation = recentCustomerAskedLocation(threadNorm);
+  const needsMap = wantsLocation(inboundRaw) || threadAskedLocation || textPromisesLocationWithoutMap(text);
   if (!needsMap) return String(text || "").trim();
 
   const slug =
     inferProjectSlugFromHayFull(inboundRaw) ||
+    inferCustomerRequestedProjectSlug("", threadNorm, lead) ||
     inferProjectSlugFromHayFull(String(text || "")) ||
     inferProjectSlugFromHayFull(String(lead?.primary_project_name || lead?.property_interest || ""));
   if (!slug) return String(text || "").trim();
@@ -1693,7 +1795,7 @@ function ensureMapLinkPresent(text, lead) {
   if (String(text || "").includes(mapLink)) return String(text || "").trim();
 
   const mapOnly =
-    wantsLocation(inboundRaw) &&
+    (wantsLocation(inboundRaw) || threadAskedLocation) &&
     !/\b(brochure|broucer|broucher|video|vedio|rate|price|pricing|kitna)\b/i.test(inboundRaw);
   if (mapOnly) {
     const direct = buildLocationMapReply(enriched, slug);
@@ -1802,7 +1904,9 @@ function numberProjectOptions(t) {
   const re =
     /\*?(?:Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)\*?/gi;
   const matches = t.match(re) || [];
-  if (matches.length < 2 || /\n\s*\d+\)/.test(t)) return t;
+  if (matches.length < 2 || /(^|\s)\d+\)/.test(t)) return t;
+  const distinct = new Set(matches.map((m) => m.replace(/\*/g, "").toLowerCase()));
+  if (distinct.size < 2) return t;
   let n = 0;
   return t.replace(re, (x) => {
     n += 1;
@@ -1974,7 +2078,7 @@ try {
 lead = applyCustomerRequestedProjectFromInbound(lead, threadNorm);
 const inboundEarly = parseInboundDisplay(lead?.message_body || lead?.message || "");
 let handledOrganicGreeting = false;
-if (isBareGreeting(inboundEarly) && !isCtwaContextLead(lead) && !isBrokerLead(lead)) {
+if (isBareGreeting(inboundEarly)) {
   if (!threadSaysOngoingConversation(threadNorm, threadMsgCount)) {
     lead = {
       ...lead,
@@ -2019,7 +2123,7 @@ const visitBundleTurn = isVisitDetailsBundleTurn(lead, threadNorm, text);
 text = applyBrevityAndDedupe(text, lead, threadNorm, threadMsgCount);
 text = fixBrokenUrls(text);
 if (!handledOrganicGreeting) {
-  text = ensureMapLinkPresent(text, lead);
+  text = ensureMapLinkPresent(text, lead, threadNorm);
 }
 if (visitBundleTurn) {
   text = enforceSiteVisitDetailsBundle(text, lead);
@@ -2052,10 +2156,18 @@ if (!handledOrganicGreeting && (wantsPricingInquiry(inboundDisplay) || wantsPric
     text = buildBrochureResendReply(enriched);
   }
 }
+if (!handledOrganicGreeting) {
+  text = ensureMapLinkPresent(text, lead, threadNorm);
+}
 text = fixBrokenUrls(text);
 text = polishWhatsAppLayout(text, lead);
-const suppressSend =
-  suppressMetaEcho || (shouldSuppressOutboundReply(lead, threadNorm) && !String(text || "").trim());
+text = stripLeakedReplacementPlaceholders(text);
+if (!suppressMetaEcho && !String(text || "").trim() && shouldSuppressOutboundReply(lead, threadNorm)) {
+  text = buildShortAcknowledgementReply(lead, threadNorm);
+}
+text = makeReplyNonRepeating(text, lead, threadNorm);
+text = stripLeakedReplacementPlaceholders(text);
+const suppressSend = suppressMetaEcho || !String(text || "").trim();
 if (suppressSend) {
   text = "";
 }
