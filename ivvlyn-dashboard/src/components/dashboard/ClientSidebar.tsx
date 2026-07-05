@@ -42,6 +42,8 @@ export default function ClientSidebar({
   const nav = [
     { href: "/dashboard", label: "Dashboard", active: pathname === "/dashboard" },
     { href: "/dashboard/leads", label: "Leads", active: pathname.startsWith("/dashboard/leads") },
+    { href: "/dashboard/reports", label: "Reports", active: pathname.startsWith("/dashboard/reports") },
+    { href: "/dashboard/lead-credits", label: "Credits", active: pathname.startsWith("/dashboard/lead-credits") },
     { href: "/dashboard/settings", label: "Settings", active: pathname.startsWith("/dashboard/settings") },
   ];
 

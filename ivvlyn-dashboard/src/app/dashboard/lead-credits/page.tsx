@@ -3,7 +3,6 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import DashboardRealtime from "@/components/dashboard/realtime/DashboardRealtime";
 import LeadCreditsClient from "@/components/dashboard/lead-credits/LeadCreditsClient";
 import { fetchLeadCreditsReport, parseMonthKey } from "@/lib/dashboard/lead-credits-history";
-import { istMonthKey } from "@/lib/site-visits/ist-time";
 
 export default async function LeadCreditsPage({
   searchParams,
@@ -50,7 +49,9 @@ export default async function LeadCreditsPage({
   const resolved = searchParams ? await searchParams : undefined;
   const monthParam = typeof resolved?.month === "string" ? resolved.month : undefined;
   const report = await fetchLeadCreditsReport(supabase, clientId);
-  const initialMonthKey = parseMonthKey(monthParam, istMonthKey(new Date()));
+  const defaultPeriod =
+    report.months.find((m) => m.isCurrentMonth)?.monthKey ?? report.months[0]?.monthKey ?? "";
+  const initialMonthKey = parseMonthKey(monthParam, defaultPeriod);
 
   return (
     <>
@@ -60,8 +61,7 @@ export default async function LeadCreditsPage({
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Subscription</p>
           <h1 className="mt-2 text-[20px] font-semibold tracking-tight sm:text-[24px]">Lead credits</h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[#a3a3a3]">
-            Monthly lead quota from {report.subscriptionLabel} · {report.monthlyLimit} credits per calendar month ·{" "}
-            {report.planName}
+            {report.monthlyLimit} lead credits per billing period (resets on the 23rd) · {report.planName}
           </p>
         </div>
         <Suspense fallback={<div className="text-[13px] text-[#888]">Loading credits…</div>}>

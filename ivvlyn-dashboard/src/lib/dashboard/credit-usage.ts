@@ -1,6 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
-import { istMonthEndUtcIso, istMonthKey, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
+import {
+  billingAnchorDay,
+  billingPeriodEndUtcIso,
+  billingPeriodKey,
+  billingPeriodStartUtcIso,
+} from "@/lib/dashboard/billing-cycle";
 
 export type ClientCreditUsage = {
   used: number;
@@ -34,17 +39,22 @@ export async function fetchClientCreditUsage(
   clientId: string,
 ): Promise<ClientCreditUsage> {
   const now = new Date();
-  const monthKey = istMonthKey(now);
-  const monthStartIso = istMonthStartUtcIso(monthKey);
-  const monthEndIso = istMonthEndUtcIso(monthKey);
 
   const { data: clientRow } = await supabase
     .from("clients")
-    .select("lead_credit_limit")
+    .select("lead_credit_limit, billing_cycle_start")
     .eq("id", clientId)
     .maybeSingle();
 
-  const client = clientRow as { lead_credit_limit?: number | null } | null;
+  const client = clientRow as {
+    lead_credit_limit?: number | null;
+    billing_cycle_start?: string | null;
+  } | null;
+
+  const anchorDay = billingAnchorDay(client?.billing_cycle_start);
+  const periodKey = billingPeriodKey(now, anchorDay);
+  const monthStartIso = billingPeriodStartUtcIso(periodKey, anchorDay);
+  const monthEndIso = billingPeriodEndUtcIso(periodKey, anchorDay);
   const planName = planLabel(null);
 
   const [{ count: monthCount }, { count: totalCount }] = await Promise.all([

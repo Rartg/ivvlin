@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, Download } from "lucide-react";
 import type { Lead, Channel } from "@/lib/types";
 import {
   classifyLeadBucket,
@@ -236,7 +236,15 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                 {filter !== "all" ? ` · ${activeFilterLabel}` : ""}
               </p>
             </div>
-            <div className="w-full sm:w-[220px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/api/dashboard/reports/export?granularity=monthly"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-[11px] font-medium text-white hover:bg-white/10"
+              >
+                <Download size={13} />
+                Export report
+              </a>
+              <div className="w-full sm:w-[220px]">
               <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
                 <SelectTrigger className={inputClass}>
                   <SelectValue placeholder="Sort by" />
@@ -248,6 +256,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
                   <SelectItem value="visit_date">Visit date</SelectItem>
                 </SelectContent>
               </Select>
+              </div>
             </div>
           </div>
 

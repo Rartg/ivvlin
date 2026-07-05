@@ -3,11 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import {
-  istMonthKey,
-  istMonthKeysBetween,
-  istMonthLabel,
-  istMonthStartUtcIso,
-} from "@/lib/site-visits/ist-time";
+  billingAnchorDay,
+  billingPeriodEndUtcIso,
+  billingPeriodKey,
+  billingPeriodKeysBetween,
+  billingPeriodLabel,
+  billingPeriodStartUtcIso,
+} from "@/lib/dashboard/billing-cycle";
 
 export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
 
@@ -75,7 +77,7 @@ function planLabel(plan: string | null | undefined) {
   return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-function leadHasSiteVisit(
+export function leadHasSiteVisit(
   stage: string | null,
   visitDate: string | null,
   leadId: string,
@@ -142,9 +144,12 @@ export async function fetchLeadCreditsReport(
     lead_credit_limit?: number | null;
   } | null;
 
-  // History spans full subscription — never clip to rolling billing_cycle_start (hides prior months).
-  const subscriptionStartRaw = client?.created_at ?? now.toISOString();
-  const subscriptionStartIso = istMonthStartUtcIso(istMonthKey(subscriptionStartRaw));
+  const anchorDay = billingAnchorDay(client?.billing_cycle_start);
+  const subscriptionStartRaw = client?.billing_cycle_start ?? client?.created_at ?? now.toISOString();
+  const subscriptionStartIso = billingPeriodStartUtcIso(
+    billingPeriodKey(subscriptionStartRaw, anchorDay),
+    anchorDay,
+  );
   const monthlyLimit = resolveLeadCreditLimit(client?.lead_credit_limit);
   const planName = "Premium Plan";
 
@@ -206,17 +211,17 @@ export async function fetchLeadCreditsReport(
       display_status: leadDisplayStatus(raw.status, raw.stage, raw.score),
     };
 
-    const key = istMonthKey(raw.created_at);
+    const key = billingPeriodKey(raw.created_at, anchorDay);
     const bucket = leadsByMonth.get(key) ?? [];
     bucket.push(row);
     leadsByMonth.set(key, bucket);
   }
 
-  const currentMonthKey = istMonthKey(now);
-  const bucketMonthKeys = new Set(istMonthKeysBetween(subscriptionStartRaw, now));
-  for (const key of leadsByMonth.keys()) bucketMonthKeys.add(key);
+  const currentPeriodKey = billingPeriodKey(now, anchorDay);
+  const bucketPeriodKeys = new Set(billingPeriodKeysBetween(subscriptionStartRaw, now, anchorDay));
+  for (const key of leadsByMonth.keys()) bucketPeriodKeys.add(key);
 
-  const months: LeadCreditMonth[] = [...bucketMonthKeys]
+  const months: LeadCreditMonth[] = [...bucketPeriodKeys]
     .map((monthKey) => {
       const leads = (leadsByMonth.get(monthKey) ?? []).sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
@@ -228,11 +233,11 @@ export async function fetchLeadCreditsReport(
       const siteVisitsFromLeads = leads.filter((l) => l.site_visit_booked).length;
       const qualifiedCount = leads.filter((l) => l.vaani_qualified).length;
       const hotCount = leads.filter((l) => l.display_status === "hot").length;
-      const isCurrentMonth = monthKey === currentMonthKey;
+      const isCurrentMonth = monthKey === currentPeriodKey;
 
       return {
         monthKey,
-        monthLabel: istMonthLabel(monthKey),
+        monthLabel: billingPeriodLabel(monthKey, anchorDay),
         isCurrentMonth,
         leadsUsed,
         creditsLimit,
@@ -243,7 +248,7 @@ export async function fetchLeadCreditsReport(
         hotCount,
         siteVisitsFromLeads,
         leads,
-        _sort: new Date(istMonthStartUtcIso(monthKey)).getTime(),
+        _sort: new Date(billingPeriodStartUtcIso(monthKey, anchorDay)).getTime(),
       };
     })
     .sort((a, b) => b._sort - a._sort)
