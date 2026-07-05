@@ -88,35 +88,40 @@ function DataTable({
 }
 
 export default function LeadReportsClient({ data }: Props) {
-  const current = useMemo(() => data.monthly.find((m) => m.isCurrent) ?? data.monthly[0], [data.monthly]);
+  const monthly = data.monthly ?? [];
+  const calendarMonthly = data.calendarMonthly ?? monthly;
+  const weekly = data.weekly ?? [];
+  const billingLabel = data.currentBillingMonthLabel ?? data.currentPeriodLabel ?? "Current period";
+
+  const current = useMemo(() => monthly.find((m) => m.isCurrent) ?? monthly[0], [monthly]);
   const previousCal = useMemo(() => {
-    const idx = data.calendarMonthly.findIndex((m) => m.isCurrent);
-    return idx >= 0 ? data.calendarMonthly[idx + 1] ?? null : data.calendarMonthly[1] ?? null;
-  }, [data.calendarMonthly]);
+    const idx = calendarMonthly.findIndex((m) => m.isCurrent);
+    return idx >= 0 ? calendarMonthly[idx + 1] ?? null : calendarMonthly[1] ?? null;
+  }, [calendarMonthly]);
 
   const [pdfPeriod, setPdfPeriod] = useState(current?.periodKey ?? "");
-  const selectedPeriod = data.monthly.find((m) => m.periodKey === pdfPeriod) ?? current;
+  const selectedPeriod = monthly.find((m) => m.periodKey === pdfPeriod) ?? current;
 
   const monthlyChart = useMemo(
     () =>
-      [...data.calendarMonthly].reverse().map((r) => ({
+      [...calendarMonthly].reverse().map((r) => ({
         name: r.label.replace(/\s+\d{4}$/, "").trim(),
         leads: r.leads,
         visits: r.siteVisits,
         qualified: r.qualified,
       })),
-    [data.calendarMonthly],
+    [calendarMonthly],
   );
 
   const weeklyChart = useMemo(
     () =>
-      data.weekly.map((w) => ({
+      weekly.map((w) => ({
         name: w.label.split("–")[0]?.trim() ?? w.label,
         leads: w.leads,
         visits: w.siteVisits,
         engaged: w.engaged,
       })),
-    [data.weekly],
+    [weekly],
   );
 
   return (
@@ -125,7 +130,7 @@ export default function LeadReportsClient({ data }: Props) {
         <section className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-[15px] font-semibold text-white">{data.currentBillingMonthLabel}</h2>
+              <h2 className="text-[15px] font-semibold text-white">{billingLabel}</h2>
               <p className="text-[12px] text-[#888]">
                 Billing cycle · {data.monthlyLimit} credits · resets {data.nextResetLabel}
               </p>
@@ -136,7 +141,7 @@ export default function LeadReportsClient({ data }: Props) {
                 onChange={(e) => setPdfPeriod(e.target.value)}
                 className="rounded-xl border border-white/15 bg-[#141414] px-3 py-2 text-[12px] text-white outline-none"
               >
-                {data.monthly.map((m) => (
+                {monthly.map((m) => (
                   <option key={m.periodKey} value={m.periodKey}>
                     {m.label}
                   </option>
@@ -202,7 +207,7 @@ export default function LeadReportsClient({ data }: Props) {
         </div>
         <DataTable
           headers={["Month", "Leads", "Hot", "Warm", "Qualified", "Visits", "Conv.", "Extra"]}
-          rows={data.calendarMonthly.map((row: MonthlyReportRow) => ({
+          rows={calendarMonthly.map((row: MonthlyReportRow) => ({
             key: row.periodKey,
             cells: [
               <>
@@ -243,7 +248,7 @@ export default function LeadReportsClient({ data }: Props) {
         </div>
         <DataTable
           headers={["Week", "Leads", "Engaged", "Qualified", "Hot", "Warm", "Visits", "Conv."]}
-          rows={data.weekly.map((row) => ({
+          rows={weekly.map((row) => ({
             key: row.weekKey,
             cells: [
               row.label,

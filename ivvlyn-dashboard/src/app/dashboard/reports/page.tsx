@@ -18,7 +18,8 @@ export default async function ReportsPage() {
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400/80">Performance</p>
         <h1 className="mt-2 text-[20px] font-semibold tracking-tight sm:text-[24px]">Lead reports</h1>
         <p className="mt-2 text-[13px] text-[#a3a3a3]">
-          {data.currentBillingMonthLabel} · {data.monthlyLimit} credits/month · resets {data.nextResetLabel}
+          {data.currentBillingMonthLabel ?? data.currentPeriodLabel} · {data.monthlyLimit} credits/month · resets{" "}
+          {data.nextResetLabel}
         </p>
       </div>
       <LeadReportsClient data={data} />
