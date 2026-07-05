@@ -4,10 +4,8 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import {
   billingAnchorDay,
-  billingPeriodEndUtcIso,
   billingPeriodKey,
   billingPeriodLabel,
-  billingPeriodStartUtcIso,
 } from "@/lib/dashboard/billing-cycle";
 import { istMonthKey, istMonthKeysBetween, istMonthLabel, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 

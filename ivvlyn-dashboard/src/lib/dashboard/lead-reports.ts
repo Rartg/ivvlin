@@ -7,11 +7,19 @@ import {
   billingPeriodKey,
   billingPeriodKeysBetween,
   billingPeriodLabel,
+  billingPeriodMonthLabel,
   billingPeriodStartUtcIso,
   isoInRange,
   istWeekBuckets,
   nextBillingResetLabel,
 } from "@/lib/dashboard/billing-cycle";
+import {
+  istMonthEndUtcIso,
+  istMonthKey,
+  istMonthKeysBetween,
+  istMonthLabel,
+  istMonthStartUtcIso,
+} from "@/lib/site-visits/ist-time";
 import {
   leadDisplayStatus,
   leadHasSiteVisit,
@@ -53,7 +61,9 @@ export type LeadReportsData = {
   nextResetLabel: string;
   currentPeriodKey: string;
   currentPeriodLabel: string;
+  currentBillingMonthLabel: string;
   monthly: MonthlyReportRow[];
+  calendarMonthly: MonthlyReportRow[];
   weekly: WeeklyReportRow[];
 };
 
@@ -180,6 +190,24 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
     return { weekKey: w.weekKey, label: w.label, ...countMetrics(bucket, siteVisitLeadIds, monthlyLimit) };
   });
 
+  const currentCalendarKey = istMonthKey(now);
+  const calendarMonthly: MonthlyReportRow[] = istMonthKeysBetween(historyStart, now)
+    .map((monthKey) => {
+      const startIso = istMonthStartUtcIso(monthKey);
+      const endIso = istMonthEndUtcIso(monthKey);
+      const bucket = filterLeadsInRange(allLeads, startIso, endIso);
+      const m = countMetrics(bucket, siteVisitLeadIds, monthlyLimit);
+      return {
+        periodKey: monthKey,
+        label: istMonthLabel(monthKey),
+        isCurrent: monthKey === currentCalendarKey,
+        creditsLimit: monthlyLimit,
+        creditsRemaining: Math.max(monthlyLimit - m.leads, 0),
+        ...m,
+      };
+    })
+    .reverse();
+
   return {
     businessName: client?.business_name?.trim() || "Client",
     planName: "Premium Plan",
@@ -188,7 +216,9 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
     nextResetLabel: nextBillingResetLabel(anchorDay, now),
     currentPeriodKey,
     currentPeriodLabel: billingPeriodLabel(currentPeriodKey, anchorDay),
+    currentBillingMonthLabel: billingPeriodMonthLabel(currentPeriodKey, anchorDay),
     monthly,
+    calendarMonthly,
     weekly,
   };
 }

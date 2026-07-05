@@ -52,6 +52,18 @@ export function billingPeriodLabel(periodKey: string, anchorDay = 1): string {
   return `${format(start, "d MMM")} – ${format(end, "d MMM yyyy")}`;
 }
 
+/** Friendly billing label: "June – July 2026" for 23rd-anchored cycles. */
+export function billingPeriodMonthLabel(periodKey: string, anchorDay = 1): string {
+  const start = new Date(billingPeriodStartUtcIso(periodKey, anchorDay));
+  const end = new Date(billingPeriodEndUtcIso(periodKey, anchorDay));
+  const startMonth = format(start, "MMMM");
+  const endMonth = format(end, "MMMM");
+  const year = format(end, "yyyy");
+  if (anchorDay <= 1) return `${startMonth} ${year}`;
+  if (startMonth === endMonth) return `${startMonth} ${year}`;
+  return `${startMonth} – ${endMonth} ${year}`;
+}
+
 export function billingPeriodKeysBetween(from: Date | string, to: Date | string, anchorDay = 1): string[] {
   const startKey = billingPeriodKey(from, anchorDay);
   const endKey = billingPeriodKey(to, anchorDay);
