@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import RelativeTime from "@/components/ui/relative-time";
 import { motion } from "framer-motion";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashAvatarBg, dashFaint, dashPanel, dashRowBorder, dashRowHover, dashTextWhite } from "@/lib/dashboard/theme-classes";
+import { cn } from "@/lib/utils";
 import type { LeadItem } from "@/lib/mock-data";
 import { leadInitials } from "@/lib/format/lead-initials";
 import LeadStatusPill from "@/components/dashboard/LeadStatusPill";
@@ -18,6 +21,7 @@ type Props = {
 
 export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
   const router = useRouter();
+  const { isLight } = useDashboardTheme();
   const [selectedLead, setSelectedLead] = useState<LeadItem | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -34,10 +38,10 @@ export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: "easeOut", delay }}
-        className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4 sm:p-7"
+        className={cn(dashPanel(isLight), "overflow-hidden p-4 sm:p-7")}
       >
         <div className="flex items-center justify-between">
-          <p className="text-[13px] text-white">Live Inbox</p>
+          <p className={cn("text-[13px]", dashTextWhite(isLight))}>Live Inbox</p>
           <button
             type="button"
             onClick={() =>
@@ -45,7 +49,7 @@ export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
                 adminClientId ? adminConversationsHref(adminClientId) : "/dashboard/conversations",
               )
             }
-            className="text-[11px] text-[#555] transition-colors duration-150 hover:text-white"
+            className={cn("text-[11px] transition-colors duration-150", dashFaint(isLight), isLight ? "hover:text-[#0A0A0A]" : "hover:text-white")}
           >
             View all →
           </button>
@@ -57,18 +61,19 @@ export default function LiveInbox({ leads, delay = 0, adminClientId }: Props) {
               key={lead.id}
               type="button"
               onClick={() => openConversation(lead.id)}
-              className="flex w-full min-w-0 cursor-pointer items-center justify-between border-b border-[#111111] px-1 py-3 text-left transition-colors duration-150 hover:bg-[#0F0F0F]"
+              className={cn(
+                "flex w-full min-w-0 cursor-pointer items-center justify-between border-b px-1 py-3 text-left transition-colors duration-150",
+                dashRowBorder(isLight),
+                dashRowHover(isLight),
+              )}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[12px] text-white"
-                  suppressHydrationWarning
-                >
+                <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[12px]", dashAvatarBg(isLight))} suppressHydrationWarning>
                   {leadInitials(lead.name)}
                 </div>
                 <div className="min-w-0">
-                  <p className="truncate text-[13px] text-white">{lead.name}</p>
-                  <p className="truncate text-[12px] text-[#555]">{lead.lastMessage}</p>
+                  <p className={cn("truncate text-[13px]", dashTextWhite(isLight))}>{lead.name}</p>
+                  <p className={cn("truncate text-[12px]", dashFaint(isLight))}>{lead.lastMessage}</p>
                 </div>
               </div>
               <div className="ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-2">

@@ -944,7 +944,7 @@ export default function ConversationThread({
   const displayPhone = formatLeadPhone(lead?.phone);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="inbox-thread-panel flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 border-b border-white/10 bg-white/[0.03] px-4 py-3">
         {lead?.lead_id ? (
           <div className="flex items-center gap-3">

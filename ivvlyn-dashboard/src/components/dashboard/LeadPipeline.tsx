@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { motion } from "framer-motion";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
 import { adminPipelineBucketHref } from "@/lib/dashboard/admin-tenant-links";
 import {
   PIPELINE_BUCKET_HREF,
@@ -9,6 +10,7 @@ import {
   stageLabelToBucket,
   type PipelineBucket,
 } from "@/lib/dashboard/pipeline-buckets";
+import { dashDivider, dashFaint, dashPanel, dashPipelineBox, dashTextWhite } from "@/lib/dashboard/theme-classes";
 import { cn } from "@/lib/utils";
 
 type Stage = {
@@ -32,16 +34,18 @@ export default function LeadPipeline({
   delay = 0,
   adminClientId,
 }: Props) {
+  const { isLight } = useDashboardTheme();
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: "easeOut", delay }}
-      className="overflow-hidden rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4 sm:p-7"
+      className={cn(dashPanel(isLight), "overflow-hidden p-4 sm:p-7")}
     >
       <div className="flex items-center justify-between">
-        <p className="text-[13px] text-white">Lead Pipeline</p>
-        <p className="text-[11px] text-[#555]">Last 30 days</p>
+        <p className={cn("text-[13px]", dashTextWhite(isLight))}>Lead Pipeline</p>
+        <p className={cn("text-[11px]", dashFaint(isLight))}>Last 30 days</p>
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-5 sm:grid-cols-6">
@@ -54,7 +58,7 @@ export default function LeadPipeline({
           const disabled = item.count === 0;
 
           const boxClassName = cn(
-            "flex h-[72px] w-full items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 sm:h-[88px]",
+            dashPipelineBox(isLight),
             !disabled && style.bg,
             !disabled && style.hoverBorder,
             item.isActive && !disabled && "border-[#FF6B35]/40",
@@ -64,8 +68,9 @@ export default function LeadPipeline({
             <p
               className={cn(
                 "text-center text-[28px] leading-none font-light transition-colors duration-200 sm:text-[40px]",
-                item.isActive && !disabled ? "text-[#FF6B35]" : "text-white",
-                !disabled && style.text,
+                item.isActive && !disabled ? "text-[#FF6B35]" : dashTextWhite(isLight),
+                !disabled && !isLight && style.text,
+                !disabled && isLight && "text-[#0A0A0A]",
               )}
             >
               {item.count}
@@ -75,14 +80,7 @@ export default function LeadPipeline({
           return (
             <div key={item.stage} className="flex flex-col items-stretch gap-2">
               {disabled ? (
-                <div
-                  className={cn(
-                    "block w-full rounded-lg opacity-45",
-                    boxClassName,
-                  )}
-                >
-                  {countEl}
-                </div>
+                <div className={cn("block w-full rounded-lg opacity-45", boxClassName)}>{countEl}</div>
               ) : (
                 <Link
                   href={href}
@@ -102,16 +100,16 @@ export default function LeadPipeline({
                   </motion.div>
                 </Link>
               )}
-              <p className="text-center text-[11px] text-[#555]">{item.stage}</p>
+              <p className={cn("text-center text-[11px]", dashFaint(isLight))}>{item.stage}</p>
             </div>
           );
         })}
       </div>
 
-      <div className="mt-6 border-t border-[#1A1A1A] pt-4">
-        <p className="text-[11px] text-[#555]">Visit conversion rate</p>
+      <div className={cn("mt-6 border-t pt-4", dashDivider(isLight))}>
+        <p className={cn("text-[11px]", dashFaint(isLight))}>Visit conversion rate</p>
         <div className="mt-1 flex items-end gap-3">
-          <p className="text-[20px] font-light text-white">{conversionRate.toFixed(2)}%</p>
+          <p className={cn("text-[20px] font-light", dashTextWhite(isLight))}>{conversionRate.toFixed(2)}%</p>
           <p className="text-[11px] text-[#10B981]">{conversionTrend}</p>
         </div>
       </div>

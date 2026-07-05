@@ -1,4 +1,9 @@
+"use client";
+
 import Link from "next/link";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashPrimaryBtn } from "@/lib/dashboard/theme-classes";
+import { cn } from "@/lib/utils";
 import VaaniHeroCard from "@/components/dashboard/VaaniHeroCard";
 import StatCard from "@/components/dashboard/StatCard";
 import LeadPipeline from "@/components/dashboard/LeadPipeline";
@@ -17,6 +22,7 @@ type Props = {
 };
 
 export default function LiveDashboardHome({ live, adminClientId }: Props) {
+  const { isLight } = useDashboardTheme();
   const hotLeadsHref = adminClientId
     ? adminLeadsHref(adminClientId, { bucket: "hot" })
     : "/dashboard/leads?bucket=hot";
@@ -53,11 +59,7 @@ export default function LiveDashboardHome({ live, adminClientId }: Props) {
       <ActivityTimeline items={live.activities} delay={0} />
 
       <div className="flex justify-end">
-        <Link
-          href={hotLeadsHref}
-          prefetch
-          className="inline-flex h-9 items-center rounded-md border border-[#6C5CE7] bg-transparent px-4 text-[12px] text-white transition-colors hover:bg-[#6C5CE7]"
-        >
+        <Link href={hotLeadsHref} prefetch className={cn(dashPrimaryBtn(isLight))}>
           View Hot Leads
         </Link>
       </div>

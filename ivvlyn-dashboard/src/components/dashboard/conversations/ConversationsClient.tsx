@@ -527,11 +527,11 @@ export default function ConversationsClient({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-1 sm:p-4">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden inbox-container bg-[radial-gradient(circle_at_20%_0%,rgba(139,92,246,0.12),transparent_45%),radial-gradient(circle_at_80%_10%,rgba(56,189,248,0.08),transparent_35%),#050507] p-1 sm:p-4">
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden sm:gap-4 lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
         <aside
           className={cn(
-            "flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
+            "inbox-list-panel flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
             showMobileThread ? "hidden lg:flex" : "flex"
           )}
         >
@@ -609,9 +609,9 @@ export default function ConversationsClient({
                   <button
                     key={i.lead_id}
                     className={cn(
-                      "w-full px-4 py-3.5 text-left transition-colors",
+                      "conversation-card w-full px-4 py-3.5 text-left transition-colors",
                       i.lead_id === activeId
-                        ? "bg-white/10 ring-1 ring-inset ring-violet-400/35"
+                        ? "active bg-white/10 ring-1 ring-inset ring-violet-400/35"
                         : "bg-transparent hover:bg-white/[0.06]",
                     )}
                     onClick={() => void openLead(i.lead_id)}
@@ -654,7 +654,7 @@ export default function ConversationsClient({
             showMobileThread ? "flex" : "hidden lg:flex",
           )}
         >
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+          <div className="inbox-thread-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-2 py-1.5 lg:hidden">
               <button
                 type="button"

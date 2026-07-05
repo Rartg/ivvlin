@@ -16,13 +16,15 @@ import {
   Workflow,
 } from "lucide-react";
 import CreditUsageBar from "@/components/layout/CreditUsageBar";
-import { cn } from "@/lib/utils";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashLightSidebar } from "@/lib/dashboard/theme-classes";
 import {
   adminConversationsHref,
   adminLeadsHref,
   adminTenantQuery,
   adminVisitsHref,
 } from "@/lib/dashboard/admin-tenant-links";
+import { cn } from "@/lib/utils";
 
 type NavItem = {
   label: string;
@@ -87,6 +89,7 @@ function SidebarContent({
   onCloseMobile,
 }: SidebarContentProps) {
   const pathname = usePathname() ?? "";
+  const { isLight } = useDashboardTheme();
 
   const initials = clientName
     .split(" ")
@@ -98,8 +101,10 @@ function SidebarContent({
   return (
     <div className="flex h-full flex-col">
       <div>
-        <p className="text-[14px] font-semibold tracking-[0.15em] text-white">IVVLIN</p>
-        <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-[#555]">
+        <p className={cn("text-[14px] font-semibold tracking-[0.15em]", isLight ? "text-[#1f1710]" : "text-white")}>
+          IVVLIN
+        </p>
+        <p className={cn("mt-1 text-[10px] uppercase tracking-[0.12em]", isLight ? "text-[#8a745e]" : "text-[#555]")}>
           {impersonateId ? "Admin · Tenant view" : "Client Portal"}
         </p>
       </div>
@@ -120,7 +125,12 @@ function SidebarContent({
               href={item.href}
               prefetch={heavyRoute ? false : undefined}
               onClick={onCloseMobile}
-              className="group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] text-[#737373] transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
+              className={cn(
+                "group relative flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] transition-colors duration-150",
+                isLight
+                  ? "text-[#8a745e] hover:bg-[rgba(255,255,255,0.55)] hover:text-[#1f1710]"
+                  : "text-[#737373] hover:bg-white/[0.04] hover:text-white",
+              )}
             >
               {active ? (
                 <motion.span
@@ -130,10 +140,12 @@ function SidebarContent({
                   transition={{ duration: 0.2, ease: "easeOut" }}
                 />
               ) : null}
-              <span className={`flex items-center gap-2.5 ${active ? "text-white" : ""}`}>
+              <span className={cn("flex items-center gap-2.5", active && (isLight ? "text-[#1f1710]" : "text-white"))}>
                 <Icon
                   size={17}
-                  className={active ? "text-violet-400" : "text-[#555] transition-colors group-hover:text-white"}
+                  className={cn(
+                    active ? (isLight ? "text-[#b88746]" : "text-violet-400") : isLight ? "text-[#b8a48f] group-hover:text-[#1f1710]" : "text-[#555] transition-colors group-hover:text-white",
+                  )}
                 />
                 {item.label}
               </span>
@@ -156,8 +168,17 @@ function SidebarContent({
           usageAlert={usageAlert}
         />
 
-        <div className="rounded-xl border border-[#1A1A1A] bg-[#0D0D0D] p-4">
-          <p className="text-[10px] uppercase tracking-[0.12em] text-[#444]">VAANI</p>
+        <div
+          className={cn(
+            "rounded-xl border p-4",
+            isLight
+              ? "dash-glass-card border-[rgba(120,83,45,0.14)] bg-[rgba(255,250,241,0.72)]"
+              : "border-[#1A1A1A] bg-[#0D0D0D]",
+          )}
+        >
+          <p className={cn("text-[10px] uppercase tracking-[0.12em]", isLight ? "text-[#9ca3af]" : "text-[#444]")}>
+            VAANI
+          </p>
           <div className="mt-2 flex items-center gap-2">
             <span className="relative flex h-2.5 w-2.5 items-center justify-center">
               <span className="h-2 w-2 rounded-full bg-[#6C5CE7]" />
@@ -167,19 +188,24 @@ function SidebarContent({
                 transition={{ duration: 2.5, repeat: Infinity, ease: "easeOut" }}
               />
             </span>
-            <span className="text-[13px] text-white">Live</span>
-            <span className="text-[11px] text-[#555]">Active</span>
+            <span className={cn("text-[13px]", isLight ? "text-[#0A0A0A]" : "text-white")}>Live</span>
+            <span className={cn("text-[11px]", isLight ? "text-[#9ca3af]" : "text-[#555]")}>Active</span>
           </div>
 
-          <div className="my-4 h-px bg-[#1A1A1A]" />
+          <div className={cn("my-4 h-px", isLight ? "bg-black/[0.06]" : "bg-[#1A1A1A]")} />
 
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1A1A1A] text-[12px] text-white">
+            <div
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-full text-[12px]",
+                isLight ? "bg-black/[0.06] text-[#0A0A0A]" : "bg-[#1A1A1A] text-white",
+              )}
+            >
               {initials}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-[13px] text-white">{clientName}</p>
-              <p className="truncate text-[11px] text-[#555]">{planName}</p>
+              <p className={cn("truncate text-[13px]", isLight ? "text-[#0A0A0A]" : "text-white")}>{clientName}</p>
+              <p className={cn("truncate text-[11px]", isLight ? "text-[#6b7280]" : "text-[#555]")}>{planName}</p>
             </div>
           </div>
         </div>
@@ -203,6 +229,7 @@ export default function Sidebar({
   adminImpersonateClientId,
 }: Props) {
   const impersonateId = adminImpersonateClientId?.trim() || null;
+  const { isLight } = useDashboardTheme();
 
   const visibleNav = (impersonateId
     ? [
@@ -241,7 +268,14 @@ export default function Sidebar({
   return (
     <>
       {/* Desktop: fixed column — always visible, never slides over content */}
-      <aside className="fixed left-0 top-0 z-30 hidden h-screen w-[220px] border-r border-[#1A1A1A] bg-black px-4 pb-5 pt-6 lg:block">
+      <aside
+        className={cn(
+          "fixed left-0 top-0 z-30 hidden h-screen w-[220px] px-4 pb-5 pt-6 lg:block",
+          isLight
+            ? cn("border-r", dashLightSidebar(true))
+            : "border-r border-[#1A1A1A] bg-black",
+        )}
+      >
         <SidebarContent {...contentProps} />
       </aside>
 
@@ -256,7 +290,10 @@ export default function Sidebar({
       ) : null}
       <aside
         className={cn(
-          "fixed left-0 top-0 z-50 flex h-[100dvh] w-[min(280px,88vw)] flex-col border-r border-[#1A1A1A] bg-black px-4 pb-safe pt-safe transition-transform duration-200 lg:hidden",
+          "fixed left-0 top-0 z-50 flex h-[100dvh] w-[min(280px,88vw)] flex-col px-4 pb-safe pt-safe transition-transform duration-200 lg:hidden",
+          isLight
+            ? cn("border-r", dashLightSidebar(true))
+            : "border-r border-[#1A1A1A] bg-black",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >

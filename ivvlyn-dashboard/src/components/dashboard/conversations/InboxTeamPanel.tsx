@@ -390,7 +390,7 @@ export default function InboxTeamPanel({
   if (!leadId) return null;
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col overflow-hidden", glassPanel)}>
+    <div className={cn("inbox-team-panel flex h-full min-h-0 flex-col overflow-hidden", glassPanel)}>
       <div className="shrink-0 border-b border-white/[0.08] px-4 py-3.5">
         <div className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-violet-400/25 bg-violet-500/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">

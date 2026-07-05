@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Bot, Calendar, Moon, PhoneCall, RefreshCw, Sun } from "lucide-react";
 import { motion } from "framer-motion";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashFaint, dashPanel, dashRowBorder, dashRowHover, dashTextWhite } from "@/lib/dashboard/theme-classes";
+import { cn } from "@/lib/utils";
 
 const iconMap = {
   Moon,
@@ -25,6 +28,7 @@ type Props = {
 };
 
 export default function MorningBriefing({ items }: Props) {
+  const { isLight } = useDashboardTheme();
   const [selected, setSelected] = useState<BriefingItem | null>(null);
   const [showAll, setShowAll] = useState(false);
   const dateText = new Intl.DateTimeFormat("en-IN", {
@@ -39,13 +43,13 @@ export default function MorningBriefing({ items }: Props) {
 
   return (
     <>
-      <div className="rounded-xl border border-[#1A1A1A] bg-[#111111] p-4 sm:p-5">
+      <div className={cn(dashPanel(isLight), "p-4 sm:p-5", isLight ? "bg-white/60" : "bg-[#111111]")}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sun size={16} color="#F59E0B" />
-            <p className="text-[13px] text-white">Morning Briefing</p>
+            <p className={cn("text-[13px]", dashTextWhite(isLight))}>Morning Briefing</p>
           </div>
-          <p className="text-[11px] text-[#555]">{dateText}</p>
+          <p className={cn("text-[11px]", dashFaint(isLight))}>{dateText}</p>
         </div>
 
         <div className="mt-3">
@@ -57,12 +61,17 @@ export default function MorningBriefing({ items }: Props) {
                 key={item.text}
                 type="button"
                 onClick={() => setSelected(item)}
-                className={`flex w-full items-center gap-2 border-b border-[#1A1A1A] py-2 text-left transition-colors duration-150 hover:bg-[#151515] ${
-                  active ? "bg-[#151515]" : ""
-                }`}
+                className={cn(
+                  "flex w-full items-center gap-2 border-b py-2 text-left transition-colors duration-150",
+                  dashRowBorder(isLight),
+                  dashRowHover(isLight),
+                  active && (isLight ? "bg-black/[0.04]" : "bg-[#151515]"),
+                )}
               >
-                <Icon size={12} color={active ? "#A78BFA" : "#555555"} />
-                <p className={`text-[12px] ${active ? "text-[#ddd]" : "text-[#888]"}`}>{item.text}</p>
+                <Icon size={12} color={active ? "#A78BFA" : isLight ? "#9ca3af" : "#555555"} />
+                <p className={cn("text-[12px]", active ? (isLight ? "text-[#374151]" : "text-[#ddd]") : dashFaint(isLight))}>
+                  {item.text}
+                </p>
               </button>
             );
           })}
@@ -71,7 +80,7 @@ export default function MorningBriefing({ items }: Props) {
         <motion.button
           type="button"
           onClick={() => setShowAll(true)}
-          className="mt-3 text-[11px] text-[#555] transition-colors duration-150 hover:text-white"
+          className={cn("mt-3 text-[11px] transition-colors duration-150", dashFaint(isLight), isLight ? "hover:text-[#0A0A0A]" : "hover:text-white")}
           whileHover={{ opacity: 1 }}
         >
           View detailed briefing →

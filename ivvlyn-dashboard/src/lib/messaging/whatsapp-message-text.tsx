@@ -131,6 +131,6 @@ export function bubbleShapeClass(direction: "inbound" | "outbound", group: Bubbl
 
 export function bubbleBgClass(direction: "inbound" | "outbound"): string {
   return direction === "inbound"
-    ? "bg-white/[0.08] ring-1 ring-white/10"
-    : "bg-emerald-500/12 ring-1 ring-emerald-400/20";
+    ? "message-bubble-incoming bg-white/[0.08] ring-1 ring-white/10"
+    : "message-bubble-outgoing bg-emerald-500/12 ring-1 ring-emerald-400/20";
 }

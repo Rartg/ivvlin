@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Sidebar from "@/components/layout/Sidebar";
 import Topbar from "@/components/layout/Topbar";
+import { DashboardThemeProvider, useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashShellBg, dashShellBgFull } from "@/lib/dashboard/theme-classes";
+import { cn } from "@/lib/utils";
 
 type Props = {
   clientId: string | null;
@@ -17,14 +20,13 @@ type Props = {
   usagePercent?: number;
   usageAlert?: "none" | "50" | "80" | "100";
   shellApiPath?: string;
-  /** When true, layout already fetched shell stats — skip mount-time API round-trip. */
   shellStatsReady?: boolean;
   adminImpersonateClientId?: string | null;
   impersonationBanner?: React.ReactNode;
   children: React.ReactNode;
 };
 
-export default function DashboardShellClient({
+function DashboardShellInner({
   clientId,
   clientName: initialClientName,
   planName: initialPlanName = "Premium Plan",
@@ -41,6 +43,7 @@ export default function DashboardShellClient({
   impersonationBanner,
   children,
 }: Props) {
+  const { isLight } = useDashboardTheme();
   const pathname = usePathname();
   const isFullBleedPage =
     pathname?.startsWith("/dashboard/conversations") || pathname?.startsWith("/dashboard/leads");
@@ -79,7 +82,6 @@ export default function DashboardShellClient({
     };
   }, [clientId, shellApiPath, shellStatsReady]);
 
-  // Close mobile drawer when resizing to desktop width
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
     const onChange = () => {
@@ -108,7 +110,7 @@ export default function DashboardShellClient({
 
   if (isFullBleedPage) {
     return (
-      <div className="h-screen overflow-hidden bg-black text-white">
+      <div data-dashboard-theme={isLight ? "light" : "dark"} className={cn(dashShellBgFull(isLight))}>
         {shell}
         <div className="flex h-full min-h-0 flex-col overflow-hidden lg:ml-[220px]">
           <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
@@ -119,15 +121,21 @@ export default function DashboardShellClient({
   }
 
   return (
-    <div className="min-h-screen bg-black text-white">
+    <div data-dashboard-theme={isLight ? "light" : "dark"} className={cn(dashShellBg(isLight))}>
       {shell}
       <div className="flex min-h-screen min-w-0 flex-col lg:ml-[220px]">
         {impersonationBanner}
         <Topbar clientName={clientName} onToggleSidebar={() => setMobileNavOpen((v) => !v)} />
-        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
-          {children}
-        </main>
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 sm:py-8">{children}</main>
       </div>
     </div>
+  );
+}
+
+export default function DashboardShellClient(props: Props) {
+  return (
+    <DashboardThemeProvider>
+      <DashboardShellInner {...props} />
+    </DashboardThemeProvider>
   );
 }

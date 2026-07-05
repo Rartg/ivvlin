@@ -3,6 +3,9 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import type { DashboardStat } from "@/lib/mock-data";
+import { useDashboardTheme } from "@/contexts/DashboardThemeContext";
+import { dashLabel, dashStatCard, dashTextWhite, dashTrendText } from "@/lib/dashboard/theme-classes";
+import { cn } from "@/lib/utils";
 
 type Props = {
   stat: DashboardStat;
@@ -23,13 +26,15 @@ function sparkPath(values: number[], w = 120, h = 36): string {
 }
 
 export default function StatCard({ stat }: Props) {
+  const { isLight } = useDashboardTheme();
   const gradId = useId().replace(/:/g, "");
   const target = stat.value;
   const suffix = stat.suffix ?? "";
-  // SSR + first client paint must match — animate only after hydration.
   const [displayValue, setDisplayValue] = useState(target);
   const line = stat.sparkline?.length ? sparkPath(stat.sparkline) : "";
   const stroke = stat.sparkColor ?? (stat.trendUp ? "#34d399" : "#f87171");
+  const className = dashStatCard(isLight);
+  const valueColor = isLight ? (stat.valueColor ?? "#1f1710") : (stat.valueColor ?? "#FFFFFF");
 
   useEffect(() => {
     if (target <= 0) {
@@ -49,15 +54,12 @@ export default function StatCard({ stat }: Props) {
     return () => window.clearInterval(timer);
   }, [target]);
 
-  const className =
-    "block w-full min-w-0 rounded-xl border border-[#252525] bg-gradient-to-b from-[#111] to-[#0c0c0c] p-4 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors duration-150 hover:border-[#444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50 sm:p-6";
-
   const body = (
     <>
-      <p className="text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]">{stat.label}</p>
+      <p className={dashLabel(isLight)}>{stat.label}</p>
       <p
-        className="mt-2 text-[32px] font-light leading-none text-white sm:text-[42px]"
-        style={{ color: stat.valueColor ?? "#FFFFFF" }}
+        className={cn("mt-2 text-[32px] font-light leading-none sm:text-[42px]", dashTextWhite(isLight))}
+        style={{ color: valueColor }}
         suppressHydrationWarning
       >
         {displayValue}
@@ -76,18 +78,16 @@ export default function StatCard({ stat }: Props) {
             <path d={line} stroke={stroke} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
           </>
         ) : (
-          <path d="M0 28 L30 22 L60 24 L90 14 L120 18" stroke="#333" strokeWidth="1" fill="none" />
+          <path d="M0 28 L30 22 L60 24 L90 14 L120 18" stroke={isLight ? "#d1d5db" : "#333"} strokeWidth="1" fill="none" />
         )}
       </svg>
-      <p className="mt-2 text-[11px] leading-snug text-[#9a9a9a]" style={{ color: stat.trendUp ? "#6ee7b7" : "#fca5a5" }}>
-        {stat.trend}
-      </p>
+      <p className={cn("mt-2 text-[11px] leading-snug", dashTrendText(isLight, stat.trendUp))}>{stat.trend}</p>
     </>
   );
 
   if (stat.href) {
     return (
-      <Link href={stat.href} prefetch className={`${className} cursor-pointer`}>
+      <Link href={stat.href} prefetch className={cn(className, "cursor-pointer")}>
         {body}
       </Link>
     );
