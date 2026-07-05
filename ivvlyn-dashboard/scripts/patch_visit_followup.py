@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -22,6 +23,7 @@ _tpl_mod = importlib.util.module_from_spec(_tpl_spec)
 assert _tpl_spec.loader is not None
 _tpl_spec.loader.exec_module(_tpl_mod)
 WA_HELPERS_JS = _tpl_mod.WA_HELPERS_JS
+CODE_WA_HELPERS_JS = re.sub(r"\$\$(\d)", r"$\1", WA_HELPERS_JS)
 
 MARKER = "[ivvlyn] visit followup v1"
 WEBHOOK_NAME = "Webhook - Visit Action"
@@ -146,7 +148,7 @@ UPDATE_LEAD_ENHANCED_BODY = (
 
 PROCESS_VISIT_ACTION_JS = (
     f"// {MARKER}\n"
-    + WA_HELPERS_JS
+    + CODE_WA_HELPERS_JS
     + r"""
 const body = $('"""
     + WEBHOOK_NAME

@@ -840,6 +840,7 @@ def _ensure_wa_comparison_nodes(w: dict) -> None:
 
 def _patch_comparison_branch_wiring(w: dict) -> None:
     _ensure_wa_comparison_nodes(w)
+    _ensure_email_wa_nudge_nodes(w)
     con = w.setdefault("connections", {})
     gate = "Gate Email Comparison" if _nodes_named(w, "Gate Email Comparison") else "Claude - Email Comparison"
     con["WA Enabled Check - Comparison"] = {

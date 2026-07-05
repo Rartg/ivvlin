@@ -158,8 +158,8 @@ def test_workflow_wiring(w: dict) -> None:
     assert "Oracle city" in router
 
     guard_js = node_js(w, "Outbound Cooldown Guard")
-    assert "outbound cooldown v5" in guard_js
-    assert "never block a reply to a fresh customer inbound" in guard_js.lower() or "DND blocks automated" in guard_js
+    assert "outbound cooldown v7" in guard_js
+    assert "leadDnd && !inboundEventId" in guard_js
 
     rbse = node_js(w, "Rule-Based Scoring Engine")
     assert "clear dnd on inbound re-engagement" in rbse

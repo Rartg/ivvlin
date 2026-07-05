@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, MessageCircle } from "lucide-react";
 import type { LeadCreditMonth, LeadCreditsReport } from "@/lib/dashboard/lead-credits-history";
 import RelativeTime from "@/components/ui/relative-time";
@@ -12,7 +11,6 @@ import { cn } from "@/lib/utils";
 
 type Props = {
   report: LeadCreditsReport;
-  initialMonthKey?: string;
 };
 
 function pctUsed(used: number, limit: number) {
@@ -27,9 +25,6 @@ function stageLabel(stage: string | null) {
 
 function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
-  useEffect(() => {
-    setOpen(defaultOpen);
-  }, [defaultOpen, month.monthKey]);
   const usedPct = pctUsed(month.leadsUsed, month.creditsLimit);
 
   return (
@@ -49,8 +44,8 @@ function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpe
             ) : null}
           </div>
           <p className="mt-1 text-[12px] text-[#9ca3af]">
-            {month.leadsUsed} / {month.creditsLimit} credits used · {month.creditsRemaining} left
-            {!month.isCurrentMonth && month.unusedCredits > 0 ? " (reset next month)" : ""}
+            {month.leadsUsed} leads captured
+            {month.leadsUsed > 0 ? ` · ${month.qualifiedCount} qualified` : ""}
           </p>
           <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5 text-[11px]">
             <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-medium text-violet-200">
@@ -64,15 +59,12 @@ function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpe
             <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-200">
               {month.siteVisitsFromLeads} site visit{month.siteVisitsFromLeads === 1 ? "" : "s"}
             </span>
-            {month.extraBillable > 0 ? (
-              <span className="text-amber-300">{month.extraBillable} over quota (billable)</span>
-            ) : null}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <div className="hidden text-right sm:block">
-            <p className="text-[18px] font-semibold tabular-nums text-white">{usedPct}%</p>
-            <p className="text-[10px] uppercase tracking-wide text-[#666]">used</p>
+            <p className="text-[18px] font-semibold tabular-nums text-white">{month.leadsUsed}</p>
+            <p className="text-[10px] uppercase tracking-wide text-[#666]">leads</p>
           </div>
           <ChevronDown
             size={18}
@@ -81,18 +73,6 @@ function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpe
           />
         </div>
       </button>
-
-      <div className="px-4 pb-1 sm:px-5">
-        <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-          <div
-            className={cn(
-              "h-full rounded-full transition-all",
-              month.extraBillable > 0 ? "bg-red-500" : usedPct >= 80 ? "bg-amber-500" : "bg-violet-500",
-            )}
-            style={{ width: `${Math.min((month.leadsUsed / month.creditsLimit) * 100, 100)}%` }}
-          />
-        </div>
-      </div>
 
       {open ? (
         <div className="border-t border-white/10 px-2 py-3 sm:px-4">
@@ -162,89 +142,41 @@ function MonthPanel({ month, defaultOpen }: { month: LeadCreditMonth; defaultOpe
   );
 }
 
-export default function LeadCreditsClient({ report, initialMonthKey }: Props) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  const current = useMemo(
-    () => report.months.find((m) => m.isCurrentMonth) ?? report.months[0] ?? null,
-    [report.months],
-  );
-
-  const selectedKey = useMemo(() => {
-    const fromUrl = searchParams.get("month");
-    if (fromUrl && report.months.some((m) => m.monthKey === fromUrl)) return fromUrl;
-    if (initialMonthKey && report.months.some((m) => m.monthKey === initialMonthKey)) {
-      return initialMonthKey;
-    }
-    return current?.monthKey ?? report.months[0]?.monthKey ?? "";
-  }, [searchParams, report.months, initialMonthKey, current?.monthKey]);
-
-  const selected = useMemo(
-    () => report.months.find((m) => m.monthKey === selectedKey) ?? current,
-    [report.months, selectedKey, current],
-  );
-
-  function onMonthChange(monthKey: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("month", monthKey);
-    router.push(`/dashboard/lead-credits?${params.toString()}`, { scroll: false });
-  }
+export default function LeadCreditsClient({ report }: Props) {
+  const billing = report.billingPeriod;
+  const usedPct = pctUsed(billing.leadsUsed, billing.creditsLimit);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#666]">View month</p>
-          <label className="mt-1.5 block">
-            <span className="sr-only">Select billing month</span>
-            <select
-              value={selectedKey}
-              onChange={(e) => onMonthChange(e.target.value)}
-              className="w-full min-w-[200px] rounded-xl border border-white/15 bg-[#141414] px-3 py-2.5 text-[14px] font-medium text-white outline-none ring-violet-500/40 focus:border-violet-400/50 focus:ring-2 sm:w-auto"
-            >
-              {report.months.map((month) => (
-                <option key={month.monthKey} value={month.monthKey}>
-                  {month.monthLabel}
-                  {month.isCurrentMonth ? " (current)" : ""}
-                  {` — ${month.leadsUsed} leads`}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {selected ? (
-          <p className="text-[12px] text-[#888]">
-            Showing <span className="font-medium text-[#ccc]">{selected.monthLabel}</span>
-            {selected.isCurrentMonth ? " · current billing month" : " · past month"}
-          </p>
-        ) : null}
-      </div>
-
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">
-            Lead credits ({selected?.monthLabel ?? "this month"})
+            Billing period · {billing.monthLabel}
           </p>
           <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">
-            {selected?.leadsUsed ?? 0}
+            {billing.leadsUsed}
             <span className="text-[14px] font-normal text-[#888]"> / {report.monthlyLimit}</span>
           </p>
-          <p className="mt-1 text-[11px] text-[#888]">{selected?.creditsRemaining ?? report.monthlyLimit} remaining</p>
+          <p className="mt-1 text-[11px] text-[#888]">{billing.creditsRemaining} remaining · {usedPct}% used</p>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className={cn(
+                "h-full rounded-full",
+                billing.extraBillable > 0 ? "bg-red-500" : usedPct >= 80 ? "bg-amber-500" : "bg-violet-500",
+              )}
+              style={{ width: `${Math.min((billing.leadsUsed / billing.creditsLimit) * 100, 100)}%` }}
+            />
+          </div>
         </div>
         <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.08] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-violet-300/80">
-            Vaani qualified ({selected?.monthLabel ?? "this month"})
-          </p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{selected?.qualifiedCount ?? 0}</p>
+          <p className="text-[10px] uppercase tracking-[0.14em] text-violet-300/80">Vaani qualified (billing)</p>
+          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{billing.qualifiedCount}</p>
           <p className="mt-1 text-[11px] text-[#a78bfa]">Score ≥ 50 or progressed by Vaani</p>
         </div>
         <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">
-            Site visits ({selected?.monthLabel ?? "this month"})
-          </p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{selected?.siteVisitsFromLeads ?? 0}</p>
-          <p className="mt-1 text-[11px] text-[#888]">From leads captured in this month</p>
+          <p className="text-[10px] uppercase tracking-[0.14em] text-emerald-300/80">Site visits (billing)</p>
+          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{billing.siteVisitsFromLeads}</p>
+          <p className="mt-1 text-[11px] text-[#888]">From leads in current billing period</p>
         </div>
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">All-time leads</p>
@@ -261,25 +193,24 @@ export default function LeadCreditsClient({ report, initialMonthKey }: Props) {
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
           <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">All-time site visits</p>
           <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{report.totalSiteVisitsAllTime}</p>
-          <p className="mt-1 text-[11px] text-[#888]">Visits booked across subscription</p>
+          {billing.extraBillable > 0 ? (
+            <p className="mt-1 text-[11px] text-amber-300">{billing.extraBillable} extra billable this period</p>
+          ) : (
+            <p className="mt-1 text-[11px] text-[#888]">Visits booked across subscription</p>
+          )}
         </div>
       </div>
 
       <div className="rounded-2xl border border-violet-500/20 bg-violet-500/[0.06] px-4 py-3 text-[12px] leading-relaxed text-[#c4b5fd]">
-        Each billing period includes up to <strong className="font-medium text-violet-100">{report.monthlyLimit} lead credits</strong>.
-        Unused credits reset on the <strong className="font-medium text-violet-100">23rd</strong> — they do not roll over.{" "}
-        <strong className="font-medium text-violet-100">Vaani qualified</strong> means Vaani scored the lead 50+ or moved them past first contact.
-        Leads beyond {report.monthlyLimit} are extra billable — see <a href="/dashboard/reports" className="underline">Reports</a>.
+        Billing resets on the <strong className="font-medium text-violet-100">23rd</strong> each month. Monthly history below
+        shows calendar months — click any month to see all leads.{" "}
+        <a href="/dashboard/reports" className="underline">Download PDF reports</a>
       </div>
 
       <div className="space-y-3">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#666]">Monthly history</h2>
         {report.months.map((month) => (
-          <MonthPanel
-            key={month.monthKey}
-            month={month}
-            defaultOpen={month.monthKey === selectedKey}
-          />
+          <MonthPanel key={month.monthKey} month={month} defaultOpen={month.isCurrentMonth} />
         ))}
       </div>
     </div>

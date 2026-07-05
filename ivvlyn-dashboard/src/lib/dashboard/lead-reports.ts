@@ -46,6 +46,7 @@ export type WeeklyReportRow = ReportMetrics & {
 };
 
 export type LeadReportsData = {
+  businessName: string;
   planName: string;
   monthlyLimit: number;
   billingAnchorDay: number;
@@ -118,11 +119,12 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
 
   const { data: clientRow } = await db
     .from("clients")
-    .select("created_at, billing_cycle_start, lead_credit_limit")
+    .select("business_name, created_at, billing_cycle_start, lead_credit_limit")
     .eq("id", clientId)
     .maybeSingle();
 
   const client = clientRow as {
+    business_name?: string | null;
     created_at?: string | null;
     billing_cycle_start?: string | null;
     lead_credit_limit?: number | null;
@@ -130,7 +132,8 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
 
   const anchorDay = billingAnchorDay(client?.billing_cycle_start);
   const monthlyLimit = resolveLeadCreditLimit(client?.lead_credit_limit);
-  const subscriptionStart = client?.billing_cycle_start ?? client?.created_at ?? now.toISOString();
+  const historyStart = client?.created_at ?? now.toISOString();
+  const billingStart = client?.billing_cycle_start ?? historyStart;
   const currentPeriodKey = billingPeriodKey(now, anchorDay);
 
   const [{ data: leadRows }, { data: visitRows }] = await Promise.all([
@@ -140,7 +143,7 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
         "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, last_contact_at, last_reply_at",
       )
       .eq("client_id", clientId)
-      .gte("created_at", billingPeriodStartUtcIso(billingPeriodKey(subscriptionStart, anchorDay), anchorDay))
+      .gte("created_at", historyStart)
       .order("created_at", { ascending: false })
       .limit(10000),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(10000),
@@ -153,7 +156,7 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
   }
 
   const allLeads = (leadRows ?? []) as RawLead[];
-  const periodKeys = billingPeriodKeysBetween(subscriptionStart, now, anchorDay);
+  const periodKeys = billingPeriodKeysBetween(billingStart, now, anchorDay);
 
   const monthly: MonthlyReportRow[] = periodKeys
     .map((periodKey) => {
@@ -178,6 +181,7 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
   });
 
   return {
+    businessName: client?.business_name?.trim() || "Client",
     planName: "Premium Plan",
     monthlyLimit,
     billingAnchorDay: anchorDay,

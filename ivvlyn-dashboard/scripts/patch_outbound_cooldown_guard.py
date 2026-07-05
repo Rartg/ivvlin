@@ -222,7 +222,76 @@ def _node_names(w: dict) -> set[str]:
     return {n.get("name") for n in w.get("nodes", []) if n.get("name")}
 
 
+def _node_by_name(w: dict, name: str) -> dict | None:
+    for n in w.get("nodes", []):
+        if n.get("name") == name:
+            return n
+    return None
+
+
+def ensure_outbound_cooldown_nodes(w: dict) -> None:
+    update = _node_by_name(w, "Update Lead - Enhanced")
+    send = _node_by_name(w, "Send Enhanced WA Reply")
+    ux, uy = (update.get("position") if update else [2240, 3056])
+    sx, sy = (send.get("position") if send else [2240, 3536])
+
+    if not _node_by_name(w, "Outbound Cooldown Guard"):
+        w.setdefault("nodes", []).append(
+            {
+                "parameters": {"jsCode": OUTBOUND_COOLDOWN_JS},
+                "id": str(uuid.uuid4()),
+                "name": "Outbound Cooldown Guard",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [ux, sy],
+            }
+        )
+
+    if not _node_by_name(w, "Outbound Cooldown Skip?"):
+        w.setdefault("nodes", []).append(
+            {
+                "parameters": {
+                    "conditions": {
+                        "options": {
+                            "caseSensitive": False,
+                            "leftValue": "",
+                            "typeValidation": "loose",
+                            "version": 1,
+                        },
+                        "conditions": [
+                            {
+                                "id": str(uuid.uuid4()),
+                                "leftValue": "={{ $json.outbound_cooldown_skip }}",
+                                "operator": {"type": "boolean", "operation": "true"},
+                            }
+                        ],
+                        "combinator": "and",
+                    },
+                    "options": {},
+                },
+                "id": str(uuid.uuid4()),
+                "name": "Outbound Cooldown Skip?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2.3,
+                "position": [sx - 96, sy],
+            }
+        )
+
+    if not _node_by_name(w, "NoOp - Outbound Cooldown"):
+        w.setdefault("nodes", []).append(
+            {
+                "parameters": {},
+                "id": str(uuid.uuid4()),
+                "name": "NoOp - Outbound Cooldown",
+                "type": "n8n-nodes-base.noOp",
+                "typeVersion": 1,
+                "position": [sx - 96, sy + 128],
+            }
+        )
+
+
 def patch_outbound_cooldown_guard_js(w: dict) -> None:
+    ensure_outbound_cooldown_nodes(w)
     for n in w.get("nodes", []):
         if n.get("name") != "Outbound Cooldown Guard":
             continue
@@ -254,6 +323,7 @@ def patch_rbse_clear_dnd_on_inbound(w: dict) -> None:
 
 def patch_reply_send_connections(w: dict) -> None:
     """Update Lead → Outbound Cooldown Guard → Send (not direct — keeps idempotency guard in path)."""
+    ensure_outbound_cooldown_nodes(w)
     names = _node_names(w)
     required = [
         "Update Lead - Enhanced",

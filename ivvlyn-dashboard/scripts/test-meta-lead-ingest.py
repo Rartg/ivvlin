@@ -238,14 +238,17 @@ def test_workflow_meta_nodes(w: dict) -> None:
 
     bm = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Budget Matcher")
     assert "metaResolveProjectSlugFromFormId" in bm
-    assert "budget matcher ctwa video v7 router-slug-priority" in bm
+    assert "budget matcher ctwa video v8 organic-greeting" in bm
+    assert "meta_project_unresolved" in bm
+    assert "!isMetaLeadForm" in bm
 
     nld = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Normalize Lead Data")
     assert "meta form_id passthrough" in nld
 
     send = next(n for n in w["nodes"] if n["name"] == "Send WhatsApp to Lead")
     body = str((send.get("parameters") or {}).get("jsonBody") or "")
-    assert "ivvIsMetaProjectUnresolved" in body or "ivvBrokerCatalogPitch" in body
+    assert "ivvIsMetaProjectUnresolved" in body
+    assert "wa_broker_meta_lead_suppressed" in body
 
 
 def main() -> None:

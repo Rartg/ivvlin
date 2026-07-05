@@ -24,6 +24,7 @@ FOLLOWUP_BRANCHES: tuple[dict[str, str], ...] = (
         "log_supabase": "Log to Supabase - Properties",
         "log_messages": "Log Followup Message - Properties",
         "activity_type": "whatsapp_properties",
+        "template": "ssp_followup_properties",
         "summary": "Property recommendations sent",
     },
     {
@@ -32,6 +33,7 @@ FOLLOWUP_BRANCHES: tuple[dict[str, str], ...] = (
         "log_supabase": "Log to Supabase - Urgent",
         "log_messages": "Log Followup Message - Urgent",
         "activity_type": "whatsapp_urgent",
+        "template": "ssp_followup_urgent",
         "summary": "Urgent WhatsApp follow-up sent",
     },
     {
@@ -40,6 +42,7 @@ FOLLOWUP_BRANCHES: tuple[dict[str, str], ...] = (
         "log_supabase": "Log to Supabase - Social Proof",
         "log_messages": "Log Followup Message - Social Proof",
         "activity_type": "whatsapp_social_proof",
+        "template": "ssp_followup_social",
         "summary": "Social proof story sent",
     },
     {
@@ -48,6 +51,7 @@ FOLLOWUP_BRANCHES: tuple[dict[str, str], ...] = (
         "log_supabase": "Log to Supabase - Breakup",
         "log_messages": "Log Followup Message - Breakup",
         "activity_type": "whatsapp_breakup",
+        "template": "ssp_followup_breakup",
         "summary": "Final breakup message sent",
     },
 )
@@ -80,23 +84,37 @@ def _node_by_name(w: dict, name: str) -> dict | None:
     return hits[0] if hits else None
 
 
-def _claude_body_expr(claude_node: str) -> str:
+def _claude_body_expr(claude_node: str, template_name: str) -> str:
+    template_js = json.dumps(template_name)
     return (
-        f"={{ (() => {{ try {{ const t = $('{claude_node}').item.json.content;"
+        f"={{{{ (() => {{ "
+        f"function rawText() {{ try {{ const t = $('{claude_node}').item.json.content;"
         f" return String((Array.isArray(t) ? t[0]?.text : t) || '').trim(); }}"
-        f" catch (e) {{ return ''; }} }})() }}"
+        f" catch (e) {{ return ''; }} }} "
+        f"function clean(v) {{ return String(v == null ? '' : v).replace(/[\\t\\r\\n]+/g, ' ').trim(); }} "
+        f"function parse(raw) {{ try {{ const m = String(raw || '').match(/\\{{[\\s\\S]*\\}}/); return m ? JSON.parse(m[0]) : {{}}; }} catch (e) {{ return {{}}; }} }} "
+        f"function fill(name, params, fallback) {{ const p = Array.isArray(params) ? params.map(clean) : []; "
+        f"if (name === 'ssp_followup_properties') return ('Hi ' + (p[0] || 'there') + ',\\n\\nHope you are doing well. ' + (p[1] || '') + '\\n\\nWould you like to schedule a site visit this weekend? Reply YES and we will confirm a slot.\\n\\n- Vaani, Sarthak Singapore Group').trim(); "
+        f"if (name === 'ssp_followup_urgent') return ('Hi ' + (p[0] || 'there') + ',\\n\\nQuick update on ' + (p[1] || 'our project') + ': ' + (p[2] || '') + '\\n\\nReply to block a visit slot before units move.\\n\\n- Vaani').trim(); "
+        f"if (name === 'ssp_followup_social') return ('Hi ' + (p[0] || 'there') + ',\\n\\nWanted to share a quick success story: ' + (p[1] || '') + '\\n\\nHappy to arrange a private showing if you are interested.\\n\\n- Vaani').trim(); "
+        f"if (name === 'ssp_followup_breakup') return ('Hi ' + (p[0] || 'there') + ',\\n\\nNo pressure at all - I understand you may be busy. ' + (p[1] || '') + '\\n\\nWhenever you are ready to explore ' + (p[2] || 'Indore') + ', we are here. Wishing you the best.\\n\\n- Vaani').trim(); "
+        f"return p.length ? p.join(' - ') : fallback; }} "
+        f"const raw = rawText(); const parsed = parse(raw); "
+        f"if (clean(parsed.session_text)) return clean(parsed.session_text); "
+        f"return fill({template_js}, parsed.params, raw); "
+        f"}})() }}}}"
     )
 
 
 def _route_lead_expr(field: str) -> str:
-    return f"={{ $('Route By Action').item.json.{field} }}"
+    return f"={{{{ $('Route By Action').item.json.{field} }}}}"
 
 
 def _patch_prepare_log_branch(w: dict, branch: dict[str, str]) -> None:
     nodes = _nodes_named(w, branch["prepare"])
     if not nodes:
         return
-    claude_expr = _claude_body_expr(branch["claude"])
+    claude_expr = _claude_body_expr(branch["claude"], branch["template"])
     extra = [
         ("lead_uuid", _route_lead_expr("id"), "string"),
         ("client_id", _route_lead_expr("client_id"), "string"),
@@ -126,7 +144,7 @@ def _patch_prepare_log_branch(w: dict, branch: dict[str, str]) -> None:
 
 def _activity_json_body(prepare_node: str, activity_type: str) -> str:
     return (
-        f"={{ {{ "
+        "={{ JSON.stringify({ "
         f'"lead_id": $(\'{prepare_node}\').item.json.lead_id, '
         f'"client_id": $(\'{prepare_node}\').item.json.client_id || null, '
         f'"type": "{activity_type}", '
@@ -136,13 +154,13 @@ def _activity_json_body(prepare_node: str, activity_type: str) -> str:
         f'$(\'{prepare_node}\').item.json.message_summary || "", '
         f'"is_automated": $(\'{prepare_node}\').item.json.automated !== false, '
         f'"status": "sent" '
-        f"}} }}"
+        "}) }}"
     )
 
 
 def _messages_json_body(prepare_node: str) -> str:
     return (
-        f"={{ (() => {{ "
+        "={{ JSON.stringify((() => { "
         f"const prep = $('{prepare_node}').item.json || {{}}; "
         f"const body = String(prep.message_body || prep.message_summary || '').trim(); "
         f"const uuid = String(prep.lead_uuid || prep.id || '').trim(); "
@@ -155,7 +173,7 @@ def _messages_json_body(prepare_node: str) -> str:
         f"direction: 'outbound', "
         f"created_at: prep.timestamp || $now.toISO() "
         f"}}; "
-        f"}})() }}"
+        "})()) }}"
     )
 
 
@@ -192,14 +210,13 @@ def _ensure_log_messages_node(w: dict, branch: dict[str, str], template: dict) -
 def _rewire_prepare_through_messages(con: dict, branch: dict[str, str]) -> None:
     prepare = branch["prepare"]
     log_messages = branch["log_messages"]
-    log_supabase = branch["log_supabase"]
     outs = con.get(prepare, {}).get("main") or [[]]
     if not outs or not outs[0]:
         return
     outs[0] = [{"node": log_messages, "type": "main", "index": 0}]
-    con[log_messages] = {
-        "main": [[{"node": log_supabase, "type": "main", "index": 0}]],
-    }
+    # `messages` is the canonical inbox row. Logging the same body to `activities`
+    # makes merged threads show duplicate follow-up bubbles.
+    con[log_messages] = {"main": [[]]}
 
 
 def _patch_log_supabase_branch(w: dict, branch: dict[str, str]) -> None:
@@ -216,14 +233,14 @@ def _patch_visit_log_client_id(w: dict) -> None:
             jb = n.get("parameters", {}).get("jsonBody")
             if not isinstance(jb, str) or MARKER in jb:
                 continue
-            if '"client_id"' in jb:
+            if '"client_id"' in jb and "JSON.stringify(" in jb and jb.strip().startswith("={{"):
                 continue
             replacement = (
-                f'={{ {{ "lead_id": $(\'Route By Visit Action\').item.json.lead_id, '
+                f'={{{{ JSON.stringify({{ "lead_id": $(\'Route By Visit Action\').item.json.lead_id, '
                 f'"client_id": $(\'Route By Visit Action\').item.json.client_id || null, '
                 f'"type": "{spec["activity_type"]}", "channel": "whatsapp", '
                 f'"direction": "outbound", "content": "{spec["content"]}", '
-                f'"is_automated": true, "status": "sent" }} }}'
+                f'"is_automated": true, "status": "sent" }}) }}}}'
             )
             n["parameters"]["jsonBody"] = replacement
 

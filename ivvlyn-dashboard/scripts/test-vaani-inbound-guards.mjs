@@ -22,6 +22,9 @@ const {
   shouldOverrideWithInvestmentCrossSell,
   buildInvestmentCrossSellReply,
   shouldSuppressOutboundReply,
+  isMetaBrokerLead,
+  buildShortAcknowledgementReply,
+  makeReplyNonRepeating,
   shouldSuppressMetaFormEchoAfterWelcome,
   isAffirmativeToRecentAsk,
   buildMultiBrochureBundle,
@@ -55,6 +58,35 @@ const welcomeWithBrochureThread = [
 const ECHO_CHOUDHARY = "Hello! I filled in your form and would like to know more about your business.";
 
 const cases = [
+  {
+    name: "meta broker form lead is suppressed",
+    fn: () => {
+      const lead = {
+        name: "Broker Lead",
+        source: "meta_lead_form",
+        form_id: "1545979390490154",
+        form_kind: "brokers",
+        project_slug: "brokers-form",
+        primary_project_name: "Brokers Form",
+        message_body: "Hello! I filled out your form and would like to know more about your business.",
+      };
+      assert.equal(isMetaBrokerLead(lead), true);
+      const out = applyInboundReplyGuards("Hi Broker! Main Vaani hoon.", lead, "", 0);
+      assert.equal(out, "", "must not send Vaani replies to Meta broker form leads");
+    },
+  },
+  {
+    name: "non-meta broker keyword is not suppressed by broker gate",
+    fn: () => {
+      const lead = {
+        name: "Channel Partner",
+        source: "whatsapp_inbound",
+        primary_project_name: "Broker discussion",
+        message_body: "Marina details chahiye",
+      };
+      assert.equal(isMetaBrokerLead(lead), false);
+    },
+  },
   {
     name: "detects filled out your form echo",
     fn: () => assert.equal(isMetaFormEchoMessage(ECHO_OUT, metaLead), true),
@@ -218,7 +250,7 @@ const cases = [
     },
   },
   {
-    name: "bunty soft ack trio suppresses reply",
+    name: "bunty soft ack trio gets short acknowledgement, not silence",
     fn: () => {
       const buntyLead = {
         name: "buntyrathore282",
@@ -242,7 +274,29 @@ const cases = [
         buntyThread,
         8,
       );
-      assert.equal(out, "", "soft ack should produce no outbound text");
+      assert.match(out, /noted|ready|message/i, "soft ack should produce short outbound text");
+      assert.doesNotMatch(out, /Saturday ya Sunday/i, "soft ack should not repeat the full CTA");
+    },
+  },
+  {
+    name: "repeated site visit reply is replaced with short acknowledgement",
+    fn: () => {
+      const lead = {
+        name: "Adesh",
+        message_body: "Ha",
+        primary_salesperson_name: "Priyanka",
+      };
+      const repeated =
+        "Adesh, perfect! 23 ko 4 baje Singapore One Street aur Singapore Marina dono projects dekh loge. Priyanka aapka intezaar karengi — +91 74711 44333.";
+      const thread = [
+        "Customer: Kaise",
+        "Vaani: Adesh, 23 ko 4 baje Singapore One Street par aa jana. Priyanka aapka intezaar karengi — +91 74711 44333.",
+        "Customer: Ha",
+      ].join("\n");
+      const out = makeReplyNonRepeating(repeated, lead, thread);
+      assert.match(out, /Noted|Bilkul/i);
+      assert.doesNotMatch(out, /23 ko 4 baje Singapore One Street aur Singapore Marina/i);
+      assert.ok(buildShortAcknowledgementReply(lead, thread).length > 10);
     },
   },
   {

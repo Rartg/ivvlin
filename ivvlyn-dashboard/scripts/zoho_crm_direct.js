@@ -15,6 +15,34 @@ const SSP_SALESPERSON_BY_PROJECT = {
   Luxuria: { name: 'Dinesh', phone: '919644327000' },
 };
 
+const ZOHO_PROJECT_NAME_BY_CANONICAL = {
+  'Riyasat Mahal': 'Riyasat Mahal',
+  'The Grand Riyasat': 'Riyasat Mahal',
+  'Grand Riyasat': 'Riyasat Mahal',
+  'Oracle City': 'Oracle city',
+  'Singapore Oracle City': 'Oracle city',
+  'The Grand Virasat': 'Virasat A',
+  'Grand Virasat': 'Virasat A',
+  Virasat: 'Virasat A',
+  'Virasat A': 'Virasat A',
+  'Singapore One Street': 'One Street',
+  'One Street': 'One Street',
+  Maharaja: 'Maharaja',
+  'King Estate Maharaja': 'Maharaja',
+  Luxuria: 'Luxuria B',
+  'Luxuria B': 'Luxuria B',
+};
+
+function zohoFieldName(kind, fallback) {
+  try {
+    const envName = 'ZOHO_FIELD_' + kind;
+    const v = String($env[envName] || '').trim();
+    return v || fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
 function zohoAccountsDomain() {
   try {
     const d = String($env.ZOHO_ACCOUNTS_DOMAIN || 'https://accounts.zoho.in').trim();
@@ -71,7 +99,8 @@ function splitLeadName(rawName) {
 function normalizeZohoPhone(raw) {
   let d = String(raw || '').replace(/\D/g, '');
   if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;
-  return d;
+  if (d.startsWith('9191') && d.length === 14 && /^[6-9]/.test(d.slice(4))) d = '91' + d.slice(4);
+  return d ? '+' + d : '';
 }
 
 function zohoLeadSourceLabel(lead) {
@@ -98,13 +127,139 @@ function resolveProjectForZoho(lead) {
   return resolved || fromDb || '';
 }
 
+function normalizeZohoProjectName(project) {
+  const raw = String(project || '').trim();
+  if (!raw) return '';
+  if (ZOHO_PROJECT_NAME_BY_CANONICAL[raw]) return ZOHO_PROJECT_NAME_BY_CANONICAL[raw];
+  const low = raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!low) return '';
+  if (/\briyasat\b/.test(low) && !/\bvirasat\b/.test(low) && !/maharaja|king estate/.test(low)) return 'Riyasat Mahal';
+  if (/oracle/.test(low)) return 'Oracle city';
+  if (/virasat/.test(low)) return 'Virasat A';
+  if (/one street|onestreet|\blig\b/.test(low)) return 'One Street';
+  if (/maharaja|king estate/.test(low)) return 'Maharaja';
+  if (/luxuria/.test(low)) return 'Luxuria B';
+  return raw;
+}
+
+function addIfField(record, fieldName, value) {
+  const f = String(fieldName || '').trim();
+  if (!f) return;
+  const v = String(value ?? '').trim();
+  if (!v) return;
+  record[f] = v;
+}
+
+function addProjectField(record, value) {
+  const f = zohoFieldName('PROJECT_NAME', 'Project_Name');
+  const v = String(value ?? '').trim();
+  if (!f || !v) return;
+  record[f] = [v];
+}
+
+function formatZohoExpectedActionDate(raw) {
+  let d = raw ? new Date(raw) : null;
+  if (!d || !Number.isFinite(d.getTime())) {
+    d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d).reduce((acc, p) => {
+      acc[p.type] = p.value;
+      return acc;
+    }, {});
+    return `${parts.month}${parts.day},${parts.year} 11:00AM`;
+  }
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(d).reduce((acc, p) => {
+    acc[p.type] = p.value;
+    return acc;
+  }, {});
+  const hour = String(parts.hour || '11').padStart(2, '0');
+  const minute = String(parts.minute || '00').padStart(2, '0');
+  const dayPeriod = String(parts.dayPeriod || 'AM').toUpperCase();
+  return `${parts.month}${parts.day},${parts.year} ${hour}:${minute}${dayPeriod}`;
+}
+
+function zohoNextCourseOfAction(lead, opts) {
+  const o = opts || {};
+  const raw = [
+    o.next_course_action,
+    lead.next_course_action,
+    lead.next_action,
+    lead.action_needed,
+    o.stage,
+    lead.next_stage,
+    lead.stage,
+    o.status,
+    lead.new_status,
+    lead.status,
+    lead.message,
+    lead.message_body,
+    lead.text,
+  ].map((v) => String(v || '').toLowerCase()).join(' ');
+
+  if (/site[_\s-]*visit|visit[_\s-]*(book|plan|schedule)|planning[_\s-]*site/.test(raw) || o.site_visit_at || o.site_visit_note) {
+    return 'Planning Site Visit';
+  }
+  if (/not\s*pick|not[_\s-]*picked|no\s*answer|unanswered|missed\s*call/.test(raw)) return 'Call Not Pick';
+  if (/call\s*back|callback/.test(raw)) return 'Call Back';
+  if (/final\s*meeting|manager|client\s*meeting|visit[_\s-]*completed|site[_\s-]*visit[_\s-]*completed/.test(raw)) {
+    return 'Final Meeting with manager & Client';
+  }
+  if (/book\s*plot|booking|token|advance|plot\s*book/.test(raw)) return 'Pllaning to Book Plot';
+  if (/future|later|cold|long\s*term/.test(raw)) return 'Future Planning';
+  return 'Call Back';
+}
+
+function zohoNextCourseDescription(lead, opts, action, project) {
+  const o = opts || {};
+  const name = String(lead.name || lead.profile_name || 'Lead').trim();
+  const stage = String(o.stage || lead.next_stage || lead.stage || 'new').trim();
+  const message = String(lead.message || lead.message_body || lead.text || '').trim();
+  if (action === 'Planning Site Visit') {
+    const when = o.site_visit_at ? formatZohoExpectedActionDate(o.site_visit_at) : formatZohoExpectedActionDate(lead.next_follow_up || lead.next_follow_up_at);
+    return `Planning site visit for ${name}${project ? ' at ' + project : ''}. Expected visit/action time: ${when}.`;
+  }
+  if (action === 'Call Not Pick') return `Call attempt not connected for ${name}. Follow up again and update Vaani after connecting.`;
+  if (action === 'Call Back') return `Call back ${name}${project ? ' for ' + project : ''}. Latest Vaani stage: ${stage}.${message ? ' Last customer note: ' + message.slice(0, 180) : ''}`;
+  if (action === 'Final Meeting with manager & Client') return `Arrange final meeting with manager and client${project ? ' for ' + project : ''}. Confirm final requirements and next decision step.`;
+  if (action === 'Pllaning to Book Plot') return `Customer is planning to book plot${project ? ' in ' + project : ''}. Coordinate manager discussion, availability, and booking next steps.`;
+  return `Future planning lead${project ? ' for ' + project : ''}. Keep warm follow-up and reconnect at the next planned date.`;
+}
+
+function zohoExpectedActionDate(lead, opts) {
+  const o = opts || {};
+  return formatZohoExpectedActionDate(
+    o.expected_action_at ||
+      o.site_visit_at ||
+      lead.expected_action_at ||
+      lead.next_follow_up ||
+      lead.next_follow_up_at ||
+      lead.scheduled_at ||
+      ''
+  );
+}
+
 function buildZohoDescription(lead, opts) {
   const o = opts || {};
   const project = String(o.project || resolveProjectForZoho(lead) || '').trim();
+  const zohoProject = normalizeZohoProjectName(project);
   const score = lead.new_score != null ? lead.new_score : lead.score != null ? lead.score : '';
   const stage = String(o.stage || lead.next_stage || lead.stage || 'new');
   const status = String(o.status || lead.new_status || lead.status || '');
   const sp = salespersonForProject(project);
+  const nextAction = zohoNextCourseOfAction(lead, o);
+  const expectedActionDate = zohoExpectedActionDate(lead, o);
   const lines = [];
 
   if (o.description) lines.push(String(o.description).trim());
@@ -112,10 +267,12 @@ function buildZohoDescription(lead, opts) {
 
   const leadId = String(lead.lead_id || lead.id || '').trim();
   if (leadId) lines.push('Lead ID: ' + leadId);
-  if (project) lines.push('Project: ' + project);
+  if (zohoProject) lines.push('Project: ' + zohoProject);
   if (stage) lines.push('Stage: ' + stage);
   if (score !== '') lines.push('Score: ' + score);
   if (status) lines.push('Status: ' + status);
+  if (nextAction) lines.push('Next Course of Action: ' + nextAction);
+  if (expectedActionDate) lines.push('Expected Date For Next Course of Action: ' + expectedActionDate);
 
   const budget = lead.budget_cr ? String(lead.budget_cr) + ' Cr' : String(lead.budget || lead.extracted_budget || '').trim();
   if (budget) lines.push('Budget: ' + budget);
@@ -145,9 +302,13 @@ function buildZohoDescription(lead, opts) {
 function buildZohoLeadRecord(lead, opts) {
   const o = opts || {};
   const project = String(o.project || resolveProjectForZoho(lead) || '').trim();
+  const zohoProject = normalizeZohoProjectName(project);
   const { firstName, lastName } = splitLeadName(lead.name || lead.profile_name);
   const phone = normalizeZohoPhone(lead.phone || lead.sid || lead.phone_number);
   const ownerId = zohoOwnerIdForProject(project);
+  const nextAction = zohoNextCourseOfAction(lead, o);
+  const nextActionDescription = zohoNextCourseDescription(lead, o, nextAction, zohoProject || project);
+  const expectedActionDate = zohoExpectedActionDate(lead, o);
 
   const record = {
     Last_Name: lastName || 'WhatsApp Lead',
@@ -158,10 +319,14 @@ function buildZohoLeadRecord(lead, opts) {
 
   if (firstName) record.First_Name = firstName;
   if (ownerId) record.Owner = { id: ownerId };
+  addProjectField(record, zohoProject);
+  addIfField(record, zohoFieldName('NEXT_COURSE_OF_ACTION', 'Next_Course_of_Action'), nextAction);
+  addIfField(record, zohoFieldName('NEXT_COURSE_OF_ACTION_REMARKS', 'Next_Course_of_Action_Remarks'), nextActionDescription);
+  addIfField(record, zohoFieldName('EXPECTED_DATE_FOR_NEXT_COURSE_OF_ACTION', 'Expected_Date_For_Next_Course_of_Action'), expectedActionDate);
 
   return {
     record,
-    project,
+    project: zohoProject || project,
     phone,
     score: lead.new_score != null ? lead.new_score : lead.score,
     stage: String(o.stage || lead.next_stage || lead.stage || 'new'),

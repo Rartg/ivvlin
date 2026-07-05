@@ -457,6 +457,7 @@ INTERAKT_REPLY_BODY = (
     "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
     "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "
     "msg = structureWhatsAppProse(msg); "
+    "msg = msg.replace(/\\$\\d+/g, ''); "
     "if (msg.length > 4096) msg = msg.substring(0, 4096); "
     "if (!digits) throw new Error('wa_send_missing_to'); "
     "if (useInterakt) { "

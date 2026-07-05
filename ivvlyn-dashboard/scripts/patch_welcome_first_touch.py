@@ -218,7 +218,7 @@ function isBrokerLead(lead, bm) {{
 }}
 
 function buildWelcomeMessage(lead, bm) {{
-  if (isBrokerLead(lead, bm)) return buildBrokerWelcomeMessage(lead);
+  if (isBrokerLead(lead, bm)) return '';
   if (bm.organic_greeting && !bm.ctwa_matched) return buildOrganicGreetingWelcome(lead);
   const who = toDisplayFirstName(lead?.name) || 'there';
   const proj = bm.primary_project || {{}};
@@ -249,6 +249,10 @@ const current = $input.first().json || {{}};
 const client = $('Clean Client Config').first().json || {{}};
 const lead = $('Normalize Lead Data').first().json || {{}};
 const bm = $('Budget Matcher').first().json || {{}};
+
+if (isBrokerLead(lead, bm)) {{
+  return [];
+}}
 
 const rawToken = String(client.whatsapp_access_token || '');
 const cleanToken = rawToken.replace(/[\\r\\n\\t \\u00a0]+/g, '').trim();

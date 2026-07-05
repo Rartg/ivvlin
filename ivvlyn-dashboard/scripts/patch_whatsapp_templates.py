@@ -356,6 +356,7 @@ def _patch_welcome_send(w: dict) -> None:
         + "var project = String(bm.primary_project_name || nl.primary_project_name || nl.property_interest || prep.ad_project || '').trim(); "
         + "var isBroker = ivvIsBrokerLead(nl, bm); "
         + "var isUnresolved = ivvIsMetaProjectUnresolved(nl, bm); "
+        + "if (isLeadForm && isBroker) throw new Error('wa_broker_meta_lead_suppressed'); "
         + "var leadFormDefaults = isBroker "
         + "? [ivvFirstName(leadName), ivvBrokerCatalogPitch(), ivvBrokerCatalogCTA()] "
         + ": isUnresolved "

@@ -137,18 +137,16 @@ def test_new_projects_assets(projects: list[dict]) -> None:
     assert re.sub(r"\D", "", str(broker.get("salesperson_phone") or "")).endswith(b_phone[-10:])
 
 
-def test_broker_catalog_in_templates() -> None:
+def test_broker_meta_lead_suppressed_in_templates() -> None:
     tpl = (ROOT / "patch_whatsapp_templates.py").read_text(encoding="utf-8")
     assert "ivvIsBrokerLead" in tpl
-    assert "ivvBrokerCatalogPitch" in tpl
-    assert "Singapore Marina" in tpl
-    assert "King Estate Maharaja" in tpl
+    assert "wa_broker_meta_lead_suppressed" in tpl
 
 
-def test_broker_in_welcome_prompt() -> None:
+def test_broker_suppressed_in_welcome_prompt() -> None:
     wft = (ROOT / "patch_welcome_first_touch.py").read_text(encoding="utf-8")
-    assert "BROKER / CHANNEL PARTNER" in wft
-    assert "buildBrokerWelcomeMessage" in wft
+    assert "isBrokerLead(lead, bm)" in wft
+    assert "return [];" in wft
 
 
 def test_workflow_patches() -> None:
@@ -196,14 +194,16 @@ def test_workflow_patches() -> None:
     assert "the-grand-riyasat" in leadgen
 
     bm = next(n for n in w["nodes"] if n["name"] == "Budget Matcher")["parameters"]["jsCode"]
-    assert "budget matcher ctwa video v7 router-slug-priority" in bm
+    assert "budget matcher ctwa video v8 organic-greeting" in bm
+    assert "metaResolveProjectSlugFromFormId" in bm
+    assert "meta_project_unresolved" in bm
     assert "the-grand-riyasat" in bm
     assert "metaGeneralSalesPhone" in bm
     assert "meta_project_unresolved" in bm
 
     send = next(n for n in w["nodes"] if n["name"] == "Send WhatsApp to Lead")
     body = str((send.get("parameters") or {}).get("jsonBody") or "")
-    assert "ivvBrokerCatalogPitch" in body
+    assert "wa_broker_meta_lead_suppressed" in body
     assert "ivvIsMetaProjectUnresolved" in body
     assert "Enrich Lead - Budget Match" in {n.get("name") for n in w["nodes"]}
 
@@ -217,8 +217,8 @@ def main() -> None:
     test_meta_form_ids_format(projects)
     test_form_map_matches_db(projects)
     test_new_projects_assets(projects)
-    test_broker_catalog_in_templates()
-    test_broker_in_welcome_prompt()
+    test_broker_meta_lead_suppressed_in_templates()
+    test_broker_suppressed_in_welcome_prompt()
     test_workflow_patches()
 
     import subprocess

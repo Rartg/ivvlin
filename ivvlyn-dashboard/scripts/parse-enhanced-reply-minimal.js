@@ -448,6 +448,12 @@ function isBrokerLead(lead) {
   );
 }
 
+function isMetaBrokerLead(lead) {
+  const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
+  const isMeta = src.includes("meta_lead") || src.includes("lead_form");
+  return isMeta && isBrokerLead(lead);
+}
+
 function threadShowsBrokerCatalog(threadNorm) {
   const t = String(threadNorm || "").toLowerCase();
   return (
@@ -1068,6 +1074,7 @@ function makeReplyNonRepeating(text, lead, threadNorm) {
   const t = String(text || "").trim();
   const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
   if (!t) return t;
+  if (isExplicitCustomerRequest(inbound)) return t;
   if (
     recentAssistantPushedSiteVisit(threadNorm) &&
     (isSoftAcknowledgment(inbound) || isShortContinuationFragment(inbound))
@@ -2105,7 +2112,7 @@ const activeProjectSlug = inferActiveProjectSlug(text, threadNorm, lead);
 text = stripMisalignedProjectMedia(text, lead, activeProjectSlug);
 lead = activeProjectSlug ? applyProjectAssetsToLead(lead, activeProjectSlug) : lead;
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
-const suppressMetaEcho = shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount);
+const suppressMetaEcho = isMetaBrokerLead(lead) || shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount);
 if (suppressMetaEcho) {
   text = "";
 } else if (shouldOverrideWithMetaFormEchoReply(lead, threadNorm, threadMsgCount)) {

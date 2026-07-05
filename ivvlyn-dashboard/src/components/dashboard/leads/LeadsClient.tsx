@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MessageCircle, Download } from "lucide-react";
 import type { Lead, Channel } from "@/lib/types";
@@ -237,13 +238,13 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <a
-                href="/api/dashboard/reports/export?granularity=monthly"
+              <Link
+                href="/dashboard/reports"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-[11px] font-medium text-white hover:bg-white/10"
               >
                 <Download size={13} />
-                Export report
-              </a>
+                PDF report
+              </Link>
               <div className="w-full sm:w-[220px]">
               <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
                 <SelectTrigger className={inputClass}>

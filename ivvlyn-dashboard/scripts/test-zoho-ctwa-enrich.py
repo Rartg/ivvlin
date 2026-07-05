@@ -46,17 +46,24 @@ def test_patch_workflow() -> None:
     prep_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Prep Zoho Forward")
     fwd_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Forward to Zoho")
 
-    assert mod.MARKER in prep_js
-    assert "enrichInteraktBodyForZoho" in prep_js
-    assert "zoho_body_enriched" in prep_js
-    assert "signInteraktBody" in fwd_js
-    assert "zoho_body_enriched" in fwd_js
+    assert interakt.ZOHO_MARKER in prep_js or mod.MARKER in prep_js
+    if interakt.ZOHO_MARKER in prep_js:
+        assert "resolveCtwaProjectDisplay" in prep_js
+        assert "ivvlyn_project" in prep_js
+        assert "Interakt-Signature" in fwd_js
+        assert "X-Ivvlyn-Project" in fwd_js
+    else:
+        assert "enrichInteraktBodyForZoho" in prep_js
+        assert "zoho_body_enriched" in prep_js
+        assert "signInteraktBody" in fwd_js
+        assert "zoho_body_enriched" in fwd_js
     fwd_cap = next(
         (n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Forward Lead Capture to Zoho"),
         "",
     )
-    assert "ctwa_uses_interakt_forward" not in fwd_cap
-    assert "bothooks_ctwa_persist_fallback" in fwd_cap
+    if fwd_cap:
+        assert "ctwa_uses_interakt_forward" not in fwd_cap
+        assert "bothooks_ctwa_persist_fallback" in fwd_cap
 
 
 def test_deploy_patch_chain() -> None:
@@ -84,6 +91,7 @@ def test_deploy_patch_chain() -> None:
         or "v12 manual-backfill-self-sign" in prep_js
         or "v11 ctwa-persist-fallback" in prep_js
         or "v10 ctwa-body-enrich" in prep_js
+        or "zoho webhook-only" in prep_js
     )
 
 
@@ -125,9 +133,14 @@ console.log('OK prep zoho syntax');
             ],
             cwd=ROOT,
         )
-    # Forward node uses top-level await (valid in n8n Code v2) — static markers only
-    assert "await signInteraktBody" in fwd_js
-    assert "zoho_body_enriched" in fwd_js
+    # Forward node uses top-level await in older enrich mode; current webhook-only
+    # mode forwards a signed/raw payload prepared upstream.
+    if "zoho webhook-only" in fwd_js:
+        assert "Interakt-Signature" in fwd_js
+        assert "X-Ivvlyn-Project" in fwd_js
+    else:
+        assert "await signInteraktBody" in fwd_js
+        assert "zoho_body_enriched" in fwd_js
 
 
 def main() -> int:

@@ -48,6 +48,10 @@ function extractRecentAssistantBodies(threadNorm, limit = 5) {
   return bodies;
 }
 
+function recentAssistantText(threadNorm, limit = 5) {
+  return extractRecentAssistantBodies(threadNorm, limit).join("\n");
+}
+
 function shouldApplyIntroStrip(lead, threadNorm, threadMsgCount) {
   const stage = String(lead?.stage || "new").toLowerCase();
   const brochure = !!(lead?.brochure_sent || lead?.alternate_brochure_sent);
@@ -484,9 +488,105 @@ function shouldSuppressOutboundReply(lead, threadNorm) {
   return false;
 }
 
+function isMetaBrokerLead(lead) {
+  const src = String(lead?.primary_source || lead?.source || "").toLowerCase();
+  const formKind = String(lead?.form_kind || lead?.extra?.form_kind || "").toLowerCase();
+  const formId = String(lead?.form_id || lead?.extra?.form_id || "").trim();
+  const slug = String(lead?.project_slug || lead?.primary_project?.name || "").toLowerCase();
+  const project = String(lead?.primary_project_name || lead?.property_interest || "").toLowerCase();
+  const isMeta = src.includes("meta_lead") || src.includes("lead_form");
+  const isBroker =
+    formKind === "brokers" ||
+    formId === "1545979390490154" ||
+    slug === "brokers-form" ||
+    lead?.is_broker_lead === true ||
+    /\bbrokers?\b|\bchannel\s+partner\b/.test(project);
+  return isMeta && isBroker;
+}
+
+function isShortContinuationFragment(text) {
+  const s = parseInboundDisplay(text)
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+$/g, "")
+    .replace(/\s+/g, " ");
+  if (!s) return false;
+  if (isExplicitCustomerRequest(s)) return false;
+  return s.length <= 14 && /^(ha|haan|haa|yes|ok|okay|sir|madam|mam|ji|se|ka|ke|ko|aur|and|then|to|theek|thik)$/.test(s);
+}
+
+function buildShortAcknowledgementReply(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const recent = recentAssistantText(threadNorm, 5);
+  const spName = String(lead?.primary_salesperson_name || "").trim();
+  const who = spName || (/priyanka/i.test(recent) ? "Priyanka mam" : "team");
+
+  if (isDeferralAck(inbound)) {
+    return "Theek hai, noted. Jab aap ready ho, yahin message kar dena.";
+  }
+  if (/number|nmbr|call|phone|bol|bool|bata|mam|sir/i.test(inbound) || /call|number|phone|mam|priyanka/i.test(recent)) {
+    return `Bilkul, main ${who} ko note forward kar dungi. Aapka latest message unhe share kar diya jayega.`;
+  }
+  if (recentAssistantPushedSiteVisit(threadNorm)) {
+    return "Noted. Site visit wali baat confirm hai; timing change karni ho ya koi doubt ho toh yahin message kar dena.";
+  }
+  return "Theek hai, noted. Main yahin hoon; koi bhi question ho toh message kar dena.";
+}
+
+function normalizedRepeatKey(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\+?\d[\d\s-]{7,}\d/g, " ")
+    .replace(/[^\w\u0900-\u097F]+/g, " ")
+    .replace(/\b(hi|hello|hey|hii|namaste|ji|sir|mam|maam|bilkul|perfect|great|wonderful)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenSimilarity(a, b) {
+  const aa = new Set(normalizedRepeatKey(a).split(" ").filter((x) => x.length > 2));
+  const bb = new Set(normalizedRepeatKey(b).split(" ").filter((x) => x.length > 2));
+  if (!aa.size || !bb.size) return 0;
+  let inter = 0;
+  for (const x of aa) if (bb.has(x)) inter++;
+  return inter / Math.min(aa.size, bb.size);
+}
+
+function looksLikeRepeatedAssistantReply(text, threadNorm) {
+  const t = normalizedRepeatKey(text);
+  if (!t || t.length < 30) return false;
+  return extractRecentAssistantBodies(threadNorm, 5).some((prev) => {
+    const p = normalizedRepeatKey(prev);
+    if (!p || p.length < 30) return false;
+    if (p.includes(t) || t.includes(p)) return true;
+    return tokenSimilarity(t, p) >= 0.72;
+  });
+}
+
+function makeReplyNonRepeating(text, lead, threadNorm) {
+  const t = String(text || "").trim();
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (!t) return t;
+  if (isExplicitCustomerRequest(inbound)) return t;
+  if (
+    recentAssistantPushedSiteVisit(threadNorm) &&
+    (isSoftAcknowledgment(inbound) || isShortContinuationFragment(inbound))
+  ) {
+    return buildShortAcknowledgementReply(lead, threadNorm);
+  }
+  if (looksLikeRepeatedAssistantReply(t, threadNorm)) {
+    return buildShortAcknowledgementReply(lead, threadNorm);
+  }
+  return t;
+}
+
 /** Apply meta-echo override + greeting/call guards (post-Claude safety net). */
 function applyInboundReplyGuards(text, lead, threadNorm, threadMsgCount) {
   let out = String(text || "").trim();
+  if (isMetaBrokerLead(lead)) {
+    return "";
+  }
   if (shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount)) {
     return "";
   }
@@ -506,12 +606,12 @@ function applyInboundReplyGuards(text, lead, threadNorm, threadMsgCount) {
       const mandatory = buildMandatoryAssetReply(lead, threadNorm);
       if (mandatory) return mandatory;
     }
-    return "";
+    return buildShortAcknowledgementReply(lead, threadNorm);
   }
   if (recentAssistantPushedSiteVisit(threadNorm) && isSoftAcknowledgment(lead?.message_body || lead?.message)) {
-    return "";
+    return buildShortAcknowledgementReply(lead, threadNorm);
   }
-  return out.trim();
+  return makeReplyNonRepeating(out, lead, threadNorm).trim();
 }
 
 module.exports = {
@@ -532,6 +632,9 @@ module.exports = {
   shouldOverrideWithInvestmentCrossSell,
   buildInvestmentCrossSellReply,
   shouldSuppressOutboundReply,
+  isMetaBrokerLead,
+  buildShortAcknowledgementReply,
+  makeReplyNonRepeating,
   isExplicitCustomerRequest,
   isAffirmativeToRecentAsk,
   buildMandatoryAssetReply,

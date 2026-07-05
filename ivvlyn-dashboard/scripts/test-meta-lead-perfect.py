@@ -44,7 +44,7 @@ def _load(name: str, path: Path):
 
 def test_budget_matcher_no_marina_for_unknown_meta(w: dict) -> None:
     bm = next(n for n in w["nodes"] if n["name"] == "Budget Matcher")["parameters"]["jsCode"]
-    assert "v6 meta-no-marina-fallback" in bm
+    assert "budget matcher ctwa video v8 organic-greeting" in bm
     assert "isMetaLeadForm" in bm
     assert "meta_project_unresolved" in bm
     assert "!isMetaLeadForm" in bm
@@ -74,10 +74,11 @@ def test_form_id_still_wins(w: dict) -> None:
     assert "26991139973912878" in bm or "metaFormMapEntry" in bm
 
 
-def test_broker_and_unresolved_both_present(w: dict) -> None:
+def test_broker_suppressed_and_unresolved_present(w: dict) -> None:
     send = next(n for n in w["nodes"] if n["name"] == "Send WhatsApp to Lead")
     body = str((send.get("parameters") or {}).get("jsonBody") or "")
     assert "ivvIsBrokerLead" in body
+    assert "wa_broker_meta_lead_suppressed" in body
     assert "ivvIsMetaProjectUnresolved" in body
     assert "!isBroker && !isUnresolved" in body
 
@@ -94,7 +95,7 @@ def main() -> None:
     test_welcome_unknown_meta_catalog(w)
     test_enrich_lead_node(w)
     test_form_id_still_wins(w)
-    test_broker_and_unresolved_both_present(w)
+    test_broker_suppressed_and_unresolved_present(w)
     run_node_tests()
     print("OK meta-lead-perfect (workflow + guards + ingest + project-match)")
 
