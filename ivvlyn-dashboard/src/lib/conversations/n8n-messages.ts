@@ -7,6 +7,7 @@ import {
   dedupeInteraktTemplateEchoes,
   formatMessageBodyForDisplay,
   isInteraktBotEchoRow,
+  normalizedThreadBodyForDedupe,
 } from "@/lib/messaging/format-message-body";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,7 +97,36 @@ export async function fetchN8nMessagesForLeadKeys(
     .limit(THREAD_MESSAGE_LIMIT);
   if (error) return [];
   const rows = dedupeInteraktTemplateEchoes((data ?? []) as N8nMessageRow[]);
-  return rows.reverse();
+  return dedupeMessageRows(rows).reverse();
+}
+
+/** Collapse duplicate rows already stored in `messages` (e.g. Interakt webhook + Log Inbound). */
+export function dedupeMessageRows<T extends N8nMessageRow>(rows: T[]): T[] {
+  const out: T[] = [];
+  for (const row of rows) {
+    const bodyKey = normalizedThreadBodyForDedupe(String(row.message_body ?? ""));
+    const dir = String(row.direction ?? "").toLowerCase();
+    const t = new Date(row.created_at || 0).getTime();
+    const dupe = out.some((prev) => isNearDuplicateMessageRow(prev, row, bodyKey, dir, t));
+    if (!dupe) out.push(row);
+  }
+  return out;
+}
+
+function isNearDuplicateMessageRow(
+  prev: N8nMessageRow,
+  row: N8nMessageRow,
+  bodyKey: string,
+  dir: string,
+  t: number,
+): boolean {
+  const prevDir = String(prev.direction ?? "").toLowerCase();
+  if (prevDir !== dir) return false;
+  const prevKey = normalizedThreadBodyForDedupe(String(prev.message_body ?? ""));
+  if (!bodyKey || bodyKey !== prevKey) return false;
+  const pt = new Date(prev.created_at || 0).getTime();
+  if (!Number.isFinite(pt) || !Number.isFinite(t)) return true;
+  return Math.abs(pt - t) <= 24 * 60 * 60 * 1000;
 }
 
 export type LatestN8nPreview = { preview: string; created_at: string };
@@ -159,14 +189,22 @@ export async function fetchLatestN8nPreviewsByLeadUuid(
 }
 
 export function mergeThreadMessagesByTime(a: ThreadMessage[], b: ThreadMessage[]): ThreadMessage[] {
-  const seen = new Set<string>();
   const out: ThreadMessage[] = [];
   for (const m of [...a, ...b]) {
-    const k = `${m.created_at}|${m.direction}|${m.message.slice(0, 200)}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
+    if (out.some((prev) => isNearDuplicateThreadMessage(prev, m))) continue;
     out.push(m);
   }
   out.sort((x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime());
   return out;
+}
+
+export function isNearDuplicateThreadMessage(a: ThreadMessage, b: ThreadMessage): boolean {
+  if (a.direction !== b.direction) return false;
+  const ak = normalizedThreadBodyForDedupe(a.message);
+  const bk = normalizedThreadBodyForDedupe(b.message);
+  if (!ak || ak !== bk) return false;
+  const at = new Date(a.created_at || 0).getTime();
+  const bt = new Date(b.created_at || 0).getTime();
+  if (!Number.isFinite(at) || !Number.isFinite(bt)) return true;
+  return Math.abs(at - bt) <= 24 * 60 * 60 * 1000;
 }

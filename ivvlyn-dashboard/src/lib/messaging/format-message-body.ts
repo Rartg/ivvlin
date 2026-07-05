@@ -179,3 +179,15 @@ export function dedupeInteraktTemplateEchoes<T extends { message_body?: string |
     return !vaaniTimes.some((vt) => Math.abs(vt - t) < 90_000);
   });
 }
+
+/** Normalize message text for duplicate detection in thread merge + DB inserts. */
+export function normalizedThreadBodyForDedupe(raw: string): string {
+  return formatMessageBodyForDisplay(raw)
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\+?\d[\d\s-]{7,}\d/g, " ")
+    .replace(/[^\w\u0900-\u097F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+}

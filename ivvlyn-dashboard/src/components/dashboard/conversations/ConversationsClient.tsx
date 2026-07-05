@@ -27,6 +27,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { compareInboxItems, isInboxNoiseMessage } from "@/lib/inbox/inbox-surface-message";
 import { fetchLatestN8nPreviewsByLeadUuid, n8nMessageToThreadMessage, type N8nMessageRow } from "@/lib/conversations/n8n-messages";
 import { formatMessageBodyForDisplay, isInteraktBotEchoRow } from "@/lib/messaging/format-message-body";
+import { isNearDuplicateThreadMessage } from "@/lib/conversations/n8n-messages";
 import { isInternalInboxMarker, inboxPreviewFromRow, inboxPreviewText, type ConversationRowInput } from "@/lib/conversations/thread-map";
 
 export type { InboxQueueFilter } from "@/lib/conversations/inbox-filter";
@@ -436,13 +437,7 @@ export default function ConversationsClient({
           setThreadByLead((prev) => {
             const cur = prev[leadId] ?? [];
             if (cur.some((m) => m.id === tm.id)) return prev;
-            const dupe = cur.some(
-              (m) =>
-                m.created_at === tm.created_at &&
-                m.direction === tm.direction &&
-                m.message === tm.message,
-            );
-            if (dupe) return prev;
+            if (cur.some((m) => isNearDuplicateThreadMessage(m, tm))) return prev;
             return {
               ...prev,
               [leadId]: [...cur, tm].sort(

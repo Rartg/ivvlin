@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizePhoneDigits, resolveLeadIdByCustomerPhone } from "@/lib/messaging/inbound-customer-message";
-import { formatMessageBodyForDisplay } from "@/lib/messaging/format-message-body";
+import { formatMessageBodyForDisplay, normalizedThreadBodyForDedupe } from "@/lib/messaging/format-message-body";
 
 export type LeadMessageInsert = {
   leadUuid: string;
@@ -32,6 +32,25 @@ export async function insertLeadMessage(
     }
   }
 
+  const bodyKey = normalizedThreadBodyForDedupe(body);
+  if (bodyKey) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: recent } = await svc
+      .from("messages")
+      .select("id, message_body, created_at")
+      .eq("lead_id", p.leadUuid)
+      .eq("direction", p.direction)
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(24);
+    for (const row of recent ?? []) {
+      const r = row as { id?: string; message_body?: string | null };
+      if (normalizedThreadBodyForDedupe(String(r.message_body ?? "")) === bodyKey) {
+        return { ok: true, duplicate: true, id: r.id };
+      }
+    }
+  }
+
   const { data, error } = await svc
     .from("messages")
     .insert({
@@ -46,7 +65,25 @@ export async function insertLeadMessage(
     .select("id")
     .single();
 
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    const code = String((error as { code?: string }).code ?? "");
+    const msg = String(error.message ?? "");
+    if (code === "23505" || msg.includes("messages_lead_provider_uidx")) {
+      if (providerId) {
+        const { data: existing } = await svc
+          .from("messages")
+          .select("id")
+          .eq("lead_id", p.leadUuid)
+          .eq("provider_message_id", providerId)
+          .maybeSingle();
+        if ((existing as { id?: string } | null)?.id) {
+          return { ok: true, duplicate: true, id: (existing as { id: string }).id };
+        }
+      }
+      return { ok: true, duplicate: true };
+    }
+    return { ok: false, error: error.message };
+  }
   return { ok: true, id: (data as { id: string }).id };
 }
 
@@ -121,6 +158,10 @@ export function parseInteraktWebhookMessage(body: Record<string, unknown>): {
   }
 
   const inboundTypes = new Set(["message_received"]);
+  if (inboundTypes.has(eventType)) {
+    return { skip: true, reason: "inbound_logged_by_workflow", interakt_type: eventType };
+  }
+
   const outboundTypes = new Set([
     "message_api_sent",
     "message_sent",

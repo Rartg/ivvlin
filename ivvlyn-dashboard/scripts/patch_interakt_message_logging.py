@@ -83,6 +83,10 @@ if (!phone) {{
 }}
 
 const inbound = eventType === 'message_received';
+// Customer inbound is logged by Log Inbound Message — skip here to prevent double rows.
+if (inbound) {{
+  return [{{ json: {{ skip: true, reason: 'inbound_logged_elsewhere', interakt_type: eventType }} }}];
+}}
 const direction = inbound ? 'inbound' : 'outbound';
 let sender_type = inbound ? 'lead' : 'interakt_bot';
 

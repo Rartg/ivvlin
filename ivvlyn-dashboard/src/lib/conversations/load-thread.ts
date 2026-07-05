@@ -3,6 +3,7 @@ import { CONVERSATIONS_THREAD_SELECT } from "@/lib/conversations/conversations-s
 import { fetchN8nMessagesForLeadKeys, mergeThreadMessagesByTime, n8nMessageToThreadMessage } from "@/lib/conversations/n8n-messages";
 import { rowToThreadMessage, isInternalInboxMarker, type ConversationRowInput } from "@/lib/conversations/thread-map";
 import type { ThreadMessageShape } from "@/lib/conversations/thread-map";
+import { formatMessageBodyForDisplay } from "@/lib/messaging/format-message-body";
 
 const FOLLOWUP_ACTIVITY_TYPES = [
   "whatsapp_properties",
@@ -29,7 +30,7 @@ function activityToThreadMessage(
   },
   idx: number,
 ): ThreadMessageShape | null {
-  const body = String(row.content ?? "").trim();
+  const body = formatMessageBodyForDisplay(String(row.content ?? "").trim());
   if (!body) return null;
   const created = row.timestamp ?? row.created_at ?? new Date().toISOString();
   const dir = String(row.direction ?? "").toLowerCase();
@@ -84,16 +85,24 @@ export async function loadMergedThreadForLead(
 
   const [convRes, leadRes, activityRes] = await Promise.all([convPromise, leadPromise, activityPromise]);
 
-  let threadMessages = ((convRes.data ?? []) as ConversationRowInput[])
-    .filter((r) => !isInternalInboxMarker(r))
-    .map((r) => rowToThreadMessage(r));
-
   const lrTyped = leadRes.data as { id?: string; lead_id?: string } | null;
   const mergeKeys = [leadId, lrTyped?.id].filter(Boolean) as string[];
   const n8nRows = await fetchN8nMessagesForLeadKeys(db, mergeKeys);
   const n8nThread = n8nRows
     .map((r, i) => n8nMessageToThreadMessage(r, i))
     .filter((m): m is ThreadMessageShape => m != null);
+  const hasN8nMessages = n8nThread.length > 0;
+
+  let threadMessages = ((convRes.data ?? []) as ConversationRowInput[])
+    .filter((r) => !isInternalInboxMarker(r))
+    .filter((r) => {
+      if (!hasN8nMessages) return true;
+      const dir = String(r.direction ?? "").toLowerCase();
+      // Inbound customer text lives in `messages` — conversations duplicates Meta/legacy rows.
+      return dir !== "inbound";
+    })
+    .map((r) => rowToThreadMessage(r));
+
   threadMessages = mergeThreadMessagesByTime(threadMessages, n8nThread);
 
   const activityThread = ((activityRes.data ?? []) as Array<{
