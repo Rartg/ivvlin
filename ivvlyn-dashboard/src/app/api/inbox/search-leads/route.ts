@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { filterBillableLeads, isBrokerFormLead } from "@/lib/leads/broker-form-lead";
 
 /**
  * Deep inbox search over historical conversation text + lead identity fields.
@@ -49,6 +50,24 @@ export async function GET(req: Request) {
   for (const r of leadRows ?? []) {
     const id = (r as { lead_id?: string | null }).lead_id;
     if (typeof id === "string" && id.trim()) out.add(id);
+  }
+
+  if (out.size) {
+    const { data: classifyRows } = await svc
+      .from("leads")
+      .select("lead_id, primary_project_name, property_interest, primary_source, sources")
+      .eq("client_id", prof.clientId)
+      .in("lead_id", [...out]);
+    for (const r of classifyRows ?? []) {
+      const row = r as {
+        lead_id?: string | null;
+        primary_project_name?: string | null;
+        property_interest?: string | null;
+        primary_source?: string | null;
+        sources?: string | null;
+      };
+      if (row.lead_id && isBrokerFormLead(row)) out.delete(row.lead_id);
+    }
   }
 
   return NextResponse.json({ ok: true, lead_ids: [...out] });

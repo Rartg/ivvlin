@@ -6,11 +6,15 @@ import {
   leadIsWarm,
   type LeadBucketInput,
 } from "@/lib/dashboard/pipeline-buckets";
+import {
+  BROKER_FORM_LEAD_CLASSIFY_SELECT,
+  filterBillableLeads,
+} from "@/lib/leads/broker-form-lead";
 import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
 import type { MessageRow } from "@/lib/leads/score-from-messages";
 
 const METRICS_SELECT =
-  "id, lead_id, score, status, stage, created_at, last_reply_at, bhk_preference, location_preference, budget, follow_up_step" as const;
+  `id, lead_id, score, status, stage, created_at, last_reply_at, bhk_preference, location_preference, budget, follow_up_step, ${BROKER_FORM_LEAD_CLASSIFY_SELECT}` as const;
 
 export type LeadMetricsRow = LeadBucketInput & {
   id?: string;
@@ -98,7 +102,7 @@ export async function fetchRecentLeadMetricsRows(
     .limit(limit);
 
   if (error) throw error;
-  return (data ?? []) as LeadMetricsRow[];
+  return filterBillableLeads((data ?? []) as LeadMetricsRow[]);
 }
 
 /** Paginate through all leads for a client (metrics columns only). */
@@ -125,7 +129,7 @@ export async function fetchAllLeadMetricsRows(
     from += pageSize;
   }
 
-  return all;
+  return filterBillableLeads(all);
 }
 
 export type LeadAggregateCounts = {

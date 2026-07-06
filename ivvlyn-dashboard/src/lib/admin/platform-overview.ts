@@ -5,6 +5,7 @@ import { sparklineToward } from "@/lib/dashboard/sparkline";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import { clientPlanRevenueINR } from "@/lib/admin/client-billing";
 import { summarizeCreditLogs, type CreditLogLike } from "@/lib/admin/credit-log-summary";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 
 export const CLAUDE_COST_PER_TOKEN_INR = 0.0008;
 export const WA_COST_PER_MESSAGE_INR = 0.5;
@@ -166,12 +167,12 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
       .lte("created_at", monthEnd.toISOString()),
     supabase
       .from("leads")
-      .select("client_id")
+      .select("client_id, primary_project_name, property_interest, primary_source, sources")
       .gte("created_at", monthStart.toISOString())
       .lte("created_at", monthEnd.toISOString()),
     supabase
       .from("leads")
-      .select("client_id")
+      .select("client_id, primary_project_name, property_interest, primary_source, sources")
       .gte("created_at", startOfToday.toISOString())
       .lt("created_at", startOfTomorrow.toISOString()),
     supabase.from("leads").select("client_id").gte("score", 70),
@@ -230,13 +231,13 @@ export async function fetchPlatformOverview(supabase: SupabaseClient): Promise<P
     if (row) fn(row);
   };
 
-  for (const row of (leadsMtdRows ?? []) as Array<{ client_id: string | null }>) {
+  for (const row of filterBillableLeads((leadsMtdRows ?? []) as Array<{ client_id: string | null }>)) {
     bump(row.client_id, (r) => {
       r.leadsMtd += 1;
       r.leadCreditUsed += 1;
     });
   }
-  for (const row of (leadsTodayRows ?? []) as Array<{ client_id: string | null }>) {
+  for (const row of filterBillableLeads((leadsTodayRows ?? []) as Array<{ client_id: string | null }>)) {
     bump(row.client_id, (r) => {
       r.leadsToday += 1;
     });

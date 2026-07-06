@@ -21,6 +21,7 @@ import {
 import { formatSiteVisitDashboard, formatSiteVisitTimeIst } from "@/lib/site-visits/ist-time";
 import { temperatureFromScore } from "@/lib/leads/temperature";
 import { resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
+import { countBillableLeads, filterBillableLeads } from "@/lib/leads/broker-form-lead";
 
 export type PipelineStage = {
   stage: string;
@@ -264,23 +265,28 @@ function buildRecentFromTimeline(
 }
 
 export async function fetchInboxUnreadCount(supabase: SupabaseClient, clientId: string) {
-  const [{ count: openCount }, { data: rows }] = await Promise.all([
+  const [{ data: openRows }, { data: rows }] = await Promise.all([
     supabase
       .from("leads")
-      .select("id", { count: "exact", head: true })
+      .select("primary_project_name, property_interest, primary_source, sources")
       .eq("client_id", clientId)
-      .eq("inbox_status", "open"),
+      .eq("inbox_status", "open")
+      .limit(2000),
     supabase
       .from("leads")
-      .select("last_customer_message_at, last_agent_response_at, inbox_status")
+      .select(
+        "last_customer_message_at, last_agent_response_at, inbox_status, primary_project_name, property_interest, primary_source, sources",
+      )
       .eq("client_id", clientId)
       .not("last_customer_message_at", "is", null)
       .neq("inbox_status", "open")
       .limit(2000),
   ]);
 
+  const openCount = filterBillableLeads((openRows ?? []) as Array<Record<string, unknown>>).length;
+
   let needsReply = 0;
-  for (const r of rows ?? []) {
+  for (const r of filterBillableLeads((rows ?? []) as Array<Record<string, unknown>>)) {
     const row = r as {
       last_customer_message_at: string | null;
       last_agent_response_at: string | null;
@@ -288,7 +294,7 @@ export async function fetchInboxUnreadCount(supabase: SupabaseClient, clientId: 
     };
     if (leadNeedsReply(row)) needsReply += 1;
   }
-  return (openCount ?? 0) + needsReply;
+  return openCount + needsReply;
 }
 
 export async function fetchLiveDashboardOverview(
@@ -308,10 +314,9 @@ export async function fetchLiveDashboardOverview(
   const db = createServiceRoleClient() ?? supabase;
 
   const [
-    { count: totalLeads },
-    { count: leadsToday },
-    { count: leadsYesterday },
-    { count: hotLeads },
+    totalLeads,
+    leadsToday,
+    leadsYesterday,
     { data: leadRows },
     { data: siteVisitLeadRows },
     metricsRows,
@@ -323,24 +328,15 @@ export async function fetchLiveDashboardOverview(
     { count: noShowYesterday },
     inboxUnread,
   ] = await Promise.all([
-    supabase.from("leads").select("id", { count: "exact", head: true }).eq("client_id", clientId),
-    supabase
-      .from("leads")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .gte("created_at", startOfToday.toISOString())
-      .lt("created_at", startOfTomorrow.toISOString()),
-    supabase
-      .from("leads")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .gte("created_at", startOfYesterday.toISOString())
-      .lt("created_at", startOfToday.toISOString()),
-    db
-      .from("leads")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .or("score.gte.70,status.eq.hot,status.eq.Hot"),
+    countBillableLeads(supabase, clientId),
+    countBillableLeads(supabase, clientId, {
+      gte: startOfToday.toISOString(),
+      lt: startOfTomorrow.toISOString(),
+    }),
+    countBillableLeads(supabase, clientId, {
+      gte: startOfYesterday.toISOString(),
+      lt: startOfToday.toISOString(),
+    }),
     db
       .from("leads")
       .select(DASHBOARD_LEADS_SELECT)
@@ -421,6 +417,7 @@ export async function fetchLiveDashboardOverview(
     created_at: string;
     inbox_status: string | null;
     property_interest: string | null;
+    primary_project_name: string | null;
     next_follow_up: string | null;
     bhk_preference: string | null;
     location_preference: string | null;
@@ -428,7 +425,7 @@ export async function fetchLiveDashboardOverview(
     follow_up_step: number | null;
   };
 
-  const rowsRaw = (leadRows ?? []) as LeadRow[];
+  const rowsRaw = filterBillableLeads((leadRows ?? []) as LeadRow[]);
   const rows = rowsRaw;
 
   const siteVisitLeadIds = new Set<string>();
@@ -443,7 +440,7 @@ export async function fetchLiveDashboardOverview(
   }
 
   const aggregateCounts = computeLeadAggregateCounts(metricsRows, siteVisitLeadIds);
-  const hotLeadsCount = hotLeads ?? aggregateCounts.hot;
+  const hotLeadsCount = aggregateCounts.hot;
   const pipelineScoredRows = metricsRows;
 
   const uuidToLeadId = new Map<string, string>();
@@ -551,8 +548,8 @@ export async function fetchLiveDashboardOverview(
       ? `${siteVisitCount} of ${total} lead${total === 1 ? "" : "s"} booked a visit`
       : "No site visits booked yet";
 
-  const t = leadsToday ?? 0;
-  const y = leadsYesterday ?? 0;
+  const t = leadsToday;
+  const y = leadsYesterday;
   const leadDeltaPct =
     y > 0 ? Math.round(Math.abs(((t - y) / y) * 100)) : t > 0 ? 100 : 0;
   const leadTrendUp = t >= y;
@@ -823,6 +820,6 @@ export async function fetchLiveDashboardOverview(
     briefingItems,
     crmSync,
     inboxUnread,
-    totalLeads: totalLeads ?? rows.length,
+    totalLeads: totalLeads || rows.length,
   };
 }

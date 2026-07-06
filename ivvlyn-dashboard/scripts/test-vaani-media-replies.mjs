@@ -26,6 +26,7 @@ const fn = new Function(
     wantsSalespersonContact, buildSalespersonContactReply, enforceSalespersonContactRequest,
     wantsCallingTime, buildCallingTimeReply, buildBrokerCatalogPickReply,
     resolveBrokerCatalogPick, isBrokerLead,
+    inferCustomerRequestedProjectSlug, fixVaaniHindiFeminine,
     stripLeakedReplacementPlaceholders,
   };`,
 );
@@ -57,6 +58,8 @@ const {
   buildBrokerCatalogPickReply,
   resolveBrokerCatalogPick,
   isBrokerLead,
+  inferCustomerRequestedProjectSlug,
+  fixVaaniHindiFeminine,
   stripLeakedReplacementPlaceholders,
   repairGluedDriveUrls,
   buildBrochureResendReply,
@@ -69,6 +72,8 @@ const {
 
 const MIRACLE_BROCHURE =
   "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing";
+const ONE_STREET_BROCHURE =
+  "https://drive.google.com/file/d/1Gz88lHK_hxLT-Jpguix61-j1F-0W5DYW/view?usp=sharing";
 const VIRASAT_BROCHURE =
   "https://drive.google.com/file/d/121pY5WL62w4yphKQXbSDdYYi6Aib1m-U/view?usp=sharing";
 
@@ -287,10 +292,47 @@ test("buildBrochureResendReply uses clean Riyasat link on own line", () => {
     primary_brochure_url: RIYASAT_BROCHURE,
     message_body: "Brochure",
   };
-  const out = buildBrochureResendReply(applyProjectAssetsToLead(lead, "the-grand-riyasat"));
+  const out = buildBrochureResendReply(applyProjectAssetsToLead(lead, "the-grand-riyasat"), "the-grand-riyasat");
   assert.ok(out.includes(RIYASAT_BROCHURE));
   assert.match(out, /Yeh lo brochure,\s*Ruchita/i);
   assert.ok(!out.includes("viewIsme"));
+});
+
+test("repeat brochure ask does not resend same PDF link", () => {
+  const lead = applyProjectAssetsToLead(
+    {
+      name: "Amit",
+      primary_project_name: "Singapore One Street",
+      message_body: "Brochure bhej do",
+    },
+    "singapore-one-street",
+  );
+  const thread = `Vaani: Yeh lo brochure\n${ONE_STREET_BROCHURE}`;
+  const out = enforceProjectMedia("Bilkul, main brochure share kar rahi hoon.", lead, thread);
+  assert.ok(!out.includes(ONE_STREET_BROCHURE), `should not resend brochure:\n${out}`);
+  assert.match(out, /pehle hi bhej diya tha/i);
+});
+
+test("brochure ask uses One Street from thread, not Miracle CRM default", () => {
+  const thread =
+    "Customer: Singapore One Street ka brochure chahiye\nVaani: Bilkul!\nCustomer: Brochure";
+  const lead = applyCustomerRequestedProjectFromInbound(
+    {
+      name: "Lead",
+      primary_project_name: "Singapore Miracle",
+      primary_brochure_url: MIRACLE_BROCHURE,
+      message_body: "Brochure",
+    },
+    thread,
+  );
+  const out = buildMandatoryAssetReply(lead, thread);
+  assert.ok(out.includes(ONE_STREET_BROCHURE), `expected One Street brochure:\n${out}`);
+  assert.ok(!out.includes(MIRACLE_BROCHURE), `must not default to Miracle:\n${out}`);
+});
+
+test("fixVaaniHindiFeminine corrects samjha to samjhi", () => {
+  assert.equal(fixVaaniHindiFeminine("Theek hai, samjha — main brochure bhejti hoon."), "Theek hai, samjhi — main brochure bhejti hoon.");
+  assert.match(fixVaaniHindiFeminine("Main samjha, aap One Street dekh rahe hain."), /main samjhi/i);
 });
 
 test("explicit brochure ask appends brochure when draft forgot link", () => {

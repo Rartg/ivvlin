@@ -26,6 +26,7 @@ import {
   leadIsVaaniQualified,
   type LeadCreditDisplayStatus,
 } from "@/lib/dashboard/lead-credits-history";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 
 export type ReportMetrics = {
   leads: number;
@@ -150,7 +151,7 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
     db
       .from("leads")
       .select(
-        "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, last_contact_at, last_reply_at",
+        "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, last_contact_at, last_reply_at, primary_project_name, property_interest, primary_source, sources",
       )
       .eq("client_id", clientId)
       .gte("created_at", historyStart)
@@ -165,7 +166,7 @@ export async function fetchLeadReports(supabase: SupabaseClient, clientId: strin
     if (id) siteVisitLeadIds.add(id);
   }
 
-  const allLeads = (leadRows ?? []) as RawLead[];
+  const allLeads = filterBillableLeads((leadRows ?? []) as RawLead[]);
   const periodKeys = billingPeriodKeysBetween(billingStart, now, anchorDay);
 
   const monthly: MonthlyReportRow[] = periodKeys

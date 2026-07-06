@@ -10,6 +10,7 @@ import {
 import { summarizeCreditLogs } from "@/lib/admin/credit-log-summary";
 import CreditsMonthSelect from "@/components/admin/CreditsMonthSelect";
 import AdminClientCostTable from "@/components/admin/AdminClientCostTable";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import { formatInr, type ClientCostRow } from "@/lib/admin/platform-overview";
 
@@ -125,10 +126,10 @@ export default async function AdminCreditsPage({ searchParams }: { searchParams:
       .select("id, client_id, log_type, channel, tokens_used, cost_inr, created_at"),
     supabase
       .from("leads")
-      .select("client_id")
+      .select("client_id, primary_project_name, property_interest, primary_source, sources")
       .gte("created_at", monthStart.toISOString())
       .lte("created_at", monthEnd.toISOString()),
-    supabase.from("leads").select("client_id"),
+    supabase.from("leads").select("client_id, primary_project_name, property_interest, primary_source, sources"),
   ]);
 
   const clients = (clientsRows ?? []) as Array<{
@@ -145,13 +146,13 @@ export default async function AdminCreditsPage({ searchParams }: { searchParams:
   const logsAll = (logsAllData ?? []) as CreditLog[];
 
   const leadsMtdByClient = new Map<string, number>();
-  for (const row of (leadsMtdRows ?? []) as Array<{ client_id: string | null }>) {
+  for (const row of filterBillableLeads((leadsMtdRows ?? []) as Array<{ client_id: string | null }>)) {
     if (!row.client_id) continue;
     leadsMtdByClient.set(row.client_id, (leadsMtdByClient.get(row.client_id) ?? 0) + 1);
   }
 
   const leadsAllByClient = new Map<string, number>();
-  for (const row of (leadsAllRows ?? []) as Array<{ client_id: string | null }>) {
+  for (const row of filterBillableLeads((leadsAllRows ?? []) as Array<{ client_id: string | null }>)) {
     if (!row.client_id) continue;
     leadsAllByClient.set(row.client_id, (leadsAllByClient.get(row.client_id) ?? 0) + 1);
   }

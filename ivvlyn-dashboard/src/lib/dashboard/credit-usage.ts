@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { countBillableLeads } from "@/lib/leads/broker-form-lead";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import {
   billingAnchorDay,
@@ -57,18 +58,10 @@ export async function fetchClientCreditUsage(
   const monthEndIso = billingPeriodEndUtcIso(periodKey, anchorDay);
   const planName = planLabel(null);
 
-  const [{ count: monthCount }, { count: totalCount }] = await Promise.all([
-    supabase
-      .from("leads")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .gte("created_at", monthStartIso)
-      .lte("created_at", monthEndIso),
-    supabase.from("leads").select("id", { count: "exact", head: true }).eq("client_id", clientId),
+  const [usedThisMonth, totalLeads] = await Promise.all([
+    countBillableLeads(supabase, clientId, { gte: monthStartIso, lte: monthEndIso }),
+    countBillableLeads(supabase, clientId),
   ]);
-
-  const usedThisMonth = monthCount ?? 0;
-  const totalLeads = totalCount ?? 0;
   const limit = resolveLeadCreditLimit(client?.lead_credit_limit);
   const extraThisMonth = Math.max(usedThisMonth - limit, 0);
   const used = usedThisMonth;

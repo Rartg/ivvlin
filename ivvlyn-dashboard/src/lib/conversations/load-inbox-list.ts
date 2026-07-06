@@ -10,6 +10,7 @@ import {
 } from "@/lib/conversations/thread-map";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { compareInboxItems, resolveInboxActivityTimestamp } from "@/lib/inbox/inbox-surface-message";
+import { filterBillableLeads, isBrokerFormLead, type BrokerFormLeadFields } from "@/lib/leads/broker-form-lead";
 import { leadIsSiteVisitBucket } from "@/lib/dashboard/pipeline-buckets";
 
 export type InboxListItem = {
@@ -42,7 +43,7 @@ export type InboxListItem = {
 };
 
 const LEAD_SELECT =
-  "id, lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at, stage, status, message, follow_up_step, follow_up_paused, created_at";
+  "id, lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at, stage, status, message, follow_up_step, follow_up_paused, created_at, primary_project_name, property_interest, primary_source, sources";
 
 const MAX_INBOX_LEADS = 500;
 const INBOX_PAGE_SIZE = 500;
@@ -70,7 +71,7 @@ async function fetchAllInboxLeadRows(
     from += INBOX_PAGE_SIZE;
   }
 
-  return all;
+  return filterBillableLeads(all) as LeadRow[];
 }
 
 async function fetchLatestConversationByLead(
@@ -304,7 +305,7 @@ export async function fetchInboxList(
 
   items = withPreviews;
   const deep = deepLinkRes.data as LeadRow | null;
-  if (deep && !items.some((i) => i.lead_id === deep.lead_id)) {
+  if (deep && !isBrokerFormLead(deep as BrokerFormLeadFields) && !items.some((i) => i.lead_id === deep.lead_id)) {
     items = [mapLeadToItem(deep, siteVisitLeadIds), ...items];
     if (!SKIP_SSR_N8N_BACKFILL) {
       items = await backfillN8nPreviews(items, supabase);

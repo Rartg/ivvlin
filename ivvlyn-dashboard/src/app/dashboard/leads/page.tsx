@@ -4,6 +4,7 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 import { fetchLeadAggregateCounts } from "@/lib/leads/lead-metrics";
 import {
   parseLeadsFilterParam,
@@ -48,7 +49,7 @@ export default async function LeadsPage({
 
   const counts = await fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds);
 
-  const leads = (leadsRows ?? []).map((r) => {
+  const leads = filterBillableLeads((leadsRows ?? []) as Array<Record<string, unknown>>).map((r) => {
     const row = r as Record<string, unknown>;
     return mapDbLeadRowToLead(row, clientId) as Lead;
   });

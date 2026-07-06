@@ -33,6 +33,7 @@ MARKER = "[ivvlyn] followup whatsapp only v2 template-params"
 WA_COMPARISON_MARKER = "[ivvlyn] whatsapp comparison instead of email"
 TIMING_MARKER = "[ivvlyn] followup timing fix"
 TEMPLATES_READY_MARKER = "[ivvlyn] followup templates ready gate"
+BROKER_FOLLOWUP_SKIP_MARKER = "[ivvlyn] skip broker form followups"
 SKIP_NO_UPDATE_MARKER = "[ivvlyn] skip noop no update"
 MERGE_CLIENT_MARKER = "[ivvlyn] merge client config fix v3-all-items"
 SUPABASE_KEY_EXPR = "={{ $env.SUPABASE_SERVICE_KEY || $env.SUPABASE_SERVICE_ROLE_KEY }}"
@@ -359,7 +360,12 @@ def _patch_smart_action_calculator(w: dict) -> None:
         if not isinstance(c, str):
             raise SystemExit("Smart Action Calculator: missing jsCode")
         c = _dedupe_smart_action_skip_guard(c)
-        if TEMPLATES_READY_MARKER in c and "whatsapp_urgent" in c and c.count("const paused =") <= 1:
+        if (
+            BROKER_FOLLOWUP_SKIP_MARKER in c
+            and TEMPLATES_READY_MARKER in c
+            and "whatsapp_urgent" in c
+            and c.count("const paused =") <= 1
+        ):
             n["parameters"]["jsCode"] = c
             return
         if "sms_urgent" in c:
@@ -379,6 +385,29 @@ def _patch_smart_action_calculator(w: dict) -> None:
         skip_guard = (
             f"  // {TIMING_MARKER}\n"
             f"  // {TEMPLATES_READY_MARKER}\n"
+            f"  // {BROKER_FOLLOWUP_SKIP_MARKER}\n"
+            "  function isBrokerFormFollowUpLead(row) {\n"
+            "    const kind = String(row.form_kind || '').toLowerCase();\n"
+            "    const fid = String(row.form_id || '').trim();\n"
+            "    const slug = String(row.project_slug || '').toLowerCase();\n"
+            "    const proj = String(row.primary_project_name || row.property_interest || '').toLowerCase();\n"
+            "    const src = String(row.primary_source || row.sources || '').toLowerCase();\n"
+            "    if (kind === 'brokers' || fid === '1545979390490154' || slug === 'brokers-form') return true;\n"
+            "    if (row.is_broker_lead === true) return true;\n"
+            "    if (/\\bbrokers?\\s*form\\b/.test(proj)) return true;\n"
+            "    if (src.includes('brokers-form') || src.includes('1545979390490154')) return true;\n"
+            "    return false;\n"
+            "  }\n"
+            "  if (isBrokerFormFollowUpLead(item.json)) {\n"
+            "    item.json.action_needed = 'none';\n"
+            "    item.json.new_score = score;\n"
+            "    item.json.new_status = oldStatus || item.json.status;\n"
+            "    item.json.new_step = step;\n"
+            "    item.json.old_status = oldStatus;\n"
+            "    item.json.notify_owner = false;\n"
+            "    item.json.set_cold_locked = false;\n"
+            "    continue;\n"
+            "  }\n"
             "  const templatesFlag = String($env.SSP_FOLLOWUP_TEMPLATES_READY || '').trim().toLowerCase();\n"
             "  const hasInterakt = !!String($env.INTERAKT_API_KEY || '').trim();\n"
             "  const followupTemplatesReady =\n"

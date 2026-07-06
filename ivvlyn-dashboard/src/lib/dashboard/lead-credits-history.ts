@@ -7,6 +7,7 @@ import {
   billingPeriodKey,
   billingPeriodLabel,
 } from "@/lib/dashboard/billing-cycle";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 import { istMonthKey, istMonthKeysBetween, istMonthLabel, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 
 export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
@@ -152,7 +153,9 @@ export async function fetchLeadCreditsReport(
   const [{ data: leadRows }, { data: visitRows }] = await Promise.all([
     db
       .from("leads")
-      .select("lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up")
+      .select(
+        "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, primary_project_name, property_interest, primary_source, sources",
+      )
       .eq("client_id", clientId)
       .gte("created_at", subscriptionStartIso)
       .order("created_at", { ascending: false })
@@ -184,7 +187,9 @@ export async function fetchLeadCreditsReport(
   let totalQualifiedAllTime = 0;
   let totalHotAllTime = 0;
 
-  for (const raw of (leadRows ?? []) as RawLead[]) {
+  const billableLeads = filterBillableLeads((leadRows ?? []) as RawLead[]);
+
+  for (const raw of billableLeads) {
     const visitDate = raw.next_follow_up ? raw.next_follow_up.slice(0, 10) : null;
     const booked = leadHasSiteVisit(raw.stage, visitDate, raw.lead_id, siteVisitLeadIds);
     const qualified = leadIsVaaniQualified(raw.stage, raw.score);
@@ -280,7 +285,7 @@ export async function fetchLeadCreditsReport(
     subscriptionLabel: format(subscriptionLabelDate, "d MMM yyyy"),
     planName,
     monthlyLimit,
-    totalLeadsAllTime: (leadRows ?? []).length,
+    totalLeadsAllTime: billableLeads.length,
     totalQualifiedAllTime,
     totalHotAllTime,
     totalSiteVisitsAllTime,

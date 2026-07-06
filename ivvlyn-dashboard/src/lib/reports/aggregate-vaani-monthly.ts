@@ -15,6 +15,7 @@ import type {
   VaaniMonthlyReportPayload,
   VaaniSourceLabel,
 } from "@/lib/reports/vaani-monthly-types";
+import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 import { istMonthEndUtcIso, istMonthLabel, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 import { istWeekBuckets } from "@/lib/dashboard/billing-cycle";
 
@@ -132,7 +133,7 @@ export async function aggregateVaaniReport(
     if (id) siteVisitLeadIds.add(id);
   }
 
-  const leads = (leadRows ?? []) as RawLead[];
+  const leads = filterBillableLeads((leadRows ?? []) as RawLead[]);
   const empty = leads.length === 0;
   const leadUuids = leads.map((l) => l.id).filter(Boolean);
 

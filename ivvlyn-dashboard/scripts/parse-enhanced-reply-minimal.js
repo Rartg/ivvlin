@@ -454,6 +454,27 @@ function isMetaBrokerLead(lead) {
   return isMeta && isBrokerLead(lead);
 }
 
+function brokerLeadHasEngagement(lead, threadNorm) {
+  if (!isBrokerLead(lead)) return false;
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  if (resolveBrokerCatalogPick(inbound, threadNorm)) return true;
+  if (threadShowsBrokerCatalog(threadNorm)) return true;
+  if (isRealCustomerFollowUp(inbound)) return true;
+  if (welcomeAlreadySentInThread(threadNorm) && !isMetaFormEchoMessage(inbound, lead)) return true;
+  const stage = String(lead?.stage || "new").toLowerCase();
+  if (stage && stage !== "new") return true;
+  if (lead?.brochure_sent || lead?.alternate_brochure_sent) return true;
+  if (lead?.last_reply_at || lead?.last_contact_at) return true;
+  const customerLines = (String(threadNorm || "").match(/(^|\n)Customer\s*:/gm) || []).length;
+  if (customerLines >= 2 && !isMetaFormEchoMessage(inbound, lead)) return true;
+  if (/(^|\n)(Vaani|Team)\s*:/m.test(String(threadNorm || ""))) return true;
+  return false;
+}
+
+function shouldSuppressNewBrokerLead(lead, threadNorm) {
+  return isBrokerLead(lead) && !brokerLeadHasEngagement(lead, threadNorm);
+}
+
 function threadShowsBrokerCatalog(threadNorm) {
   const t = String(threadNorm || "").toLowerCase();
   return (
@@ -543,10 +564,13 @@ function inferCustomerRequestedProjectSlug(inbound, threadNorm, lead) {
   }
   const customerLines = parseThreadMessages(threadNorm)
     .filter((m) => /^Customer$/i.test(m.role))
-    .slice(-6)
+    .slice(-8)
     .map((m) => m.body);
   const hay = [String(inbound || ""), ...customerLines].join("\n");
-  const slug = inferProjectSlugFromHayFull(hay);
+  let slug = inferProjectSlugFromHayFull(hay);
+  if (slug) return slug;
+  const threadHay = String(threadNorm || "").slice(-4000);
+  slug = inferProjectSlugFromHayFull(threadHay);
   if (slug) return slug;
   return inferProjectSlugFromHayFull(
     String(lead?.primary_project_name || lead?.property_interest || lead?.ad_project || ""),
@@ -864,19 +888,38 @@ function threadContainsBrochureUrl(threadNorm, brochureUrl) {
   return String(threadNorm || "").includes(fileId[1]);
 }
 
-function buildBrochureResendReply(lead) {
+function threadContainsWrongBrochureForSlug(threadNorm, slug) {
+  if (!slug) return false;
+  const correct = ASSET_BROCHURES[slug];
+  if (!correct) return false;
+  if (threadContainsBrochureUrl(threadNorm, correct)) return false;
+  for (const [otherSlug, url] of Object.entries(ASSET_BROCHURES)) {
+    if (otherSlug === slug || !url) continue;
+    if (threadContainsBrochureUrl(threadNorm, url)) return true;
+  }
+  return false;
+}
+
+function buildBrochureResendReply(lead, slug, opts) {
+  const alreadySent = opts && opts.alreadySent === true;
   const who = toDisplayName(lead?.name) || "aap";
-  const slug =
+  const resolvedSlug =
+    slug ||
     inferCustomerRequestedProjectSlug(
       parseInboundDisplay(lead?.message_body || lead?.message || ""),
       "",
       lead,
-    ) || inferProjectSlugFromHayFull(String(lead?.primary_project_name || ""));
-  const enriched = slug ? applyProjectAssetsToLead(lead, slug) : lead || {};
+    ) ||
+    inferProjectSlugFromHayFull(String(lead?.primary_project_name || ""));
+  const enriched = resolvedSlug ? applyProjectAssetsToLead(lead, resolvedSlug) : lead || {};
   const proj = String(enriched?.primary_project_name || "project").trim();
   const brochure =
-    (slug && ASSET_BROCHURES[slug]) || String(enriched?.primary_brochure_url || "").trim();
+    (resolvedSlug && ASSET_BROCHURES[resolvedSlug]) ||
+    String(enriched?.primary_brochure_url || "").trim();
   if (!brochure) return "";
+  if (alreadySent) {
+    return `Haan ${who}, ${proj} ka brochure maine pehle hi bhej diya tha — upar wale messages mein link hai. Aur kuch chahiye toh batayein!`;
+  }
   return `Yeh lo brochure, ${who}! 😊\n${brochure}\n\nIsme ${proj} ke saare details hain — layout, amenities, aur location info.\nKoi sawaal ho toh batayein!`;
 }
 
@@ -912,9 +955,14 @@ function buildMandatoryAssetReply(lead, threadNorm) {
   }
   const low = inbound.toLowerCase();
   const threadLow = String(threadNorm || "").toLowerCase();
-  const project = String(lead?.primary_project_name || "Singapore Miracle").trim();
-  const brochure = String(lead?.primary_brochure_url || "").trim() || ASSET_BROCHURES["singapore-miracle"];
-  const mapLink = String(lead?.primary_map_link || lead?.primary_map_url || lead?.maps_link || "").trim();
+  const mediaSlug = inferCustomerRequestedProjectSlug(inbound, threadNorm, lead);
+  const enriched = mediaSlug ? applyProjectAssetsToLead(lead, mediaSlug) : lead || {};
+  const project = String(enriched?.primary_project_name || "").trim();
+  const brochure =
+    String(enriched?.primary_brochure_url || "").trim() ||
+    (mediaSlug && ASSET_BROCHURES[mediaSlug]) ||
+    "";
+  const mapLink = String(enriched?.primary_map_link || enriched?.primary_map_url || enriched?.maps_link || "").trim();
 
   const multi = buildMultiBrochureBundle(lead, threadNorm);
   if (multi) return multi;
@@ -1204,6 +1252,11 @@ function fixVaaniHindiFeminine(text) {
   t = t.replace(/\bkar dunga\b/gi, "kar dungi");
   t = t.replace(/\bMaine aapke email par([^\n]+?) bheja hai\b/gi, "Maine aapke email par$1 bheji hai");
   t = t.replace(/\bMaine aapko([^\n]+?) bheja hai\b/gi, "Maine aapko$1 bheji hai");
+  t = t.replace(/\b(theek hai|bilkul|haan|okay|ok),?\s*samjha\b/gi, "$1, samjhi");
+  t = t.replace(/\bmain\s+samjha\b/gi, "main samjhi");
+  t = t.replace(/\bmaine\s+samjha\b/gi, "maine samjhi");
+  t = t.replace(/\bsamajh\s+gaya\b/gi, "samajh gayi");
+  t = t.replace(/\bsamajh\s+gya\b/gi, "samajh gayi");
   return t;
 }
 
@@ -2037,6 +2090,23 @@ function enforceProjectMedia(text, lead, threadNorm) {
     String(lead?.primary_brochure_url || "").trim();
   const video = videoForProjectSlug(mediaSlug, lead);
 
+  if (brochure && wantsBrochure) {
+    if (threadContainsBrochureUrl(threadNormStr, brochure)) {
+      return buildBrochureResendReply(
+        mediaSlug ? applyProjectAssetsToLead(lead, mediaSlug) : lead,
+        mediaSlug,
+        { alreadySent: true },
+      );
+    }
+    if (threadContainsWrongBrochureForSlug(threadNormStr, mediaSlug)) {
+      return buildBrochureResendReply(
+        mediaSlug ? applyProjectAssetsToLead(lead, mediaSlug) : lead,
+        mediaSlug,
+        { alreadySent: false },
+      );
+    }
+  }
+
   if (brochure && wantsBrochure && countDistinctBrochureUrls(t) <= 1) {
     if (/drive\.google\.com/i.test(t)) {
       t = replaceProtectedUrls(t, () => brochure);
@@ -2155,12 +2225,15 @@ if (!handledOrganicGreeting && (wantsPricingInquiry(inboundDisplay) || wantsPric
     text = buildMultiBrochureBundle(lead, threadNorm) || text;
   }
 } else if (wantsBrochureResend(inboundDisplay)) {
-  const slug = inferActiveProjectSlug(text, threadNorm, lead);
+  const slug =
+    inferCustomerRequestedProjectSlug(inboundDisplay, threadNorm, lead) ||
+    inferActiveProjectSlug(text, threadNorm, lead);
   const enriched = slug ? applyProjectAssetsToLead(lead, slug) : lead;
   const brochure =
     (slug && ASSET_BROCHURES[slug]) || String(enriched?.primary_brochure_url || "").trim();
-  if (brochure && threadContainsBrochureUrl(threadNorm, brochure)) {
-    text = buildBrochureResendReply(enriched);
+  if (brochure) {
+    const alreadySent = threadContainsBrochureUrl(threadNorm, brochure);
+    text = buildBrochureResendReply(enriched, slug, { alreadySent });
   }
 }
 if (!handledOrganicGreeting) {
@@ -2174,7 +2247,8 @@ if (!suppressMetaEcho && !String(text || "").trim() && shouldSuppressOutboundRep
 }
 text = makeReplyNonRepeating(text, lead, threadNorm);
 text = stripLeakedReplacementPlaceholders(text);
-const suppressSend = suppressMetaEcho || !String(text || "").trim();
+const suppressNewBroker = shouldSuppressNewBrokerLead(lead, threadNorm);
+const suppressSend = suppressMetaEcho || suppressNewBroker || !String(text || "").trim();
 if (suppressSend) {
   text = "";
 }

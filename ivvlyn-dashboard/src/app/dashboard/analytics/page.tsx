@@ -10,6 +10,7 @@ import {
   enrichSourcesDisplay,
 } from "@/lib/analytics/chart-enrichment";
 import AnalyticsCharts from "@/components/dashboard/analytics/AnalyticsCharts";
+import { BROKER_FORM_LEAD_CLASSIFY_SELECT, filterBillableLeads } from "@/lib/leads/broker-form-lead";
 
 export default async function AnalyticsPage() {
   const supabase = await createSupabaseServerClient();
@@ -67,7 +68,7 @@ export default async function AnalyticsPage() {
   const start7IsoShort = start7.toISOString();
   const { data: leadRows } = await supabase
     .from("leads")
-    .select("created_at")
+    .select("created_at, primary_project_name, property_interest, primary_source, sources")
     .eq("client_id", clientId)
     .gte("created_at", start7IsoShort);
 
@@ -78,7 +79,9 @@ export default async function AnalyticsPage() {
     .eq("direction", "inbound")
     .gte("timestamp", start7IsoShort);
 
-  const leadsTyped = (leadRows ?? []) as unknown as Array<{ created_at: string }>;
+  const leadsTyped = filterBillableLeads(
+    (leadRows ?? []) as unknown as Array<{ created_at: string }>,
+  );
   const inboundTyped = (inboundConvRows ?? []) as unknown as Array<{ timestamp: string | null }>;
   const leadVolumeMap = new Map<string, number>();
   for (const k of dayKeys) leadVolumeMap.set(k, 0);
@@ -123,16 +126,20 @@ export default async function AnalyticsPage() {
   // Sources (last 30 days) — map into Magicbricks / Meta ads / Website / Facebook / etc.
   const { data: sourcesRows } = await supabase
     .from("leads")
-    .select("primary_source, sources, source, channel")
+    .select("primary_source, sources, source, channel, primary_project_name, property_interest")
     .eq("client_id", clientId)
     .gte("created_at", start30.toISOString());
 
-  const sourcesTyped = (sourcesRows ?? []) as unknown as Array<{
-    primary_source: string | null;
-    sources: string | null;
-    source: string | null;
-    channel: string | null;
-  }>;
+  const sourcesTyped = filterBillableLeads(
+    (sourcesRows ?? []) as unknown as Array<{
+      primary_source: string | null;
+      sources: string | null;
+      source: string | null;
+      channel: string | null;
+      primary_project_name?: string | null;
+      property_interest?: string | null;
+    }>,
+  );
   const sourceCounts = new Map<string, number>();
   for (const r of sourcesTyped) {
     const s = acquisitionPlatformLabel(
@@ -144,9 +151,14 @@ export default async function AnalyticsPage() {
   const sources = enrichSourcesDisplay(sourceCounts, clientId);
 
   // Score bins (all leads — avoids empty chart when recent window has no scored rows)
-  const { data: scoreRows } = await supabase.from("leads").select("score").eq("client_id", clientId);
+  const { data: scoreRows } = await supabase
+    .from("leads")
+    .select(`score, ${BROKER_FORM_LEAD_CLASSIFY_SELECT}`)
+    .eq("client_id", clientId);
 
-  const scoreTyped = (scoreRows ?? []) as unknown as Array<{ score: number | null }>;
+  const scoreTyped = filterBillableLeads(
+    (scoreRows ?? []) as unknown as Array<{ score: number | null }>,
+  );
   const bins = [
     { label: "0-20", min: 0, max: 20 },
     { label: "20-40", min: 20, max: 40 },

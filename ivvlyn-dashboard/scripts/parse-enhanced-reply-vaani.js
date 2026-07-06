@@ -119,6 +119,11 @@ function fixVaaniHindiFeminine(text) {
   t = t.replace(/\bkar dunga\b/gi, "kar dungi");
   t = t.replace(/\bMaine aapke email par([^\n]+?) bheja hai\b/gi, "Maine aapke email par$1 bheji hai");
   t = t.replace(/\bMaine aapko([^\n]+?) bheja hai\b/gi, "Maine aapko$1 bheji hai");
+  t = t.replace(/\b(theek hai|bilkul|haan|okay|ok),?\s*samjha\b/gi, "$1, samjhi");
+  t = t.replace(/\bmain\s+samjha\b/gi, "main samjhi");
+  t = t.replace(/\bmaine\s+samjha\b/gi, "maine samjhi");
+  t = t.replace(/\bsamajh\s+gaya\b/gi, "samajh gayi");
+  t = t.replace(/\bsamajh\s+gya\b/gi, "samajh gayi");
   return t;
 }
 

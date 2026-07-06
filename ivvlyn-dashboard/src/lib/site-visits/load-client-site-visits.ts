@@ -288,72 +288,17 @@ export async function loadClientSiteVisits(
   );
 }
 
-/** Lightweight site visits for dashboard home — no chat inference or full lead scan. */
+/** Dashboard home — same enriched visits as /dashboard/visits, filtered to upcoming only. */
 export async function fetchDashboardSiteVisits(
   db: SupabaseClient,
   clientId: string,
 ): Promise<SiteVisitRow[]> {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-
-  const { data: visitsRows } = await db
-    .from("site_visits")
-    .select(
-      "id, lead_id, project_name, scheduled_at, status, maps_link, created_at, completed_at, lead_rating, reschedule_count, no_show_message_sent",
-    )
-    .eq("client_id", clientId)
-    .not("status", "eq", "cancelled")
-    .gte("scheduled_at", startOfToday.toISOString())
-    .order("scheduled_at", { ascending: true })
-    .limit(40);
-
-  if (!visitsRows?.length) return [];
-
-  const leadIds = [...new Set(visitsRows.map((v) => (v as { lead_id?: string }).lead_id).filter(Boolean))] as string[];
-  const { data: leadRows } = await db
-    .from("leads")
-    .select("lead_id, name, phone, stage")
-    .eq("client_id", clientId)
-    .in("lead_id", leadIds);
-
-  const leadById = new Map<string, { name: string | null; phone: string | null; stage: string | null }>();
-  for (const r of leadRows ?? []) {
-    const row = r as { lead_id: string; name: string | null; phone: string | null; stage: string | null };
-    leadById.set(row.lead_id, { name: row.name, phone: row.phone, stage: row.stage });
-  }
-
-  return visitsRows.map((v) => {
-    const row = v as {
-      id: string;
-      lead_id: string;
-      project_name: string | null;
-      scheduled_at: string;
-      status: string | null;
-      maps_link: string | null;
-      created_at: string;
-      completed_at: string | null;
-      lead_rating: number | null;
-      reschedule_count: number | null;
-      no_show_message_sent?: boolean | null;
-    };
-    const lead = leadById.get(row.lead_id);
-    return {
-      id: row.id,
-      lead_id: row.lead_id,
-      lead_name: lead?.name ?? null,
-      lead_phone: lead?.phone ?? null,
-      project_name: row.project_name,
-      scheduled_at: row.scheduled_at,
-      status: row.status,
-      maps_link: row.maps_link,
-      created_at: row.created_at,
-      completed_at: row.completed_at,
-      lead_rating: row.lead_rating,
-      reschedule_count: row.reschedule_count,
-      no_show_message_sent: row.no_show_message_sent ?? null,
-      lead_stage: lead?.stage ?? null,
-    };
-  });
+  const all = await loadClientSiteVisits(db, clientId);
+  const now = new Date();
+  return all
+    .filter((v) => isUpcomingSiteVisit(v, now))
+    .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
+    .slice(0, 40);
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "no_show", "cancelled", "site_visit_no_show"]);
