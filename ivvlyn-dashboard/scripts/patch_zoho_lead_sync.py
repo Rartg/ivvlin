@@ -52,6 +52,10 @@ const bm = firstJson('Budget Matcher');
 const ctwa = firstJson('Detect CTWA Source');
 const lead = {{ ...norm, ...ctwa, ...bm, ...persisted }};
 
+if (isZohoBrokerLead(lead)) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
+}}
+
 if (!lead.phone && !lead.sid) {{
   return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
 }}
@@ -81,6 +85,10 @@ const rb = firstJson('Rule-Based Scoring Engine');
 const bm = firstJson('Budget Matcher');
 const ext = firstJson('Extract Phone Number');
 const lead = {{ ...ext, ...rb, ...bm, ...st }};
+
+if (isZohoBrokerLead(lead)) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
+}}
 
 const phone = normalizeZohoPhone(lead.phone || lead.sid);
 if (!phone) {{
@@ -133,6 +141,10 @@ const lead = {{
   lead_id: String(parsed.lead_id || '').trim(),
 }};
 
+if (isZohoBrokerLead(lead)) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
+}}
+
 const project = resolveProjectForZoho(lead);
 const payload = buildZohoUpsertPayload(lead, {{ stage: 'new', status: 'cold', project }});
 
@@ -170,6 +182,10 @@ if (projectOverride) {{
   lead.property_interest = projectOverride;
 }}
 
+if (isZohoBrokerLead(lead)) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead_id: leadId, lead }} }}];
+}}
+
 const project = resolveProjectForZoho(lead);
 const payload = buildZohoUpsertPayload(lead, {{
   stage: lead.stage || 'new',
@@ -205,6 +221,10 @@ const lead = {{
   name: st.name || rb.name || visit.name,
   message: st.message_body || st.message || rb.message || '',
 }};
+
+if (isZohoBrokerLead(lead)) {{
+  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
+}}
 
 const phone = normalizeZohoPhone(lead.phone);
 if (!phone) {{
@@ -248,6 +268,9 @@ ZOHO_CRM_UPSERT_JS = f"""// {MARKER} upsert
 const prep = $input.first().json || {{}};
 if (prep.skip_zoho_crm || prep.skip_zoho_new_lead) {{
   return [{{ json: {{ ...prep, zoho_crm_ok: false, skipped: true }} }}];
+}}
+if (isZohoBrokerLead(prep.lead || prep)) {{
+  return [{{ json: {{ ...prep, skip_zoho_crm: true, reason: 'broker_form_lead', zoho_crm_ok: false, skipped: true }} }}];
 }}
 
 let payload = prep.zoho_payload;

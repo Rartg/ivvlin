@@ -348,6 +348,31 @@ test("explicit brochure ask appends brochure when draft forgot link", () => {
   assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
 });
 
+test("prior price ask does not override latest brochure request", () => {
+  const lead = applyProjectAssetsToLead(
+    {
+      name: "Ashu Namdeo",
+      primary_project_name: "Riyasat Mahal",
+      primary_salesperson_name: "Anil Sindhiya",
+      primary_salesperson_phone: "919893412663",
+      message_body: "Brochure send kar do",
+    },
+    "the-grand-riyasat",
+  );
+  const thread = [
+    "Customer: Rate Kya hai",
+    "Vaani: Riyasat Mahal ke exact rates hum WhatsApp par share nahi karte.",
+    "Customer: Brochure send kar do",
+  ].join("\n");
+  const out = enforceProjectMedia(
+    "Yeh lo brochure! https://drive.google.com/file/d/10V0nb7mi9mnvGTpxEMPl3rkB1d-NQzUI/view",
+    lead,
+    thread,
+  );
+  assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
+  assert.doesNotMatch(out, /exact rates hum WhatsApp par share nahi/i);
+});
+
 test("threadContainsBrochureUrl detects prior send", () => {
   const thread = `Vaani: Yeh lo brochure\n${RIYASAT_BROCHURE}`;
   assert.equal(threadContainsBrochureUrl(thread, RIYASAT_BROCHURE), true);

@@ -64,6 +64,20 @@ def main() -> None:
     prep_new_js = next(n["parameters"]["jsCode"] for n in w["nodes"] if n["name"] == "Prep Zoho New Lead")
     assert "zoho direct crm v18" in prep_new_js or "zoho direct crm v17" in prep_new_js
     assert "buildZohoUpsertPayload" in prep_new_js
+    for node_name in [
+        "Prep Zoho New Lead",
+        "Prep Zoho Payload",
+        "Prep Zoho Interakt CRM",
+        "Prep Zoho Site Visit",
+        "Prep Zoho Backfill",
+        "Zoho CRM - Upsert Lead",
+    ]:
+        node = next((n for n in w["nodes"] if n["name"] == node_name), None)
+        if node is None:
+            continue
+        node_js = node["parameters"]["jsCode"]
+        assert "isZohoBrokerLead" in node_js, f"{node_name} must skip broker form Zoho sync"
+        assert "broker_form_lead" in node_js, f"{node_name} must mark broker form Zoho sync skip"
     assert "Project_Interest" not in (ROOT / "zoho_crm_direct.js").read_text()
     assert "Description" in (ROOT / "zoho_crm_direct.js").read_text()
 

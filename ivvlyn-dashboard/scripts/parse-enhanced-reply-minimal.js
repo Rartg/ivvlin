@@ -368,7 +368,10 @@ const ASSET_BROCHURES = {
 };
 
 const ASSET_MAPS = {
+  "singapore-one-street": "https://maps.app.goo.gl/rAoURH9VTtExLDXR8",
+  "singapore-marina": "https://maps.app.goo.gl/4NjiLyUgbNYUACey7",
   "singapore-miracle": "https://maps.app.goo.gl/3eH1ySeSxVbbxaVp6",
+  "the-grand-virasat": "https://maps.app.goo.gl/XaQGcu4ypmbJWABc7",
   "the-grand-riyasat": "https://maps.app.goo.gl/qARLDh4BzQHEtEAYA",
   "king-estate-maharaja": "https://maps.app.goo.gl/KP8Xc9WWfEyayhkY9",
   "oracle-city": "https://maps.app.goo.gl/1t9YakrLZu9JdJKL7",
@@ -580,7 +583,7 @@ function inferCustomerRequestedProjectSlug(inbound, threadNorm, lead) {
 function wantsPricingInquiryInThread(threadNorm) {
   const customerLines = parseThreadMessages(threadNorm)
     .filter((m) => /^Customer$/i.test(m.role))
-    .slice(-2)
+    .slice(-1)
     .map((m) => m.body)
     .join("\n");
   return wantsPricingInquiry(customerLines);
@@ -660,7 +663,7 @@ function applyProjectAssetsToLead(lead, slug) {
     primary_location_text: locFromCatalog || String(lead?.primary_location_text || "").trim(),
     primary_brochure_url: brochureFromCatalog || String(lead?.primary_brochure_url || "").trim(),
     primary_video_url: videoFromCatalog,
-    primary_map_link: keepCrmMap ? String(lead.primary_map_link).trim() : mapFromCatalog,
+    primary_map_link: mapFromCatalog || (keepCrmMap ? String(lead.primary_map_link).trim() : ""),
   };
 
   const dedicatedSp = SSP_SALESPERSON_BY_SLUG[slug];

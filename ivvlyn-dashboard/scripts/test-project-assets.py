@@ -91,9 +91,9 @@ PROJECT_TESTS = [
 ]
 
 WRONG_BROCHURE_IDS = {
-t["brochure_id"] for t in PROJECT_TESTS
+t["brochure_id"] for t in PROJECT_TESTS if t["brochure_id"]
 }
-WRONG_VIDEO_IDS = {t["video_id"] for t in PROJECT_TESTS}
+WRONG_VIDEO_IDS = {t["video_id"] for t in PROJECT_TESTS if t["video_id"]}
 
 
 def _norm(s: str) -> str:

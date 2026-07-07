@@ -78,7 +78,7 @@ function runPipeline(raw, lead, threadNorm, threadMsgCount) {
 
 const ORACLE_BROCHURE =
   "https://drive.google.com/file/d/1BqGMkhemKuu92WTGIUao4Fbl4mOhjNvM/view?usp=sharing";
-const ORACLE_MAP = "https://maps.app.goo.gl/hXJTLmqDvYa5aTEG9";
+const ORACLE_MAP = "https://maps.app.goo.gl/1t9YakrLZu9JdJKL7";
 const MIRACLE_BROCHURE =
   "https://drive.google.com/file/d/194EzG_JfnEuXIE_kvYiuv3ZIwR5nc1Bh/view?usp=sharing";
 const MIRACLE_MAP = "https://maps.app.goo.gl/3eH1ySeSxVbbxaVp6";
@@ -371,6 +371,19 @@ scenario("Marina: brochure URL intact", () => {
   return { preview: out.slice(0, 120) };
 });
 
+scenario("Marina: site visit bundle includes map", () => {
+  const lead = { ...PROJECTS.marina, message_body: "Site visit karna hai weekend" };
+  const out = runPipeline(
+    "Weekend site visit perfect hai.\n\n📍 Singapore Marina\nVijay Nagar, Indore\n\nHamare specialist *Pooja Joshi* site par milenge.\n\n📞 +91 74711 70193",
+    lead,
+    "Customer: Interested in Marina #marina\nVaani: Brochure sent",
+    2,
+  ).text;
+  assert.match(out, /4NjiLyUgbNYUACey7/);
+  assert.match(out, /Pooja Joshi/);
+  return { preview: out.slice(0, 160) };
+});
+
 // --- One Street ---
 scenario("One Street: LIG brochure on request", () => {
   const lead = { ...PROJECTS.oneStreet, message_body: "LIG project brochure" };
@@ -378,6 +391,19 @@ scenario("One Street: LIG brochure on request", () => {
   assertValidUrl(out, ONE_STREET_BROCHURE);
   assert.match(out, /One Street|LIG/i);
   return { preview: out };
+});
+
+scenario("Virasat: site visit bundle includes map", () => {
+  const lead = { ...PROJECTS.miracle, primary_project_name: "The Grand Virasat", message_body: "Site visit karna hai weekend" };
+  const out = runPipeline(
+    "Weekend mein site visit ho sakta hai.\n\n📍 The Grand Virasat\nAB Bypass, Balya Kheda (near Emerald Heights), Indore\n\nHamare specialist *Sunita* site par milenge.\n\n📞 +91 96443 25000",
+    lead,
+    "Customer: Interested in The Grand Virasat #grandvirasat\nVaani: Brochure sent",
+    2,
+  ).text;
+  assert.match(out, /XaQGcu4ypmbJWABc7/);
+  assert.match(out, /Sunita/);
+  return { preview: out.slice(0, 160) };
 });
 
 // --- Dual brochure (Rishi case) ---

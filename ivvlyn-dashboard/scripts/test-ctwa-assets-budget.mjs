@@ -126,20 +126,20 @@ await import("node:vm").then((vm) =>
   vm.runInNewContext(`${resolveSrc}\n${forwardSrc}`, zohoSandbox),
 );
 
-for (const [msg, want] of [
-  ["Interested in Maharaja, send me details #Maharaja", "King Estate Maharaja"],
-  ["Interested in Oracle city, send me details #Oracle city", "Singapore Oracle City"],
-  ["Interested in Riyasat Mahal, send me details #Riyasat Mahal", "The Grand Riyasat"],
+for (const [msg, wantDisplay] of [
+  ["Interested in Maharaja, send me details #Maharaja", "Maharaja"],
+  ["Interested in Oracle city, send me details #Oracle city", "Oracle City"],
+  ["Interested in Riyasat Mahal, send me details #Riyasat Mahal", "Riyasat Mahal"],
 ]) {
   const got = zohoSandbox.resolveCtwaProjectDisplay({ message: msg, text: msg });
-  if (got !== want) failures.push(`zoho resolve ${msg} => ${got}`);
+  if (got !== wantDisplay) failures.push(`zoho resolve ${msg} => ${got}`);
   const built = zohoSandbox.buildInteraktBody(
     { message: msg, name: "Test", phone: "919999999999" },
     { source: "ctwa_whatsapp", defaultProject: got },
   );
-  if (built.project !== want) failures.push(`zoho build ${built.project}`);
-  if (built.bodyObj.data.customer.traits.project !== want) {
-    failures.push(`zoho traits ${want}`);
+  if (built.project !== wantDisplay) failures.push(`zoho build ${built.project}`);
+  if (built.bodyObj.data.customer.traits.project !== wantDisplay) {
+    failures.push(`zoho traits ${wantDisplay}`);
   }
 }
 

@@ -103,6 +103,32 @@ function normalizeZohoPhone(raw) {
   return d ? '+' + d : '';
 }
 
+function isZohoBrokerLead(lead) {
+  const row = lead || {};
+  const extra = row.extra && typeof row.extra === 'object' ? row.extra : {};
+  const kind = String(row.form_kind || extra.form_kind || '').toLowerCase();
+  const fid = String(row.form_id || extra.form_id || '').trim();
+  const slug = String(row.project_slug || extra.project_slug || '').toLowerCase();
+  const project = String(
+    row.primary_project_name ||
+      row.property_interest ||
+      row.ad_project ||
+      row.project ||
+      row.message ||
+      row.text ||
+      ''
+  ).toLowerCase();
+  const source = String(row.primary_source || row.source || row.sources || '').toLowerCase();
+  return (
+    kind === 'brokers' ||
+    fid === '1545979390490154' ||
+    slug === 'brokers-form' ||
+    /\bbrokers?\s*form\b/.test(project) ||
+    source.includes('1545979390490154') ||
+    source.includes('brokers-form')
+  );
+}
+
 function zohoLeadSourceLabel(lead) {
   const src = String(lead.source || lead.primary_source || 'whatsapp').toLowerCase();
   if (src.includes('ctwa')) return 'WhatsApp CTWA';
