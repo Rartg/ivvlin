@@ -1,7 +1,7 @@
 import type { Channel, Lead, LeadStage, LeadStatus } from "@/lib/types";
 import { enrichLeadWithMessageScore } from "@/lib/leads/resolve-lead-score";
 import type { LeadMessageContext } from "@/lib/leads/lead-metrics";
-import { temperatureFromScore } from "@/lib/leads/temperature";
+import { TEMP_COLD_MAX, temperatureFromScore } from "@/lib/leads/temperature";
 
 type LeadRow = Record<string, unknown>;
 
@@ -50,6 +50,8 @@ function asLeadStage(v: unknown): LeadStage {
 }
 
 function asLeadStatusFromScore(_status: string, score: number): LeadStatus {
+  const st = String(_status ?? "").toLowerCase();
+  if (st === "new" && score <= TEMP_COLD_MAX) return "new";
   const t = temperatureFromScore(score);
   if (t === "hot" || t === "warm" || t === "cold") return t;
   return "new";

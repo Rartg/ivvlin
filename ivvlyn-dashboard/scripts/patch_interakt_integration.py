@@ -150,7 +150,9 @@ const clean = (v) => String(v ?? '').trim();
 const digits = (v) => clean(v).replace(/\D/g, '');
 
 let phone = digits(customer.channel_phone_number || traits.phone || traits.phone_number || '');
-if (phone.length === 10) phone = '91' + phone;
+if (phone.length === 11 && phone.startsWith('1') && /^[6-9]\d{9}$/.test(phone.slice(1))) phone = phone.slice(1);
+if (phone.length === 13 && phone.startsWith('911') && /^[6-9]\d{9}$/.test(phone.slice(3))) phone = '91' + phone.slice(3);
+if (phone.length === 10 && /^[6-9]/.test(phone)) phone = '91' + phone;
 
 const text = clean(msg.message || '');
 const name = clean(traits.name || traits.full_name || customer.name || '');
@@ -413,7 +415,9 @@ INTERAKT_LEAD_CAPTURE_BODY = (
     "var msg = polishVaaniMessage(String($json.wa_message_text || '').trim(), nm); "
     "var rawTo = String($json.wa_to || $json.phone || $json.phone_number || '').trim(); "
     "var digits = rawTo.replace(/\\D/g, ''); "
-    "if (digits.length === 10) digits = '91' + digits; "
+    "if (digits.length === 11 && digits.startsWith('1') && /^[6-9]\\d{9}$/.test(digits.slice(1))) digits = digits.slice(1); "
+    "if (digits.length === 13 && digits.startsWith('911') && /^[6-9]\\d{9}$/.test(digits.slice(3))) digits = '91' + digits.slice(3); "
+    "if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; "
     "if (!digits) throw new Error('wa_send_missing_to'); "
     "if (useInterakt) { "
     "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
@@ -452,7 +456,9 @@ INTERAKT_REPLY_BODY = (
     "var ext = $('Extract Phone Number').first().json || {}; "
     "var raw = String($json.phone || ext.phone || ext.clean_phone || '').trim(); "
     "var digits = raw.replace(/\\D/g, ''); "
-    "if (digits.length === 10) digits = '91' + digits; "
+    "if (digits.length === 11 && digits.startsWith('1') && /^[6-9]\\d{9}$/.test(digits.slice(1))) digits = digits.slice(1); "
+    "if (digits.length === 13 && digits.startsWith('911') && /^[6-9]\\d{9}$/.test(digits.slice(3))) digits = '91' + digits.slice(3); "
+    "if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits; "
     "var msg = String(($('Parse Enhanced Reply').first().json || {}).reply_text || $json.reply_text || '').trim(); "
     "if (!msg || /^\\[claude_error\\]/i.test(msg) || /\\boverload|overloaded|529\\b/i.test(msg)) "
     "  msg = 'Thank you for your message. I am checking details and will reply in a moment.'; "

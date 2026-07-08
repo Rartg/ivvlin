@@ -49,7 +49,7 @@ export default function VisitRescheduleHistorySheet({
       <div
         role="dialog"
         aria-modal
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-t-[24px] border border-white/10 bg-[#1c1c1e] shadow-2xl sm:rounded-[24px]"
+        className="visit-history-modal relative z-10 w-full max-w-md overflow-hidden rounded-t-[24px] border border-white/10 bg-[#1c1c1e] shadow-2xl sm:rounded-[24px]"
       >
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div>

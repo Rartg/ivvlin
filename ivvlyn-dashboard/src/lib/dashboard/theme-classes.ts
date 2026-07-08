@@ -1,10 +1,10 @@
-/** Dark strings are frozen — light mode uses cream premium palette via CSS vars + utility classes. */
+/** Dark strings are frozen — light mode uses monochrome glass CSS vars + utility classes. */
 
 const LIGHT_SHELL =
-  "dash-light-shell min-h-screen text-[var(--text-primary)] bg-[linear-gradient(160deg,#f8f2e8_0%,#fffaf1_45%,#f3e7d3_100%)]";
+  "dash-light-shell min-h-screen text-[var(--text-primary)] bg-[linear-gradient(160deg,#f4f5f5_0%,#ffffff_45%,#dde0e2_100%)]";
 
 const LIGHT_SHELL_FULL =
-  "dash-light-shell h-screen overflow-hidden text-[var(--text-primary)] bg-[linear-gradient(160deg,#f8f2e8_0%,#fffaf1_45%,#f3e7d3_100%)]";
+  "dash-light-shell h-screen overflow-hidden text-[var(--text-primary)] bg-[linear-gradient(160deg,#f4f5f5_0%,#ffffff_45%,#dde0e2_100%)]";
 
 const LIGHT_GLASS_CARD =
   "dash-glass-card rounded-2xl border backdrop-blur-2xl shadow-[var(--shadow-medium)] [border-color:var(--glass-border)] bg-[var(--glass-bg)]";
@@ -13,7 +13,7 @@ const LIGHT_PANEL =
   "dash-glass-card rounded-xl border backdrop-blur-2xl [border-color:var(--glass-border)] bg-[var(--surface-primary)] shadow-[var(--shadow-soft)]";
 
 const LIGHT_STAT =
-  "dash-liquid-glass block w-full min-w-0 rounded-xl border p-4 text-left transition-colors duration-150 hover:shadow-[var(--shadow-medium)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(184,135,70,0.35)] sm:p-6 [border-color:var(--glass-border)]";
+  "dash-liquid-glass relative isolate block w-full min-w-0 overflow-hidden rounded-xl border p-4 text-left transition-colors duration-150 hover:shadow-[var(--shadow-medium)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/20 sm:p-6 [border-color:var(--glass-border)]";
 
 export function dashShellBg(isLight: boolean) {
   if (!isLight) return "min-h-screen bg-black text-white";
@@ -45,37 +45,37 @@ export function dashStatCard(isLight: boolean) {
 }
 
 export function dashMuted(isLight: boolean) {
-  return isLight ? "text-[#8a745e]" : "text-[#737373]";
+  return isLight ? "text-[#6f7377]" : "text-[#737373]";
 }
 
 export function dashText(isLight: boolean) {
-  return isLight ? "text-[#1f1710]" : "text-[#fafafa]";
+  return isLight ? "text-[#111111]" : "text-[#fafafa]";
 }
 
 export function dashTextWhite(isLight: boolean) {
-  return isLight ? "text-[#1f1710]" : "text-white";
+  return isLight ? "text-[#111111]" : "text-white";
 }
 
 export function dashSubtext(isLight: boolean) {
-  return isLight ? "text-[#5f4b38]" : "text-[#a3a3a3]";
+  return isLight ? "text-[#303236]" : "text-[#a3a3a3]";
 }
 
 export function dashFaint(isLight: boolean) {
-  return isLight ? "text-[#8a745e]" : "text-[#555]";
+  return isLight ? "text-[#8b8f94]" : "text-[#555]";
 }
 
 export function dashLabel(isLight: boolean) {
   return isLight
-    ? "text-[10px] uppercase tracking-[0.12em] text-[#8a745e]"
+    ? "text-[10px] uppercase tracking-[0.12em] text-[#6f7377]"
     : "text-[10px] uppercase tracking-[0.12em] text-[#6b6b6b]";
 }
 
 export function dashBorder(isLight: boolean) {
-  return isLight ? "border-[rgba(80,55,35,0.14)]" : "border-[#1A1A1A]";
+  return isLight ? "border-black/[0.10]" : "border-[#1A1A1A]";
 }
 
 export function dashDivider(isLight: boolean) {
-  return isLight ? "border-[rgba(80,55,35,0.14)]" : "border-[#1A1A1A]";
+  return isLight ? "border-black/[0.10]" : "border-[#1A1A1A]";
 }
 
 export function dashRowHover(isLight: boolean) {
@@ -83,56 +83,56 @@ export function dashRowHover(isLight: boolean) {
 }
 
 export function dashRowBorder(isLight: boolean) {
-  return isLight ? "border-[rgba(80,55,35,0.12)]" : "border-[#111111]";
+  return isLight ? "border-black/[0.08]" : "border-[#111111]";
 }
 
 export function dashAvatarBg(isLight: boolean) {
-  return isLight ? "bg-[rgba(184,135,70,0.12)] text-[#1f1710]" : "bg-[#111111] text-white";
+  return isLight ? "bg-black/[0.08] text-[#111111]" : "bg-[#111111] text-white";
 }
 
 export function dashPill(isLight: boolean) {
   return isLight
-    ? "rounded-md border border-[rgba(120,83,45,0.14)] bg-[rgba(255,250,241,0.72)] px-3 py-1.5 text-[10px] text-[#5f4b38] shadow-[inset_0_1px_0_rgba(255,255,255,0.78)]"
+    ? "rounded-md border border-black/[0.10] bg-white/80 px-3 py-1.5 text-[10px] text-[#303236] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.05)]"
     : "rounded-md border border-[#1A1A1A] bg-[#0D0D0D] px-3 py-1.5 text-[10px] text-[#888]";
 }
 
 export function dashPipelineBox(isLight: boolean) {
   return isLight
-    ? "flex h-[72px] w-full items-center justify-center rounded-lg border border-[rgba(80,55,35,0.14)] bg-[rgba(255,250,241,0.65)] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.78)] transition-all duration-200 sm:h-[88px]"
+    ? "flex h-[72px] w-full items-center justify-center rounded-lg border border-black/[0.10] bg-white/80 px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_20px_rgba(0,0,0,0.06)] transition-all duration-200 sm:h-[88px]"
     : "flex h-[72px] w-full items-center justify-center rounded-lg border border-[#1A1A1A] bg-[#1A1A1A] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 sm:h-[88px]";
 }
 
 export function dashChartBg(isLight: boolean) {
   return isLight
-    ? "rounded-xl border border-[rgba(80,55,35,0.12)] bg-[rgba(255,250,241,0.55)] backdrop-blur-md p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.78)]"
+    ? "rounded-xl border border-black/[0.08] bg-white/75 backdrop-blur-md p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_20px_rgba(0,0,0,0.05)]"
     : "rounded-xl bg-[#0a0a0a] p-2";
 }
 
 export function dashTableHead(isLight: boolean) {
   return isLight
-    ? "border-b border-[rgba(80,55,35,0.14)] bg-[rgba(255,250,241,0.9)] text-[10px] uppercase tracking-[0.12em] text-[#8a745e]"
+    ? "border-b border-black/[0.10] bg-white/85 text-[10px] uppercase tracking-[0.12em] text-[#6f7377]"
     : "border-b border-white/[0.08] bg-[#0d0d0d] text-[10px] uppercase tracking-[0.12em] text-[#737373]";
 }
 
 export function dashTableBody(isLight: boolean) {
-  return isLight ? "bg-[rgba(255,250,241,0.55)]" : "bg-[#111111]";
+  return isLight ? "bg-white/70" : "bg-[#111111]";
 }
 
 export function dashTableRow(isLight: boolean) {
-  return isLight ? "border-b border-[rgba(80,55,35,0.1)] last:border-0" : "border-b border-white/[0.05] last:border-0";
+  return isLight ? "border-b border-black/[0.07] last:border-0" : "border-b border-white/[0.05] last:border-0";
 }
 
 export function dashTableCell(isLight: boolean) {
-  return isLight ? "px-4 py-3 tabular-nums text-[#3d2f22]" : "px-4 py-3 tabular-nums text-[#d4d4d4]";
+  return isLight ? "px-4 py-3 tabular-nums text-[#303236]" : "px-4 py-3 tabular-nums text-[#d4d4d4]";
 }
 
 export function dashTableCellFirst(isLight: boolean) {
-  return isLight ? "font-medium text-[#1f1710]" : "font-medium text-[#fafafa]";
+  return isLight ? "font-medium text-[#111111]" : "font-medium text-[#fafafa]";
 }
 
 export function dashSelect(isLight: boolean) {
   return isLight
-    ? "rounded-lg border border-[rgba(120,83,45,0.18)] bg-[rgba(255,250,241,0.78)] px-3 py-2 text-[13px] text-[#1f1710] outline-none shadow-[inset_0_1px_2px_rgba(80,55,35,0.04)]"
+    ? "rounded-lg border border-black/[0.12] bg-white/90 px-3 py-2 text-[13px] text-[#111111] outline-none shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]"
     : "rounded-lg border border-white/15 bg-[#1a1a1a] px-3 py-2 text-[13px] text-[#fafafa] outline-none";
 }
 
@@ -149,7 +149,7 @@ export function dashPrimaryBtn(isLight: boolean) {
 }
 
 export function dashTrendText(isLight: boolean, trendUp: boolean) {
-  if (isLight) return trendUp ? "text-[#2f7d4f]" : "text-[#b64242]";
+  if (isLight) return trendUp ? "text-[#1f7a4d]" : "text-[#b42318]";
   return trendUp ? "text-[#6ee7b7]" : "text-[#fca5a5]";
 }
 

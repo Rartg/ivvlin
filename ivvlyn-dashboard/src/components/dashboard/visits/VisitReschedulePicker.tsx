@@ -224,7 +224,7 @@ export default function VisitReschedulePicker({
         role="dialog"
         aria-modal
         aria-labelledby="reschedule-title"
-        className="relative z-10 w-full max-w-[400px] overflow-hidden rounded-t-[28px] border border-white/10 bg-[#1c1c1e] shadow-2xl sm:rounded-[28px]"
+        className="visit-reschedule-modal relative z-10 w-full max-w-[400px] overflow-hidden rounded-t-[28px] border border-white/10 bg-[#1c1c1e] shadow-2xl sm:rounded-[28px]"
       >
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <button
@@ -304,7 +304,7 @@ export default function VisitReschedulePicker({
           <p className="mb-1 text-center text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-500">
             Time
           </p>
-          <div className="flex items-center gap-0 rounded-2xl bg-[#141416] px-1">
+          <div className="visit-reschedule-wheel flex items-center gap-0 rounded-2xl bg-[#141416] px-1">
             <WheelColumn items={HOURS} value={hour12} onChange={setHour12} />
             <span className="pb-1 text-[20px] font-semibold text-neutral-500">:</span>
             <WheelColumn

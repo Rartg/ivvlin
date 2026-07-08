@@ -71,7 +71,9 @@ def _patch_if_phone(node: dict[str, Any]) -> None:
     conds[0]["operator"] = {"type": "string", "operation": "notEquals"}
 
 
-NORMALIZE_FIX = """  if (digits.length === 14 && digits.startsWith('9191')) digits = digits.slice(2);
+NORMALIZE_FIX = """  if (digits.length === 11 && digits.startsWith('1') && /^[6-9]\\d{9}$/.test(digits.slice(1))) digits = digits.slice(1);
+  if (digits.length === 13 && digits.startsWith('911') && /^[6-9]\\d{9}$/.test(digits.slice(3))) digits = '91' + digits.slice(3);
+  if (digits.length === 14 && digits.startsWith('9191')) digits = digits.slice(2);
 """
 
 
@@ -88,6 +90,8 @@ def _patch_dedup_code(node: dict[str, Any]) -> None:
     old = "  const phone = String(ctx.phone || '').replace(/\\D/g, '');\n"
     new = (
         "  let phone = String(ctx.phone || '').replace(/\\D/g, '');\n"
+        "  if (phone.length === 11 && phone.startsWith('1') && /^[6-9]\\d{9}$/.test(phone.slice(1))) phone = phone.slice(1);\n"
+        "  if (phone.length === 13 && phone.startsWith('911') && /^[6-9]\\d{9}$/.test(phone.slice(3))) phone = '91' + phone.slice(3);\n"
         "  if (phone.length === 14 && phone.startsWith('9191')) phone = phone.slice(2);\n"
         "  if (phone.length === 10 && /^[6-9]/.test(phone)) phone = '91' + phone;\n"
     )
@@ -109,6 +113,8 @@ BROCHURE_SEND_JS = r"""function cfg() {
 
 function normalizeTo(raw) {
   let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('1') && /^[6-9]\d{9}$/.test(d.slice(1))) d = d.slice(1);
+  if (d.length === 13 && d.startsWith('911') && /^[6-9]\d{9}$/.test(d.slice(3))) d = '91' + d.slice(3);
   if (d.length === 14 && d.startsWith('9191')) d = d.slice(2);
   if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;
   while (d.startsWith('0') && d.length > 10) d = d.replace(/^0+/, '');

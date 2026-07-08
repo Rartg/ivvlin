@@ -6,7 +6,8 @@ Inbound reply outbound path: one send per inbound wamid, never block on DND when
 - Burst coalesce: max one outbound per lead per 2 minutes
 - Soft ack skip: Ok / Thanks / main dekh leta hu → no reply
 - Wire Update Lead → Outbound Cooldown Guard → Send (anti-spam idempotency)
-- Rule-Based Scoring Engine: clear auto-DND on customer inbound (not spam/remove)
+- Rule-Based Scoring Engine: clear auto-DND on real customer inbound (not spam/remove),
+  and keep CTWA/form first-touch echoes cold until the customer actually replies.
 """
 
 from __future__ import annotations
@@ -212,7 +213,21 @@ RBSE_DND_OLD = "  let dnd = lead.dnd || false;\n"
 RBSE_DND_NEW = (
     "  let dnd = lead.dnd || false;\n"
     "  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n"
-    "  if (__inboundMsg && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
+    "  const __syntheticFirstTouchNoReply = __inboundMsg && !lead.last_reply_at && !lead.last_customer_message_at && (\n"
+    "    /^meta lead form submission\\b/i.test(__inboundMsg) ||\n"
+    "    /^interested in .{2,80}(,\\s*)?send me details\\b/i.test(__inboundMsg) ||\n"
+    "    /^interested in .{2,80}#[a-z0-9 _-]+$/i.test(__inboundMsg)\n"
+    "  );\n"
+    "  if (__syntheticFirstTouchNoReply) {\n"
+    "    signals.positive_engagement = false;\n"
+    "    signals.brochure_requested = false;\n"
+    "    signals.price_asked = false;\n"
+    "    signals.location_asked = false;\n"
+    "    signals.callback_requested = false;\n"
+    "    signals.site_visit_requested = false;\n"
+    "    signals.weak_reply = true;\n"
+    "  }\n"
+    "  if (__inboundMsg && !__syntheticFirstTouchNoReply && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
     "    dnd = false;\n"
     "  }\n"
 )
@@ -305,18 +320,27 @@ def patch_rbse_clear_dnd_on_inbound(w: dict) -> None:
         if n.get("name") != "Rule-Based Scoring Engine":
             continue
         code = n.get("parameters", {}).get("jsCode", "")
-        if RBSE_DND_MARKER in code:
-            return
+        already_marker = RBSE_DND_MARKER in code
         if RBSE_DND_OLD in code:
             code = code.replace(RBSE_DND_OLD, RBSE_DND_NEW, 1)
-        else:
+        elif "__syntheticFirstTouchNoReply" not in code:
             code = re.sub(
                 r"let dnd = lead\.dnd \|\| false;",
                 RBSE_DND_NEW.strip(),
                 code,
                 count=1,
             )
-        n["parameters"]["jsCode"] = f"// {RBSE_DND_MARKER}\n" + code.lstrip()
+        synthetic_reset = (
+            "  if (__syntheticFirstTouchNoReply) {\n"
+            "    score = Math.min(score, 25);\n"
+            "  }\n"
+            "  \n"
+        )
+        if "__syntheticFirstTouchNoReply" in code and synthetic_reset.strip() not in code:
+            code = code.replace("  // Clamp 0-100\n", synthetic_reset + "  // Clamp 0-100\n", 1)
+        if not already_marker:
+            code = f"// {RBSE_DND_MARKER}\n" + code.lstrip()
+        n["parameters"]["jsCode"] = code
         return
     raise SystemExit("Rule-Based Scoring Engine node not found")
 

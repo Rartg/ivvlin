@@ -38,7 +38,7 @@ export function markLeadChatOpened(
   return next;
 }
 
-/** New lead = still at initial score band (≤25) — not yet engaged in scoring. */
+/** New lead = still at cold score band (<30) — not yet engaged in scoring. */
 export function isNewInboxLead(lead: { score?: number | null }): boolean {
   const score =
     typeof lead.score === "number" && !Number.isNaN(lead.score)

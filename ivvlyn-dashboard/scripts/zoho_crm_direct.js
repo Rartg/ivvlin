@@ -98,6 +98,8 @@ function splitLeadName(rawName) {
 
 function normalizeZohoPhone(raw) {
   let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('1') && /^[6-9]\d{9}$/.test(d.slice(1))) d = d.slice(1);
+  if (d.length === 13 && d.startsWith('911') && /^[6-9]\d{9}$/.test(d.slice(3))) d = '91' + d.slice(3);
   if (d.length === 10 && /^[6-9]/.test(d)) d = '91' + d;
   if (d.startsWith('9191') && d.length === 14 && /^[6-9]/.test(d.slice(4))) d = '91' + d.slice(4);
   return d ? '+' + d : '';

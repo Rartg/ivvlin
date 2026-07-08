@@ -51,6 +51,8 @@ for (const [input, expected] of projectCases) {
 assert.equal(normalizeZohoPhone("62654 47844"), "+916265447844");
 assert.equal(normalizeZohoPhone("916265447844"), "+916265447844");
 assert.equal(normalizeZohoPhone("+91 62654 47844"), "+916265447844");
+assert.equal(normalizeZohoPhone("16265447844"), "+916265447844");
+assert.equal(normalizeZohoPhone("+91 16265 447844"), "+916265447844");
 assert.equal(formatZohoExpectedActionDate("2026-07-05T05:30:00.000Z"), "0705,2026 11:00AM");
 
 const newLead = buildZohoLeadRecord({

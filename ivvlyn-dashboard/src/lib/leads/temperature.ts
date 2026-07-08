@@ -1,6 +1,6 @@
 /** Canonical hot / warm / cold bands — single source of truth for dashboard + scoring. */
 
-export const TEMP_COLD_MAX = 25;
+export const TEMP_COLD_MAX = 29;
 export const TEMP_HOT_MIN = 70;
 
 export type LeadTemperature = "cold" | "warm" | "hot";

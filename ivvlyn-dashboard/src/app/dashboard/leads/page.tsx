@@ -5,8 +5,11 @@ import type { Lead } from "@/lib/types";
 import LeadsClient from "@/components/dashboard/leads/LeadsClient";
 import { mapDbLeadRowToLead } from "@/lib/leads/map-db-lead";
 import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
-import { fetchLeadAggregateCounts } from "@/lib/leads/lead-metrics";
 import {
+  classifyLeadBucket,
+  leadIsCold,
+  leadIsHot,
+  leadIsWarm,
   parseLeadsFilterParam,
   type LeadsFilterParam,
 } from "@/lib/dashboard/pipeline-buckets";
@@ -47,12 +50,30 @@ export default async function LeadsPage({
     if (id) siteVisitLeadIds.add(id);
   }
 
-  const counts = await fetchLeadAggregateCounts(db, clientId, siteVisitLeadIds);
-
   const leads = filterBillableLeads((leadsRows ?? []) as Array<Record<string, unknown>>).map((r) => {
     const row = r as Record<string, unknown>;
     return mapDbLeadRowToLead(row, clientId) as Lead;
   });
+
+  const bucketCounts = leads.reduce(
+    (acc, lead) => {
+      acc[classifyLeadBucket(lead, siteVisitLeadIds)] += 1;
+      return acc;
+    },
+    { new: 0, qualified: 0, warm: 0, hot: 0, site_visit: 0, closed: 0 },
+  );
+
+  const counts = {
+    all: leads.length,
+    hot: leads.filter(leadIsHot).length,
+    warm: leads.filter(leadIsWarm).length,
+    cold: leads.filter(leadIsCold).length,
+    site_visit: bucketCounts.site_visit,
+    lost: leads.filter((l) => String(l.status ?? "").toLowerCase() === "lost").length,
+    new: bucketCounts.new,
+    qualified: bucketCounts.qualified,
+    closed: bucketCounts.closed,
+  };
 
   const resolved = searchParams ? await searchParams : undefined;
   const initialBucket = ((): LeadsFilterParam => {

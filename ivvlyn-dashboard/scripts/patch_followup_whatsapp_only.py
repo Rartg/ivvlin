@@ -327,10 +327,25 @@ def _nodes_named(w: dict, name: str) -> list[dict]:
 
 
 def _dedupe_smart_action_skip_guard(c: str) -> str:
-    """Remove duplicate paused/coldLocked skip blocks from Smart Action Calculator."""
+    """Remove duplicate skip/template-ready blocks from Smart Action Calculator."""
     import re
 
     patterns = [
+        re.compile(
+            r"\n  // \[ivvlyn\] followup timing fix\n"
+            r"  // \[ivvlyn\] followup templates ready gate\n"
+            r"(?:  // \[ivvlyn\] skip broker form followups\n"
+            r"  function isBrokerFormFollowUpLead\(row\) \{[\s\S]*?"
+            r"  \}\n)?"
+            r"  const templatesFlag = String\(\$env\.SSP_FOLLOWUP_TEMPLATES_READY \|\| ''\)\.trim\(\)\.toLowerCase\(\);\n"
+            r"  const hasInterakt = !!String\(\$env\.INTERAKT_API_KEY \|\| ''\)\.trim\(\);\n"
+            r"  const followupTemplatesReady =\n"
+            r"    templatesFlag === 'true' \|\| \(templatesFlag !== 'false' && hasInterakt\);\n"
+            r"  const paused = item\.json\.follow_up_paused[\s\S]*?"
+            r"    continue;\n"
+            r"  \}\n\n?",
+            re.MULTILINE,
+        ),
         re.compile(
             r"\n  // \[ivvlyn\] followup timing fix\n"
             r"(?:  // \[ivvlyn\] followup templates ready gate\n)?"
@@ -349,6 +364,18 @@ def _dedupe_smart_action_skip_guard(c: str) -> str:
     ]
     for pat in patterns:
         c = pat.sub("", c)
+    template_guard = re.compile(
+        r"\n  const templatesFlag = String\(\$env\.SSP_FOLLOWUP_TEMPLATES_READY \|\| ''\)\.trim\(\)\.toLowerCase\(\);\n"
+        r"  const hasInterakt = !!String\(\$env\.INTERAKT_API_KEY \|\| ''\)\.trim\(\);\n"
+        r"  const followupTemplatesReady =\n"
+        r"    templatesFlag === 'true' \|\| \(templatesFlag !== 'false' && hasInterakt\);\n"
+        r"  const paused = item\.json\.follow_up_paused[\s\S]*?"
+        r"    continue;\n"
+        r"  \}\n\n?",
+        re.MULTILINE,
+    )
+    if template_guard.search(c):
+        c = template_guard.sub("\n", c)
     return c
 
 
@@ -364,6 +391,8 @@ def _patch_smart_action_calculator(w: dict) -> None:
             BROKER_FOLLOWUP_SKIP_MARKER in c
             and TEMPLATES_READY_MARKER in c
             and "whatsapp_urgent" in c
+            and c.count("const templatesFlag =") == 1
+            and c.count("const followupTemplatesReady =") == 1
             and c.count("const paused =") <= 1
         ):
             n["parameters"]["jsCode"] = c

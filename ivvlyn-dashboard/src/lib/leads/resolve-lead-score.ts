@@ -20,7 +20,14 @@ export function enrichLeadWithMessageScore<T extends LeadScoreContext>(
   lead: T,
 ): T & { score: number; status: string; stage: string } {
   if (!lead.inboundMessages?.length) {
-    const score = resolveLeadScore(lead);
+    const raw = lead.score;
+    const dbScore =
+      typeof raw === "number" && !Number.isNaN(raw)
+        ? raw
+        : raw != null && !Number.isNaN(Number(raw))
+          ? Number(raw)
+          : null;
+    const score = dbScore ?? resolveLeadScore(lead);
     return {
       ...lead,
       score,

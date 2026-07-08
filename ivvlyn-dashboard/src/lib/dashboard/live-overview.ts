@@ -176,7 +176,7 @@ function initials(name: string) {
   return leadInitials(name);
 }
 
-/** Display label for Live Inbox — cold ≤25, warm 26–69, hot ≥70. */
+/** Display label for Live Inbox — cold <30, warm 30–69, hot ≥70. */
 export function resolveLeadDisplayStatus(
   _status: string | null,
   _stage: string | null,

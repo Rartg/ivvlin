@@ -104,7 +104,7 @@ const SITE_VISIT_STAGES = new Set([
 ]);
 
 const CLOSED_STAGES = new Set(["closed_won", "closed_lost", "won", "lost"]);
-/** CRM stages that mean "qualified" only when score is still cold (≤25). */
+/** CRM stages that mean "qualified" only when score is still cold (<30). */
 const QUALIFIED_STAGES = new Set(["qualified", "negotiating", "negotiation", "interested"]);
 
 function hasQualificationSignals(lead: LeadBucketInput): boolean {
@@ -127,7 +127,7 @@ function leadScoreValue(lead: LeadBucketInput): number {
   return resolveLeadScore(lead);
 }
 
-/** Temperature from score only — cold ≤25, warm 26–69, hot ≥70. */
+/** Temperature from score only — cold <30, warm 30–69, hot ≥70. */
 export function leadIsHot(lead: LeadBucketInput): boolean {
   return leadIsHotByScore({ score: leadScoreValue(lead) });
 }
@@ -186,7 +186,7 @@ export function classifyLeadBucket(
   if (leadIsHot(lead)) return "hot";
   if (leadIsWarm(lead)) return "warm";
 
-  // Cold (≤25) but shared BHK / budget / location → qualified nurture bucket.
+  // Cold (<30) but shared BHK / budget / location → qualified nurture bucket.
   if (QUALIFIED_STAGES.has(stage) || (leadIsCold(lead) && hasQualificationSignals(lead))) {
     return "qualified";
   }

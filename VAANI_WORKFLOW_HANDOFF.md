@@ -648,6 +648,48 @@ Not yet deployed (dashboard):
 
 For the next deployment cycle, fetch the latest n8n workflow first, patch only the selected workflow path, run its tests, then update n8n through the workflow API.
 
+## Hotfix 2026-07-04 (later same day): `$1`/`$2` still leaking after the first hotfix above
+
+Client re-reported the exact same class of bug minutes after the first hotfix was verified deployed
+("hii" from 6265447844 → reply had `free ho$1` / `$2 The Grand Virasat` / `milenge$1` / `$2 +91 ...`).
+
+Root cause: the earlier hotfix only patched the `Parse Enhanced Reply` node. But the live workflow has
+a **second, independent copy** of the WhatsApp-formatting logic (`structureWhatsAppProse`,
+`fixVaaniHindiFeminine`, `fixBadNameGreeting`, etc.) inlined into the `Send Enhanced WA Reply` HTTP
+node's `jsonBody` expression, which runs *after* `Parse Enhanced Reply` and re-processes the
+already-clean `reply_text`. That copy is generated from `ivvlyn-dashboard/scripts/vaani_voice_js.py`
+(`VAANI_VOICE_HELPERS_JS`) via `patch_interakt_integration.py`'s `_interakt_helpers_js()`, which ran
+every JS replacement string through `re.sub(r'\$(\d)', r'$$\1', ...)` — turning legitimate regex
+backreferences like `'$1\n\n$2'` into the literal text `$1` / `$2` on output. Confirmed by pulling the
+live `Send Enhanced WA Reply` node's `jsonBody` via the n8n API and finding `'$$1\n\n$$2'`-style
+replacement strings.
+
+Fix:
+
+- `vaani_voice_js.py`: rewrote every affected `.replace(regex, 'string with $N')` call to use a
+  function replacer (`.replace(regex, function(_, a, b){ return a + '\n\n' + b; })`) instead of a
+  string with backreferences. This makes the `$(\d) -> $$\1` escaping step in the deploy scripts a
+  no-op (there are no more bare `$N` sequences to corrupt), so it's safe regardless of whether that
+  escaping step exists.
+- `patch_interakt_integration.py` (`INTERAKT_REPLY_BODY`): added `msg = msg.replace(/\$\d+/g, '');`
+  right after `structureWhatsAppProse(msg)` as a final defense-in-depth strip, matching the same
+  guard already present in `Parse Enhanced Reply`.
+- Deployed: regenerated only the `jsonBody` field of the live `Send Enhanced WA Reply` node (via the
+  n8n workflow API, single-field change — fetched the live workflow immediately before the PUT so
+  `nodes`/`connections` for every other node round-tripped unchanged; verified node count stayed 380
+  and the workflow stayed active). Verified post-deploy: live node's `jsonBody` byte-matches the
+  freshly generated `INTERAKT_REPLY_BODY`.
+- Verified the fix against the exact client-reported text: ran it through the corrected
+  `structureWhatsAppProse` and confirmed no `$\d` sequences remain in the output.
+- `scripts/test-whatsapp-structure.mjs` already had a regression test (lines ~33-54) that runs
+  `vaani_voice_js.py`'s helpers through the same `$(\d) -> $$\1` escaping and asserts no leaked
+  placeholders — it now passes because the source no longer contains bare `$N` backreferences.
+
+Lesson for future patches: any inline JS embedded in an n8n `={{ }}` HTTP node expression that
+duplicates logic from a script file must be re-deployed to *every* node that embeds a copy, not just
+the first one found — grep the live workflow's node `jsonCode`/`jsonBody` fields for the function name
+being patched, not just the most obviously-named node.
+
 ## Current Fixed vs Remaining Count
 
 Live n8n shape:

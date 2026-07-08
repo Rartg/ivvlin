@@ -38,6 +38,21 @@ assert("investment thread hot", investmentThread.score >= 70);
 const callScore = scoreLeadFromMessages([inbound("Call")], [outbound("Hi")], { stage: "contacted", score: 25 });
 assert("call intent hot", callScore.score >= 70);
 
+const ctwaOnly = scoreLeadFromMessages(
+  [inbound("Interested in Miracle, send me details #miracle")],
+  [outbound("Hi, sharing details")],
+  { stage: "new", score: 25 },
+);
+assert("ctwa prefill only stays cold", ctwaOnly.score === 25 && ctwaOnly.status === "cold");
+assert("ctwa prefill only has no real inbound replies", ctwaOnly.inbound_count === 0 && ctwaOnly.last_reply_at === null);
+
+const metaEchoOnly = scoreLeadFromMessages(
+  [inbound("Meta Lead Form submission. Name: Ravi. Project: Miracle")],
+  [outbound("Hi, sharing details")],
+  { stage: "new", score: 25 },
+);
+assert("meta form echo only stays cold", metaEchoOnly.score === 25 && metaEchoOnly.status === "cold");
+
 const satAfternoon = hasFirmVisitScheduleInThread([
   inbound("Weekend", "2026-06-14T09:00:00Z"),
   inbound("Saturday", "2026-06-14T09:01:00Z"),

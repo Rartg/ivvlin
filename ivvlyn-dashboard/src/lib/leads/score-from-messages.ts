@@ -7,6 +7,7 @@ import { normButtonText, parseButtonTitle } from "@/lib/leads/message-text";
 import { normalizeDbStage } from "@/lib/leads/normalize-db-stage";
 import { temperatureFromScore } from "@/lib/leads/temperature";
 import { hasFirmVisitSchedule, hasFirmVisitScheduleInThread } from "@/lib/leads/visit-signals";
+import { matchCtwaPrefill } from "@/lib/automation/ctwa-allowlist";
 
 export type LeadSignals = {
   site_visit_requested: boolean;
@@ -48,6 +49,17 @@ export { hasFirmVisitSchedule, hasFirmVisitScheduleInThread };
 
 function norm(text: string): string {
   return normButtonText(text);
+}
+
+function isSyntheticFirstTouchMessage(raw: string): boolean {
+  const parsed = parseButtonTitle(raw);
+  const text = norm(parsed);
+  if (!text) return true;
+  if (matchCtwaPrefill(parsed)) return true;
+  if (/^meta lead form submission\b/i.test(String(raw || "").trim())) return true;
+  if (/^interested in .{2,80}(,\s*)?send me details\b/i.test(parsed.trim())) return true;
+  if (/^interested in .{2,80}#[a-z0-9 _-]+$/i.test(parsed.trim())) return true;
+  return false;
 }
 
 export function detectSignalsFromText(raw: string): Partial<LeadSignals> {
@@ -297,6 +309,7 @@ export function scoreLeadFromMessages(
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
 
   const inboundBodies = inboundMsgs.map((m) => String(m.message_body ?? ""));
+  const meaningfulInboundMsgs = inboundMsgs.filter((m) => !isSyntheticFirstTouchMessage(String(m.message_body ?? "")));
   const hasOutboundWelcome = outbound.some((m) => String(m.message_body ?? "").length > 40);
 
   const visitStages = new Set([
@@ -309,12 +322,12 @@ export function scoreLeadFromMessages(
   ]);
   let score = INITIAL_SCORE;
   let stage = String(existing?.stage ?? "new").toLowerCase();
-  if (inboundMsgs.length > 0 && visitStages.has(stage)) {
+  if (meaningfulInboundMsgs.length > 0 && visitStages.has(stage)) {
     stage = "contacted";
   }
   let blocked = false;
 
-  for (const msg of inboundMsgs) {
+  for (const msg of meaningfulInboundMsgs) {
     const signals = detectSignalsFromText(String(msg.message_body ?? ""));
     if (signals.remove_requested || signals.spam_or_abuse) {
       blocked = true;
@@ -326,12 +339,12 @@ export function scoreLeadFromMessages(
     stage = stageFromConversation(
       stage,
       signals,
-      inboundMsgs.length,
+      meaningfulInboundMsgs.length,
       hasOutboundWelcome,
     );
   }
 
-  if (!blocked && inboundMsgs.length > 1) {
+  if (!blocked && meaningfulInboundMsgs.length > 1) {
     score = scoreFromSignals(score, { positive_engagement: true }, stage);
   }
 
@@ -343,11 +356,11 @@ export function scoreLeadFromMessages(
       positive_visit_reply: true,
     };
     score = scoreFromSignals(score, threadSignals, stage);
-    stage = stageFromConversation(stage, threadSignals, inboundMsgs.length, hasOutboundWelcome);
+    stage = stageFromConversation(stage, threadSignals, meaningfulInboundMsgs.length, hasOutboundWelcome);
   }
 
-  const lastReply = inboundMsgs.length
-    ? String(inboundMsgs[inboundMsgs.length - 1].created_at ?? "")
+  const lastReply = meaningfulInboundMsgs.length
+    ? String(meaningfulInboundMsgs[meaningfulInboundMsgs.length - 1].created_at ?? "")
     : null;
 
   return {
@@ -358,6 +371,6 @@ export function scoreLeadFromMessages(
     location_preference: extractLocationPreference(inboundBodies),
     budget: extractBudget(inboundBodies),
     last_reply_at: lastReply || null,
-    inbound_count: inboundMsgs.length,
+    inbound_count: meaningfulInboundMsgs.length,
   };
 }

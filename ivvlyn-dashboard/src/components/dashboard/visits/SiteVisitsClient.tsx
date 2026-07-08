@@ -227,9 +227,9 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
   };
 
   return (
-    <div className="space-y-5 sm:space-y-8">
+    <div className="site-visits-page space-y-5 sm:space-y-8">
       {toast ? (
-        <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-3 text-[13px] text-violet-100">
+        <div className="site-visits-toast rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-3 text-[13px] text-violet-100">
           {toast}
           <button type="button" className="ml-3 text-[11px] text-violet-300 underline" onClick={() => setToast(null)}>
             Dismiss
@@ -245,7 +245,7 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
         ].map((c) => (
           <div
             key={c.label}
-            className="rounded-2xl border border-white/[0.1] bg-gradient-to-b from-[#151515] to-[#0c0c0c] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] ring-1 ring-white/[0.04]"
+            className="site-visit-stat-card rounded-2xl border border-white/[0.1] bg-gradient-to-b from-[#151515] to-[#0c0c0c] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] ring-1 ring-white/[0.04]"
           >
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500">{c.label}</p>
             <p className={cn("mt-2 text-[34px] font-light tabular-nums text-white", c.accent)}>{c.value}</p>
@@ -292,10 +292,10 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
         />
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-white/[0.1] bg-[#0a0a0a] ring-1 ring-white/[0.05]">
+      <div className="site-visits-table overflow-x-auto rounded-2xl border border-white/[0.1] bg-[#0a0a0a] ring-1 ring-white/[0.05]">
         <div
           className={cn(
-            "hidden min-w-[820px] border-b border-white/[0.08] bg-[#101010] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500 md:grid md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_7rem_minmax(0,1fr)] md:gap-x-5",
+            "site-visits-table-head hidden min-w-[820px] border-b border-white/[0.08] bg-[#101010] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500 md:grid md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_7rem_minmax(0,1fr)] md:gap-x-5",
           )}
         >
           <span className="md:pl-0">Lead &amp; project</span>
@@ -319,7 +319,7 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
               const canReschedule = !isDone;
               const canDemoNoShow = past && !isDone;
               return (
-                <li key={v.id} className="px-4 py-4 transition-colors hover:bg-white/[0.03]">
+                <li key={v.id} className="site-visit-row px-4 py-4 transition-colors hover:bg-white/[0.03]">
                   <div className={cn("flex flex-col gap-4", TABLE_GRID)}>
                     <div className="min-w-0 md:col-start-1">
                       <p className="truncate text-[14px] font-medium text-white">{v.lead_name ?? "Lead"}</p>
@@ -361,7 +361,7 @@ export default function SiteVisitsClient({ visits: initialVisits }: Props) {
                       ) : null}
                     </div>
                     <div className="flex justify-center md:col-start-4 md:w-full">
-                      <div className="inline-flex max-w-full flex-col items-center gap-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#0d0d0d] sm:flex-row sm:items-stretch">
+                      <div className="site-visit-action-bar inline-flex max-w-full flex-col items-center gap-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#0d0d0d] sm:flex-row sm:items-stretch">
                         <div className="flex items-center justify-center gap-1 border-b border-white/[0.06] p-1 sm:border-b-0 sm:border-r">
                           <Link
                             href={chatHref}
