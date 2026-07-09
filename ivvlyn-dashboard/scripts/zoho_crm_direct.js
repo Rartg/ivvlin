@@ -16,6 +16,8 @@ const SSP_SALESPERSON_BY_PROJECT = {
 };
 
 const ZOHO_PROJECT_NAME_BY_CANONICAL = {
+  'Singapore Miracle': 'Miracle',
+  Miracle: 'Miracle',
   'Riyasat Mahal': 'Riyasat Mahal',
   'The Grand Riyasat': 'Riyasat Mahal',
   'Grand Riyasat': 'Riyasat Mahal',
@@ -378,9 +380,14 @@ async function zohoAccessToken() {
   const cached = String($env.ZOHO_ACCESS_TOKEN || '').trim();
   if (!refresh || !clientId || !clientSecret) {
     return {
-      token: cached,
+      token: '',
       error: 'zoho_env_missing',
-      env: { has_refresh: !!refresh, has_client_id: !!clientId, has_client_secret: !!clientSecret },
+      env: {
+        has_refresh: !!refresh,
+        has_client_id: !!clientId,
+        has_client_secret: !!clientSecret,
+        has_cached_access_token: !!cached,
+      },
     };
   }
   try {

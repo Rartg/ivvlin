@@ -52,10 +52,6 @@ const bm = firstJson('Budget Matcher');
 const ctwa = firstJson('Detect CTWA Source');
 const lead = {{ ...norm, ...ctwa, ...bm, ...persisted }};
 
-if (isZohoBrokerLead(lead)) {{
-  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
-}}
-
 if (!lead.phone && !lead.sid) {{
   return [{{ json: {{ skip_zoho_crm: true, reason: 'no_phone' }} }}];
 }}
@@ -85,10 +81,6 @@ const rb = firstJson('Rule-Based Scoring Engine');
 const bm = firstJson('Budget Matcher');
 const ext = firstJson('Extract Phone Number');
 const lead = {{ ...ext, ...rb, ...bm, ...st }};
-
-if (isZohoBrokerLead(lead)) {{
-  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
-}}
 
 const phone = normalizeZohoPhone(lead.phone || lead.sid);
 if (!phone) {{
@@ -141,10 +133,6 @@ const lead = {{
   lead_id: String(parsed.lead_id || '').trim(),
 }};
 
-if (isZohoBrokerLead(lead)) {{
-  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
-}}
-
 const project = resolveProjectForZoho(lead);
 const payload = buildZohoUpsertPayload(lead, {{ stage: 'new', status: 'cold', project }});
 
@@ -182,10 +170,6 @@ if (projectOverride) {{
   lead.property_interest = projectOverride;
 }}
 
-if (isZohoBrokerLead(lead)) {{
-  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead_id: leadId, lead }} }}];
-}}
-
 const project = resolveProjectForZoho(lead);
 const payload = buildZohoUpsertPayload(lead, {{
   stage: lead.stage || 'new',
@@ -221,10 +205,6 @@ const lead = {{
   name: st.name || rb.name || visit.name,
   message: st.message_body || st.message || rb.message || '',
 }};
-
-if (isZohoBrokerLead(lead)) {{
-  return [{{ json: {{ skip_zoho_crm: true, reason: 'broker_form_lead', lead }} }}];
-}}
 
 const phone = normalizeZohoPhone(lead.phone);
 if (!phone) {{
@@ -269,9 +249,6 @@ const prep = $input.first().json || {{}};
 if (prep.skip_zoho_crm || prep.skip_zoho_new_lead) {{
   return [{{ json: {{ ...prep, zoho_crm_ok: false, skipped: true }} }}];
 }}
-if (isZohoBrokerLead(prep.lead || prep)) {{
-  return [{{ json: {{ ...prep, skip_zoho_crm: true, reason: 'broker_form_lead', zoho_crm_ok: false, skipped: true }} }}];
-}}
 
 let payload = prep.zoho_payload;
 if (typeof payload === 'string' && payload.trim()) {{
@@ -284,7 +261,7 @@ if (!payload.duplicate_check_fields) payload.duplicate_check_fields = ['Phone'];
 
 const tokenOut = await zohoAccessToken.call(this);
 const token = String((tokenOut && tokenOut.token) || tokenOut || '').trim();
-if (!token) {{
+if (!token || (tokenOut && tokenOut.error === 'zoho_env_missing')) {{
   return [{{ json: {{
     zoho_crm_ok: false,
     error: (tokenOut && tokenOut.error) || 'no_zoho_token',
@@ -318,9 +295,12 @@ try {{
   }} }}];
 }} catch (e) {{
   const err = e?.response?.body || e?.message || String(e);
+  const status = e?.response?.statusCode || e?.response?.status || e?.statusCode || e?.status || '';
   return [{{ json: {{
     zoho_crm_ok: false,
     error: 'zoho_upsert: ' + (typeof err === 'object' ? JSON.stringify(err) : err),
+    zoho_http_status: status,
+    zoho_auth_hint: String(status) === '401' ? 'Check n8n ZOHO_REFRESH_TOKEN, ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_ACCOUNTS_DOMAIN and ZOHO_CRM_API_DOMAIN. Do not rely on an expired ZOHO_ACCESS_TOKEN.' : '',
     lead_id: prep.lead_id || '',
     zoho_via: prep.zoho_via || 'direct_crm',
   }} }}];

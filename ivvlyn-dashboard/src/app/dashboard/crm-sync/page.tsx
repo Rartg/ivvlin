@@ -1,11 +1,7 @@
-import { addDays } from "date-fns";
+import { loadCrmSyncState } from "@/lib/dashboard/crm-sync";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import CrmSyncClient, { type CrmSyncLogRow } from "@/components/dashboard/crm/CrmSyncClient";
-
-function okStatus(s: string | null | undefined) {
-  const x = String(s ?? "").toLowerCase();
-  return x === "success" || x === "ok" || x === "completed";
-}
+import CrmSyncClient from "@/components/dashboard/crm/CrmSyncClient";
 
 export default async function CrmSyncPage() {
   const supabase = await createSupabaseServerClient();
@@ -45,42 +41,7 @@ export default async function CrmSyncPage() {
     );
   }
 
-  const since = addDays(new Date(), -30);
-  since.setHours(0, 0, 0, 0);
-
-  const { data: leadRows } = await supabase
-    .from("leads")
-    .select("lead_id, zoho_lead_id")
-    .eq("client_id", clientId)
-    .limit(800);
-
-  const leadKeys = (leadRows ?? [])
-    .map((r) => (r as { lead_id: string }).lead_id)
-    .filter(Boolean);
-
-  const zohoLinkedLeads = (leadRows ?? []).filter((r) => Boolean((r as { zoho_lead_id?: string | null }).zoho_lead_id))
-    .length;
-
-  let recent: CrmSyncLogRow[] = [];
-  let total30d = 0;
-  let ok30d = 0;
-
-  if (leadKeys.length) {
-    const { data: logRows } = await supabase
-      .from("sync_logs")
-      .select("id, lead_id, integration, event_type, status, error_message, created_at")
-      .in("lead_id", leadKeys.slice(0, 400))
-      .gte("created_at", since.toISOString())
-      .order("created_at", { ascending: false })
-      .limit(400);
-
-    const logs = (logRows ?? []) as CrmSyncLogRow[];
-    recent = logs.slice(0, 60);
-    total30d = logs.length;
-    ok30d = logs.filter((l) => okStatus(l.status)).length;
-  }
-
-  const successRate = total30d > 0 ? Math.round((ok30d / total30d) * 100) : 100;
+  const state = await loadCrmSyncState(supabase, clientId, { logClient: createServiceRoleClient() });
 
   return (
     <div className="p-3 pt-2 text-white sm:p-8">
@@ -92,11 +53,8 @@ export default async function CrmSyncPage() {
         </p>
       </div>
       <CrmSyncClient
-        successRate={successRate}
-        total30d={total30d}
-        ok30d={ok30d}
-        zohoLinkedLeads={zohoLinkedLeads}
-        recent={recent}
+        clientId={clientId}
+        initialState={state}
       />
     </div>
   );

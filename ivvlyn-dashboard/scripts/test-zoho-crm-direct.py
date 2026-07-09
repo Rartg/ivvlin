@@ -76,8 +76,7 @@ def main() -> None:
         if node is None:
             continue
         node_js = node["parameters"]["jsCode"]
-        assert "isZohoBrokerLead" in node_js, f"{node_name} must skip broker form Zoho sync"
-        assert "broker_form_lead" in node_js, f"{node_name} must mark broker form Zoho sync skip"
+        assert "broker_form_lead" not in node_js, f"{node_name} must allow broker form Zoho sync"
     assert "Project_Interest" not in (ROOT / "zoho_crm_direct.js").read_text()
     assert "Description" in (ROOT / "zoho_crm_direct.js").read_text()
 

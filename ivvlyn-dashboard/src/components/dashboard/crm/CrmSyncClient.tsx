@@ -1,25 +1,24 @@
 "use client";
 
 import { formatDistanceToNow } from "date-fns";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, RefreshCw, Zap } from "lucide-react";
+import type { CrmSyncState } from "@/lib/dashboard/crm-sync";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
-export type CrmSyncLogRow = {
-  id: string;
-  lead_id: string;
-  integration: string | null;
-  event_type: string | null;
-  status: string | null;
-  error_message: string | null;
-  created_at: string;
+type Props = {
+  clientId: string;
+  initialState?: CrmSyncState;
 };
 
-type Props = {
-  successRate: number;
-  total30d: number;
-  ok30d: number;
-  zohoLinkedLeads: number;
-  recent: CrmSyncLogRow[];
+const EMPTY_STATE: CrmSyncState = {
+  successRate: 100,
+  total30d: 0,
+  ok30d: 0,
+  zohoLinkedLeads: 0,
+  recent: [],
+  recentLeads: [],
 };
 
 function okStatus(s: string | null) {
@@ -27,8 +26,107 @@ function okStatus(s: string | null) {
   return x === "success" || x === "ok" || x === "completed";
 }
 
-export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinkedLeads, recent }: Props) {
+function formatLeadLabel(name: string | null, leadId: string) {
+  const cleanName = String(name ?? "").trim();
+  return cleanName ? `${cleanName} · ${leadId}` : leadId;
+}
+
+export default function CrmSyncClient({ clientId, initialState }: Props) {
+  const [state, setState] = useState(initialState ?? EMPTY_STATE);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(() => new Date());
+  const refreshTimerRef = useRef<number | null>(null);
+
+  const { successRate, total30d, ok30d, zohoLinkedLeads, recent, recentLeads } = state;
   const live = successRate >= 95 || total30d === 0;
+  const latestSyncAt = useMemo(() => {
+    const candidates = [
+      ...recent.map((r) => r.created_at),
+      ...recentLeads.map((r) => r.created_at),
+    ].filter(Boolean);
+    if (!candidates.length) return null;
+    return candidates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
+  }, [recent, recentLeads]);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/dashboard/crm-sync", { cache: "no-store" });
+      const data = (await res.json()) as ({ ok: true } & CrmSyncState) | { ok: false; message?: string };
+      if (data.ok) {
+        const next = {
+          successRate: data.successRate,
+          total30d: data.total30d,
+          ok30d: data.ok30d,
+          zohoLinkedLeads: data.zohoLinkedLeads,
+          recent: data.recent,
+          recentLeads: data.recentLeads,
+        };
+        setState(next);
+        setLastUpdatedAt(new Date());
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = window.setTimeout(() => {
+      void refresh();
+    }, 700);
+  }, [refresh]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, 8000);
+    return () => window.clearInterval(interval);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!clientId) return;
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel(`crm-sync-${clientId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "leads",
+          filter: `client_id=eq.${clientId}`,
+        },
+        scheduleRefresh,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "leads",
+          filter: `client_id=eq.${clientId}`,
+        },
+        scheduleRefresh,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "sync_logs",
+        },
+        scheduleRefresh,
+      );
+
+    channel.subscribe();
+    return () => {
+      if (refreshTimerRef.current) window.clearTimeout(refreshTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [clientId, scheduleRefresh]);
 
   return (
     <div className="space-y-6 sm:space-y-10">
@@ -71,10 +169,16 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
             <h3 className="text-[15px] font-medium text-white">Recent sync activity</h3>
             <p className="text-[12px] text-[#737373]">Newest first · tenant-scoped via your leads</p>
           </div>
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-[11px] text-[#a3a3a3]">
-            <RefreshCw className="size-3.5" />
-            Auto-refresh on integration
-          </span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-[11px] text-[#a3a3a3] transition hover:border-white/[0.16] hover:text-white"
+          >
+            <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+            {latestSyncAt
+              ? `Live · ${formatDistanceToNow(new Date(latestSyncAt), { addSuffix: true })}`
+              : `Checked ${formatDistanceToNow(lastUpdatedAt, { addSuffix: true })}`}
+          </button>
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0a0a0a]">
@@ -96,6 +200,7 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
                     <div className="font-mono text-[12px] text-[#d4d4d4]">{r.lead_id}</div>
                     <div className="text-[13px] text-[#e5e5e5]">
                       {(r.integration ?? "CRM").toUpperCase()} · {r.event_type ?? "—"}
+                      {r.project_name ? <span className="ml-2 text-[#737373]">· {r.project_name}</span> : null}
                     </div>
                     <div className="flex items-center gap-2">
                       {okStatus(r.status) ? (
@@ -115,6 +220,55 @@ export default function CrmSyncClient({ successRate, total30d, ok30d, zohoLinked
                     {r.error_message ? (
                       <p className="md:col-span-4 text-[11px] text-amber-200/90">{r.error_message}</p>
                     ) : null}
+                    {r.lead_name || r.zoho_lead_id ? (
+                      <p className="md:col-span-4 text-[11px] text-[#737373]">
+                        {r.lead_name ? formatLeadLabel(r.lead_name, r.lead_id) : r.lead_id}
+                        {r.zoho_lead_id ? ` · Zoho ${r.zoho_lead_id}` : ""}
+                      </p>
+                    ) : null}
+                  </div>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[15px] font-medium text-white">Zoho-linked leads</h3>
+            <p className="text-[12px] text-[#737373]">Live leads created or linked in Zoho</p>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0a0a0a]">
+          <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-3 border-b border-white/[0.06] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#525252] max-md:hidden">
+            <span>Lead</span>
+            <span>Project</span>
+            <span>Zoho ID</span>
+            <span className="text-right">Created</span>
+          </div>
+          <ul className="divide-y divide-white/[0.06]">
+            {recentLeads.length === 0 ? (
+              <li className="px-4 py-10 text-center text-[13px] text-[#737373]">
+                No Zoho-linked leads yet. New CRM-created leads will appear here automatically.
+              </li>
+            ) : (
+              recentLeads.map((lead) => (
+                <li key={lead.id} className="px-4 py-4 hover:bg-white/[0.02]">
+                  <div className="grid gap-2 md:grid-cols-[1fr_1fr_1fr_auto] md:items-center">
+                    <div>
+                      <p className="text-[13px] font-medium text-[#e5e5e5]">
+                        {lead.name?.trim() || "Lead"}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#737373]">{lead.lead_id}</p>
+                    </div>
+                    <div className="text-[13px] text-[#d4d4d4]">{lead.project_name ?? "—"}</div>
+                    <div className="font-mono text-[12px] text-sky-200">{lead.zoho_lead_id ?? "pending"}</div>
+                    <div className="text-right text-[11px] text-[#525252]">
+                      {formatDistanceToNow(new Date(lead.created_at), { addSuffix: true })}
+                    </div>
                   </div>
                 </li>
               ))

@@ -31,6 +31,8 @@ function plain(value) {
 }
 
 const projectCases = [
+  ["Singapore Miracle", "Miracle"],
+  ["Miracle", "Miracle"],
   ["Riyasat Mahal", "Riyasat Mahal"],
   ["The Grand Riyasat", "Riyasat Mahal"],
   ["Oracle City", "Oracle city"],
@@ -71,6 +73,18 @@ assert.match(newLead.record.Next_Course_of_Action_Remarks, /Call back Harshit Te
 assert.match(newLead.record.Description, /Project: One Street/);
 assert.match(newLead.record.Description, /Next Course of Action: Call Back/);
 
+const miracleLead = buildZohoLeadRecord({
+  name: "Miracle Buyer",
+  phone: "6265447844",
+  source: "ctwa_whatsapp",
+  primary_project_name: "Singapore Miracle",
+  lead_id: "L-MIR",
+  message: "Interested in Miracle, send me details #miracle",
+});
+assert.deepEqual(plain(miracleLead.record.Project_Name), ["Miracle"]);
+assert.match(miracleLead.record.Description, /Project: Miracle/);
+assert.doesNotMatch(miracleLead.record.Description, /Project: Singapore Miracle/);
+
 const visitLead = buildZohoLeadRecord(
   {
     name: "Riya Client",
@@ -103,6 +117,20 @@ assert.deepEqual(plain(bookingPayload.data[0].Project_Name), ["Maharaja"]);
 assert.equal(bookingPayload.data[0].Phone, "+919876543210");
 assert.equal(bookingPayload.data[0].Next_Course_of_Action, "Pllaning to Book Plot");
 assert.match(bookingPayload.data[0].Next_Course_of_Action_Remarks, /planning to book plot/i);
+
+const brokerPayload = buildZohoUpsertPayload({
+  name: "Broker Partner",
+  phone: "9691523828",
+  primary_project_name: "Brokers Form",
+  source: "meta_lead_form",
+  form_kind: "brokers",
+  form_id: "1545979390490154",
+  project_slug: "brokers-form",
+  lead_id: "L-BROKER",
+});
+assert.deepEqual(plain(brokerPayload.data[0].Project_Name), ["Brokers Form"]);
+assert.equal(brokerPayload.data[0].Phone, "+919691523828");
+assert.match(brokerPayload.data[0].Description, /Project: Brokers Form/);
 
 console.log("OK zoho-crm-field-mapping");
 console.log("  Zoho project names match client labels");
