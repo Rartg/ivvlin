@@ -145,12 +145,34 @@ def _patch_smart_action_site_visit_guard(workflow: dict[str, Any]) -> None:
     code = parameters.get("jsCode")
     if not isinstance(code, str):
         raise SystemExit("Smart Action Calculator: missing jsCode")
-    if SITE_VISIT_GUARD_MARKER in code or (
-        "const visitStage = String(item.json.stage || '').toLowerCase();" in code
-        and "site_visit_booked" in code
-        and "site_visit_completed" in code
-    ):
-        return
+    # Normalize earlier deployments where multiple patchers inserted the same guard
+    # under different markers, which causes `const visitStage` redeclaration.
+    code = code.replace(
+        "  const visitStage = String(item.json.stage || '').toLowerCase();\n"
+        "  if (visitStage === 'site_visit_booked' || visitStage === 'site_visit_completed') {\n"
+        "    item.json.action_needed = 'none';\n"
+        "    item.json.new_score = score;\n"
+        "    item.json.new_status = oldStatus || item.json.status;\n"
+        "    item.json.new_step = step;\n"
+        "    item.json.old_status = oldStatus;\n"
+        "    item.json.notify_owner = false;\n"
+        "    item.json.set_cold_locked = false;\n"
+        "    continue;\n"
+        "  }\n\n",
+        "",
+    )
+    import re
+
+    code = re.sub(
+        r"\n\s*// \[ivvlyn\][^\n]*visit engine owns booked/completed leads\n"
+        r"\s*const visitStage = String\(item\.json\.stage \|\| ''\)\.toLowerCase\(\);\n"
+        r"\s*if \(visitStage === 'site_visit_booked' \|\| visitStage === 'site_visit_completed'\) \{\n"
+        r"(?:\s*item\.json\.[^\n]+\n)+"
+        r"\s*continue;\n"
+        r"\s*\}\n+",
+        "\n",
+        code,
+    )
     needle = "  let actionNeeded = 'none';\n  let newStep = step;\n"
     guard = (
         "\n"

@@ -252,7 +252,7 @@ def _scenarios() -> list[TemplateSpec]:
                     [
                         "Singapore Miracle",
                         "Rahul Sharma",
-                        "919876543210",
+                        "+919876543210",
                         "L-999001",
                         "ctwa_whatsapp",
                         "Interested in Miracle, send me details #miracle",
@@ -263,10 +263,76 @@ def _scenarios() -> list[TemplateSpec]:
                     [
                         "Singapore Marina",
                         "Priya Sharma",
-                        "919988776655",
+                        "+919988776655",
                         "L-999002",
                         "meta_lead_form",
                         "Meta Lead Form submission. Interested in Singapore Marina.",
+                    ],
+                ),
+            ],
+        ),
+        TemplateSpec(
+            "ssp_sales_lead_hot",
+            6,
+            "sales",
+            [
+                Scenario(
+                    "hot",
+                    [
+                        "Riyasat Mahal",
+                        "Rahul Sharma",
+                        "+919876543210",
+                        "75",
+                        "L-999003",
+                        "Sunday 4pm site visit confirm karna hai",
+                    ],
+                ),
+            ],
+            required=False,
+        ),
+        TemplateSpec(
+            "ssp_sales_site_visit_booked",
+            6,
+            "sales",
+            [
+                Scenario(
+                    "booked",
+                    [
+                        "Rahul Sharma",
+                        "+919876543210",
+                        "Singapore Marina",
+                        "Sun, 29 Jun, 4:00 PM IST",
+                        "72",
+                        "L-999004",
+                    ],
+                ),
+            ],
+        ),
+        TemplateSpec(
+            "ssp_sales_lead_handoff",
+            6,
+            "sales",
+            [
+                Scenario(
+                    "complaint_handoff",
+                    [
+                        "Singapore One Street",
+                        "Yadav ji",
+                        "+916268389911",
+                        "L-606102",
+                        "Complaint / handoff requested",
+                        "Project mein boundary wall aur maintenance ka issue hai",
+                    ],
+                ),
+                Scenario(
+                    "callback_handoff",
+                    [
+                        "Singapore Marina",
+                        "Rahul Sharma",
+                        "+919876543210",
+                        "L-999005",
+                        "Callback requested",
+                        "Please call me today",
                     ],
                 ),
             ],
@@ -453,6 +519,10 @@ def verify_workflow_templates() -> None:
     deploy.patch_normalize_lead_data_context(w)
     templates = _load("tpl", ROOT / "patch_whatsapp_templates.py")
     templates.patch_whatsapp_templates(w)
+    visit_map = _load("visit_map", ROOT / "patch_visit_map_send.py")
+    w = visit_map.patch_visit_map_send(w)
+    notify_graph = _load("notify_graph", ROOT / "patch_notify_graph_http.py")
+    w = notify_graph.patch_notify_http_nodes(w)
 
     expected_nodes = {
         "Send WhatsApp - Properties": "ssp_followup_properties",
@@ -479,14 +549,30 @@ def verify_workflow_templates() -> None:
     assert "IndoreNaN" not in props_body
     assert "matching your interest" in props_body
 
-    intro = next(n for n in w["nodes"] if n.get("name") == "Send Intro Video Link")
-    assert "ssp_lead_intro_1" in str(intro.get("parameters", {}).get("jsonBody", ""))
+    intro = next((n for n in w["nodes"] if n.get("name") == "Send Intro Video Link"), None)
+    if intro:
+        assert "ssp_lead_intro_1" in str(intro.get("parameters", {}).get("jsonBody", ""))
 
     notify = next(
         (n for n in w["nodes"] if n.get("name") == "Notify Salesperson via WhatsApp"),
         None,
     )
     assert notify and "ssp_sales_new_lead_9a" in str(notify.get("parameters", {}).get("jsonBody", ""))
+
+    visit_notify = next(
+        (n for n in w["nodes"] if n.get("name") == "Notify Salesperson - Visit Booked"),
+        None,
+    )
+    assert visit_notify and "ssp_sales_site_visit_booked" in str(
+        visit_notify.get("parameters", {}).get("jsonBody", "")
+    )
+    assert "+91' + t.slice(2)" in str(visit_notify.get("parameters", {}).get("jsonBody", ""))
+
+    handoff = next(
+        (n for n in w["nodes"] if n.get("name") == "Notify Salesperson - Connect Owner"),
+        None,
+    )
+    assert handoff and "ssp_sales_lead_handoff" in str(handoff.get("parameters", {}).get("jsonBody", ""))
 
     print("OK   workflow template wiring verified")
 

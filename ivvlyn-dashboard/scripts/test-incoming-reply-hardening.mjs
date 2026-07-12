@@ -48,15 +48,24 @@ function evalExpression(expr, refs, currentJson = {}) {
   return vm.runInNewContext(expressionSource(expr), context, { timeout: 1000 });
 }
 
-function aiModeValue(currentJson) {
+function aiModeValue(currentJson, refs = {}) {
   const conditions = node("Check AI Mode").parameters.conditions.conditions;
-  return evalExpression(conditions[0].leftValue, {}, currentJson);
+  return evalExpression(conditions[0].leftValue, refs, currentJson);
 }
 
 assert.equal(aiModeValue({ mode: "ai" }), "ai", "plain object AI lead must route to Vaani");
 assert.equal(aiModeValue({ mode: "" }), "ai", "blank mode should default to AI");
 assert.equal(aiModeValue([{ mode: "ai" }]), "ai", "array-shaped lead remains supported");
 assert.equal(aiModeValue({ mode: "human" }), "human", "human mode must not auto-reply");
+assert.equal(
+  aiModeValue({ mode: "ai" }, { "Extract Phone Number": { skip_ai_reply: true } }),
+  "human",
+  "empty/non-text inbound events must not auto-reply",
+);
+
+const extractCode = String(node("Extract Phone Number").parameters.jsCode || "");
+assert.match(extractCode, /skip_ai_reply/);
+assert.match(extractCode, /empty_or_non_text_inbound/);
 
 const uuid = "11111111-2222-4333-8444-555555555555";
 const inboundBody = evalExpression(node("Log Inbound Message").parameters.jsonBody, {
@@ -95,4 +104,5 @@ assert.equal(node("Log Outbound Message").onError, "continueRegularOutput");
 console.log("OK incoming-reply-hardening");
 console.log("  Check AI Mode supports object and array lead shapes");
 console.log("  Human mode still bypasses Vaani auto-reply");
+console.log("  Empty/non-text inbound payloads bypass Vaani auto-reply");
 console.log("  Inbound/outbound message logs pick UUID from array Supabase responses");

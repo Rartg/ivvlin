@@ -438,7 +438,7 @@ def _patch_smart_action_skip_visit(w: dict) -> None:
         c = n.get("parameters", {}).get("jsCode") or ""
         # Normalize previously inserted blocks (older markers may differ across deploys).
         c = re.sub(
-            r"\s*// \[ivvlyn\][^\n]*visit engine owns booked/completed leads\n"
+            r"\s*// \[ivvlyn\][^\n]*(?:visit engine owns|visit manager owns) booked/completed leads\n"
             r"\s*const visitStage = String\(item\.json\.stage \|\| ''\)\.toLowerCase\(\);\n"
             r"\s*if \(visitStage === 'site_visit_booked' \|\| visitStage === 'site_visit_completed'\) \{\n"
             r"(?:\s*item\.json\.[^\n]+\n)+"

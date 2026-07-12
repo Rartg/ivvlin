@@ -156,6 +156,19 @@ function wantsSalespersonContact(inbound) {
   );
 }
 
+function wantsSalespersonIdentity(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s || wantsLocation(s)) return false;
+  const low = s.toLowerCase();
+  return (
+    (/\b(who|kaun|kon)\b/.test(low) ||
+      /\b(tell|batao|bataiye|batana|share|send)\b/.test(low) ||
+      /\b(name|naam)\b/.test(low)) &&
+    /\b(sales\s*person|salesperson|specialist|agent|executive|representative|advisor|sales)\b/.test(low) &&
+    /\b(name|naam|kaun|kon|who|details?)\b/.test(low)
+  );
+}
+
 function buildSalespersonContactReply(lead) {
   const who = toDisplayName(lead?.name) || "aap";
   const slug = inferProjectSlugFromHayFull(
@@ -169,16 +182,15 @@ function buildSalespersonContactReply(lead) {
     return `Hi ${who}! Specialist details jald share karti hoon — ek pal.`;
   }
   return (
-    `Bilkul ${who}! 😊\n\n` +
-    `${proj} ke liye hamare specialist *${name}* se baat kar sakte hain:\n` +
+    `${proj} ke salesperson/specialist *${name}* hain.\n` +
     `📞 ${phone}\n\n` +
-    `Call ya WhatsApp par connect ho jaiye!`
+    `Woh aapko site visit, availability aur unit options properly guide kar denge.`
   );
 }
 
 function enforceSalespersonContactRequest(text, lead) {
   const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
-  if (!wantsSalespersonContact(inbound)) return String(text || "").trim();
+  if (!wantsSalespersonContact(inbound) && !wantsSalespersonIdentity(inbound)) return String(text || "").trim();
   return buildSalespersonContactReply(lead);
 }
 
@@ -599,6 +611,82 @@ function wantsPricingInquiry(text) {
   );
 }
 
+function extractBudgetAmountText(text) {
+  const s = String(text || "").trim();
+  const m = s.match(/\b(\d+(?:\.\d+)?)\s*(lakh|lac|lacs|crore|cr)\b/i);
+  if (!m) return "";
+  const unit = /cr|crore/i.test(m[2]) ? "crore" : "lakh";
+  return `${m[1]} ${unit}`;
+}
+
+function wantsBudgetFitReply(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s) return false;
+  if (wantsPricingInquiry(s)) return false;
+  if (extractBudgetAmountText(s)) return true;
+  return /\bbudget\b/i.test(s) && /\d/.test(s);
+}
+
+function buildBudgetFitReply(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const budget = extractBudgetAmountText(inbound) || String(lead?.budget || "").trim() || "budget";
+  const slug =
+    inferCustomerRequestedProjectSlug(inbound, threadNorm, lead) ||
+    inferActiveProjectSlug("", threadNorm, lead);
+  const enriched = slug ? applyProjectAssetsToLead(lead, slug) : lead || {};
+  const project = String(enriched?.primary_project_name || slugToDisplay(slug) || "is project").trim();
+  return (
+    `${budget} budget noted. ${project} ke liye yeh workable range ho sakta hai; exact unit, floor aur availability ke hisaab se final option confirm hota hai.\n\n` +
+    "Ek baar site dekhna best rahega, in-person feel aur available units dono clear ho jayenge.\n" +
+    "Aap weekday ya weekend mein visit kar sakte ho?"
+  );
+}
+
+function extractSqftRequirement(text) {
+  const s = String(text || "").toLowerCase();
+  const unit =
+    /(?:sq\.?\s*ft|sqft|square\s*(?:feet|foot|fit|feat)|squire\s*(?:feet|foot|fit|feat)|s\.?\s*f\.?|s\.?\s*t\.?)/i;
+  const range = s.match(new RegExp("\\b(\\d{2,5})\\s*(?:-|–|—|to|se|/|\\.)\\s*(\\d{2,5})\\s*" + unit.source, "i"));
+  if (range) {
+    const a = parseInt(range[1], 10);
+    const b = parseInt(range[2], 10);
+    if (Number.isFinite(a) && Number.isFinite(b)) return { min: Math.min(a, b), max: Math.max(a, b) };
+  }
+  const single = s.match(new RegExp("\\b(\\d{2,5})\\s*" + unit.source, "i"));
+  if (single) {
+    const n = parseInt(single[1], 10);
+    if (Number.isFinite(n)) return { min: n, max: n };
+  }
+  return null;
+}
+
+function wantsSqftRequirementReply(inbound) {
+  const s = String(inbound || "").trim();
+  if (!s || wantsPricingInquiry(s)) return false;
+  const req = extractSqftRequirement(s);
+  if (!req) return false;
+  return /\b(requirement|retirement|chahiye|chaiye|dekh|looking|need|plot|shop|office|commercial|residential|ghar|mujhe|miko|mujko)\b/i.test(
+    s,
+  );
+}
+
+function buildSqftRequirementReply(lead) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const req = extractSqftRequirement(inbound);
+  const size = req
+    ? req.min === req.max
+      ? `${req.min} sq ft`
+      : `${req.min}-${req.max} sq ft`
+    : "yeh size";
+  const who = toDisplayName(lead?.name) || "aap";
+  return (
+    `${who} ji, ${size} requirement noted.\n\n` +
+    "Agar aap Riyasat Mahal plot ke liye pooch rahe ho, toh wahan standard plot size 1800 sq ft hai, isliye 500-600 sq ft fit nahi hoga.\n\n" +
+    "Smaller residential plot ke liye Oracle City mein 800/1000/1200 sq ft options dekh sakte hain. Commercial shop/office chahiye toh Singapore One Street better fit ho sakta hai.\n\n" +
+    "Aap residential plot dekh rahe ho ya commercial shop/office?"
+  );
+}
+
 function stripYouTubeUrls(text) {
   return String(text || "")
     .replace(/🎥\s*/g, "")
@@ -904,7 +992,6 @@ function threadContainsWrongBrochureForSlug(threadNorm, slug) {
 }
 
 function buildBrochureResendReply(lead, slug, opts) {
-  const alreadySent = opts && opts.alreadySent === true;
   const who = toDisplayName(lead?.name) || "aap";
   const resolvedSlug =
     slug ||
@@ -920,9 +1007,6 @@ function buildBrochureResendReply(lead, slug, opts) {
     (resolvedSlug && ASSET_BROCHURES[resolvedSlug]) ||
     String(enriched?.primary_brochure_url || "").trim();
   if (!brochure) return "";
-  if (alreadySent) {
-    return `Haan ${who}, ${proj} ka brochure maine pehle hi bhej diya tha — upar wale messages mein link hai. Aur kuch chahiye toh batayein!`;
-  }
   return `Yeh lo brochure, ${who}! 😊\n${brochure}\n\nIsme ${proj} ke saare details hain — layout, amenities, aur location info.\nKoi sawaal ho toh batayein!`;
 }
 
@@ -1136,6 +1220,46 @@ function makeReplyNonRepeating(text, lead, threadNorm) {
     return buildShortAcknowledgementReply(lead, threadNorm);
   }
   return t;
+}
+
+function shouldSuppressNearDuplicateInbound(lead, threadNorm) {
+  const inbound = parseInboundDisplay(lead?.message_body || lead?.message || "");
+  const key = normalizedRepeatKey(inbound);
+  if (!key || key.length < 4) return false;
+  const wantsSp =
+    wantsSalespersonContact(inbound) ||
+    wantsSalespersonIdentity(inbound);
+  const expectedSpName = String(lead?.primary_salesperson_name || "").trim();
+  const expectedSpTail = String(lead?.primary_salesperson_phone || "").replace(/\D/g, "").slice(-10);
+  const msgs = parseThreadMessages(threadNorm);
+  const customerIdx = [];
+  for (let i = 0; i < msgs.length; i++) {
+    if (/^Customer$/i.test(msgs[i].role)) customerIdx.push(i);
+  }
+  if (customerIdx.length < 2) return false;
+  const lastIdx = customerIdx[customerIdx.length - 1];
+  const lastKey = normalizedRepeatKey(msgs[lastIdx].body);
+  if (tokenSimilarity(key, lastKey) < 0.9 && !(key.includes(lastKey) || lastKey.includes(key))) return false;
+  for (let c = customerIdx.length - 2; c >= 0; c--) {
+    const prevIdx = customerIdx[c];
+    const prevKey = normalizedRepeatKey(msgs[prevIdx].body);
+    if (!prevKey || prevKey.length < 4) continue;
+    const same = tokenSimilarity(key, prevKey) >= 0.86 || key.includes(prevKey) || prevKey.includes(key);
+    if (!same) continue;
+    const assistantBetween = msgs.slice(prevIdx + 1, lastIdx).filter((m) => /^(Vaani|Team)$/i.test(m.role));
+    const answered = wantsSp
+      ? assistantBetween.some((m) => {
+          const body = String(m.body || "");
+          const digits = body.replace(/\D/g, "");
+          if (expectedSpName && new RegExp(expectedSpName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(body))
+            return true;
+          if (expectedSpTail && digits.includes(expectedSpTail)) return true;
+          return /\b(salesperson|sales\s*person|specialist|agent|executive)\b/i.test(body) && /\+91|\d{10}/.test(body);
+        })
+      : assistantBetween.length > 0;
+    if (answered) return true;
+  }
+  return false;
 }
 
 /** Same signals as Claude user message — CRM can lag; thread is authoritative in the same execution. */
@@ -1832,6 +1956,12 @@ function textPromisesLocationWithoutMap(text) {
   );
 }
 
+function textPromisesBrochureWithoutUrl(text) {
+  const t = String(text || "");
+  if (/drive\.google\.com\/file\/d\//i.test(t)) return false;
+  return /\b(brochure|pdf)\b/i.test(t) && /\b(ready|share|bhej|bhejti|bhejungi|kar\s+rahi|deti|dungi|link|details\s+isme)\b/i.test(t);
+}
+
 function recentCustomerAskedLocation(threadNorm, limit = 4) {
   const msgs = parseThreadMessages(threadNorm).filter((m) => /^Customer$/i.test(m.role));
   const recent = msgs.slice(Math.max(0, msgs.length - limit));
@@ -1840,7 +1970,7 @@ function recentCustomerAskedLocation(threadNorm, limit = 4) {
 
 function ensureMapLinkPresent(text, lead, threadNorm) {
   const inboundRaw = parseInboundDisplay(lead?.message_body || lead?.message || "");
-  if (wantsSalespersonContact(inboundRaw)) return String(text || "").trim();
+  if (wantsSalespersonContact(inboundRaw) || wantsSalespersonIdentity(inboundRaw)) return String(text || "").trim();
   const threadAskedLocation = recentCustomerAskedLocation(threadNorm);
   const needsMap = wantsLocation(inboundRaw) || threadAskedLocation || textPromisesLocationWithoutMap(text);
   if (!needsMap) return String(text || "").trim();
@@ -1878,7 +2008,7 @@ function ensureMapLinkPresent(text, lead, threadNorm) {
 function enforceProjectLocation(text, lead) {
   const inboundRaw = String(lead?.message_body || lead?.message || "");
   const inbound = parseInboundDisplay(inboundRaw);
-  if (wantsSalespersonContact(inbound)) return String(text || "").trim();
+  if (wantsSalespersonContact(inbound) || wantsSalespersonIdentity(inbound)) return String(text || "").trim();
   if (!wantsLocation(inboundRaw) && !wantsLocation(inbound)) return String(text || "").trim();
 
   const inboundSlug =
@@ -1978,6 +2108,30 @@ function numberProjectOptions(t) {
   });
 }
 
+function normalizeProjectOptionNumbering(text) {
+  let t = String(text || "");
+  const project =
+    "(Singapore (?:One Street|Marina|Miracle|Oracle City)|The Grand (?:Virasat|Riyasat)|King Estate Maharaja|Luxuria)";
+
+  // Repair malformed markdown produced from "1) *Project*" becoming "*1) *Project**".
+  t = t.replace(new RegExp(`\\*(\\d+)\\)\\s+\\*${project}\\*\\*`, "gi"), "$1) *$2*");
+
+  // Collapse repeated list prefixes: "1) 1) *Singapore Marina*" -> "1) *Singapore Marina*".
+  t = t.replace(new RegExp(`\\b(\\d+)\\)\\s+\\1\\)\\s+(\\*?${project}\\*?)`, "gi"), "$1) $2");
+
+  // Collapse repeated prefixes when the first marker was accidentally bolded:
+  // "*1) 1) *Singapore Marina**" -> "1) *Singapore Marina*".
+  t = t.replace(new RegExp(`\\*(\\d+)\\)\\s+\\1\\)\\s+\\*${project}\\*\\*`, "gi"), "$1) *$2*");
+
+  // Collapse repeated prefixes when markdown wraps the second prefix:
+  // "1) *1) Singapore Marina*" -> "1) *Singapore Marina*".
+  t = t.replace(new RegExp(`\\b(\\d+)\\)\\s+\\*\\1\\)\\s+${project}\\*`, "gi"), "$1) *$2*");
+
+  t = t.replace(new RegExp(`\\*(\\d+)\\)\\s+\\*${project}\\*\\*`, "gi"), "$1) *$2*");
+
+  return t.replace(/\*\*([^*]+)\*\*/g, "*$1*");
+}
+
 function structureWhatsAppProse(text) {
   let t = String(text || "").trim();
   if (!t) return t;
@@ -1995,6 +2149,7 @@ function structureWhatsAppProse(text) {
   t = t.replace(/\)\s+ya\s+(?=\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi, ")\n\n");
   t = t.replace(/\s+ya\s+(?=\*?(?:Singapore|The Grand|King Estate|Luxuria))/gi, "\n\n");
   t = numberProjectOptions(t);
+  t = normalizeProjectOptionNumbering(t);
   t = t.replace(/([.!)])\s+(Aap\s+[^?\n]{8,}\?)\s*$/i, "$1\n\n$2");
   t = t.replace(/([.!)])\s+(Kya\s+[^?\n]{8,}\?)\s*$/i, "$1\n\n$2");
   t = t.replace(/\s+—\s+(?=[A-Za-z\u0900-\u097F][^?\n]{3,}\?)\s*$/u, "\n\n");
@@ -2093,6 +2248,18 @@ function enforceProjectMedia(text, lead, threadNorm) {
     String(lead?.primary_brochure_url || "").trim();
   const video = videoForProjectSlug(mediaSlug, lead);
 
+  if (brochure && textPromisesBrochureWithoutUrl(t)) {
+    const enriched = mediaSlug ? applyProjectAssetsToLead(lead, mediaSlug) : lead;
+    const project = String(enriched?.primary_project_name || slugToDisplay(mediaSlug) || "project").trim();
+    t = t
+      .split("\n")
+      .filter((line) => !/\b(brochure|pdf)\b/i.test(line) || /drive\.google\.com\/file\/d\//i.test(line))
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    t += (t ? "\n\n" : "") + `Yeh lo ${project} ka brochure:\n${brochure}`;
+  }
+
   if (brochure && wantsBrochure) {
     if (threadContainsBrochureUrl(threadNormStr, brochure)) {
       return buildBrochureResendReply(
@@ -2185,6 +2352,13 @@ const activeProjectSlug = inferActiveProjectSlug(text, threadNorm, lead);
 text = stripMisalignedProjectMedia(text, lead, activeProjectSlug);
 lead = activeProjectSlug ? applyProjectAssetsToLead(lead, activeProjectSlug) : lead;
 text = stripBoilerplateReintro(text, lead, threadNorm, threadMsgCount);
+if (wantsBudgetFitReply(inboundEarly)) {
+  const budgetSlug = inferCustomerRequestedProjectSlug(inboundEarly, threadNorm, lead) || inferActiveProjectSlug(text, threadNorm, lead);
+  lead = budgetSlug ? applyProjectAssetsToLead(lead, budgetSlug) : lead;
+  text = buildBudgetFitReply(lead, threadNorm);
+} else if (wantsSqftRequirementReply(inboundEarly)) {
+  text = buildSqftRequirementReply(lead);
+}
 const suppressMetaEcho = isMetaBrokerLead(lead) || shouldSuppressMetaFormEchoAfterWelcome(lead, threadNorm, threadMsgCount);
 if (suppressMetaEcho) {
   text = "";
@@ -2251,7 +2425,8 @@ if (!suppressMetaEcho && !String(text || "").trim() && shouldSuppressOutboundRep
 text = makeReplyNonRepeating(text, lead, threadNorm);
 text = stripLeakedReplacementPlaceholders(text);
 const suppressNewBroker = shouldSuppressNewBrokerLead(lead, threadNorm);
-const suppressSend = suppressMetaEcho || suppressNewBroker || !String(text || "").trim();
+const suppressDuplicateInbound = shouldSuppressNearDuplicateInbound(lead, threadNorm);
+const suppressSend = suppressMetaEcho || suppressNewBroker || suppressDuplicateInbound || !String(text || "").trim();
 if (suppressSend) {
   text = "";
 }

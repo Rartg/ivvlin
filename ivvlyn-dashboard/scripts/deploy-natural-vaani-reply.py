@@ -624,6 +624,86 @@ def patch_connections(w: dict) -> None:
     con["Skip Brochure"] = {"main": [[{"node": noop, "type": "main", "index": 0}]]}
 
 
+def patch_duplicate_code_declarations_final(w: dict) -> None:
+    """Final pass for idempotency after multiple patch modules touch the same Code nodes."""
+    for n in w.get("nodes", []):
+        p = n.setdefault("parameters", {})
+        code = p.get("jsCode")
+        if not isinstance(code, str):
+            continue
+        if n.get("name") == "Rule-Based Scoring Engine":
+            inbound_re = re.compile(
+                r"\n?\s*const __inboundMsg = String\(lead\.message_body \|\| lead\.text \|\| ''\)\.trim\(\);\n"
+                r"(?:\s*const __syntheticFirstTouchNoReply = __inboundMsg && !lead\.last_reply_at && !lead\.last_customer_message_at && \(\n"
+                r"\s*/\^meta lead form submission\\b/i\.test\(__inboundMsg\) \|\|\n"
+                r"\s*/\^interested in \.\{2,80\}\(,\\s\*\)\?send me details\\b/i\.test\(__inboundMsg\) \|\|\n"
+                r"\s*/\^interested in \.\{2,80\}#\[a-z0-9 _-\]\+\$/i\.test\(__inboundMsg\)\n"
+                r"\s*\);\n"
+                r"\s*if \(__syntheticFirstTouchNoReply\) \{\n"
+                r"\s*signals\.positive_engagement = false;\n"
+                r"\s*signals\.brochure_requested = false;\n"
+                r"\s*signals\.price_asked = false;\n"
+                r"\s*signals\.location_asked = false;\n"
+                r"\s*signals\.callback_requested = false;\n"
+                r"\s*signals\.site_visit_requested = false;\n"
+                r"\s*signals\.weak_reply = true;\n"
+                r"\s*\}\n"
+                r"\s*if \(__inboundMsg && !__syntheticFirstTouchNoReply && !\(signals\.remove_requested \|\| signals\.spam_or_abuse \|\| lead\.intent === 'remove_request'\)\) \{\n"
+                r"\s*dnd = false;\n"
+                r"\s*\}\n"
+                r"|\s*if \(__inboundMsg && !\(signals\.remove_requested \|\| signals\.spam_or_abuse \|\| lead\.intent === 'remove_request'\)\) \{\n"
+                r"\s*dnd = false;\n"
+                r"\s*\}\n)"
+            )
+            code = inbound_re.sub("\n", code)
+            canonical = (
+                "  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n"
+                "  const __syntheticFirstTouchNoReply = __inboundMsg && !lead.last_reply_at && !lead.last_customer_message_at && (\n"
+                "    /^meta lead form submission\\b/i.test(__inboundMsg) ||\n"
+                "    /^interested in .{2,80}(,\\s*)?send me details\\b/i.test(__inboundMsg) ||\n"
+                "    /^interested in .{2,80}#[a-z0-9 _-]+$/i.test(__inboundMsg)\n"
+                "  );\n"
+                "  if (__syntheticFirstTouchNoReply) {\n"
+                "    signals.positive_engagement = false;\n"
+                "    signals.brochure_requested = false;\n"
+                "    signals.price_asked = false;\n"
+                "    signals.location_asked = false;\n"
+                "    signals.callback_requested = false;\n"
+                "    signals.site_visit_requested = false;\n"
+                "    signals.weak_reply = true;\n"
+                "  }\n"
+                "  if (__inboundMsg && !__syntheticFirstTouchNoReply && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
+                "    dnd = false;\n"
+                "  }\n"
+            )
+            needle = "  let dnd = lead.dnd || false;\n"
+            if needle in code:
+                code = code.replace(needle, needle + canonical, 1)
+            p["jsCode"] = code
+            continue
+        if n.get("name") != "Smart Action Calculator":
+            continue
+        guard_re = re.compile(
+            r"\n\s*// \[ivvlyn\][^\n]*(?:visit engine owns|visit manager owns) booked/completed leads\n"
+            r"\s*const visitStage = String\(item\.json\.stage \|\| ''\)\.toLowerCase\(\);\n"
+            r"\s*if \(visitStage === 'site_visit_booked' \|\| visitStage === 'site_visit_completed'\) \{\n"
+            r"(?:\s*item\.json\.[^\n]+\n)+"
+            r"\s*continue;\n"
+            r"\s*\}\n+"
+        )
+        guards = guard_re.findall(code)
+        if len(guards) <= 1:
+            continue
+        code = guard_re.sub("\n", code)
+        needle = "  let actionNeeded = 'none';\n  let newStep = step;\n"
+        guard = guards[0]
+        if needle in code:
+            code = code.replace(needle, needle + guard, 1)
+        else:
+            code = guard + code
+        p["jsCode"] = code
+
+
 def patch_send_brochure_node(w: dict) -> None:
     """
     Improve Drive link normalization and make tenant auth fallback robust for brochure sends.
@@ -1769,6 +1849,16 @@ def _patch_run_engines_webhook(w: dict) -> dict:
     return mod.patch_run_engines_webhook(w)
 
 
+def _patch_incoming_reply_hardening(w: dict) -> dict:
+    path = ROOT / "scripts" / "patch_incoming_reply_hardening.py"
+    spec = importlib.util.spec_from_file_location("patch_incoming_reply_hardening", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load patch_incoming_reply_hardening.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch_incoming_reply_hardening(w)
+
+
 def main() -> None:
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/wf-live.json")
     w = json.loads(path.read_text(encoding="utf-8"))
@@ -1836,6 +1926,8 @@ def main() -> None:
         wiring_spec.loader.exec_module(wiring_mod)
         w = wiring_mod.patch_workflow_wiring_fixes(w)
     w = _patch_run_engines_webhook(w)
+    w = _patch_incoming_reply_hardening(w)
+    patch_duplicate_code_declarations_final(w)
     slim = strip_for_put(w)
     sys.stdout.write(json.dumps(slim))
 

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-MARKER = "[ivvlyn] incoming reply hardening v1"
+MARKER = "[ivvlyn] incoming reply hardening v2 empty-inbound-guard"
 
 
 def _node_by_name(workflow: dict[str, Any], name: str) -> dict[str, Any] | None:
@@ -32,6 +32,8 @@ def _patch_check_ai_mode(workflow: dict[str, Any]) -> None:
         "={{ (() => { "
         f"/* {MARKER} */ "
         "const row = Array.isArray($json) ? ($json[0] || {}) : ($json || {}); "
+        "let ext = {}; try { ext = $('Extract Phone Number').first().json || {}; } catch (e) {} "
+        "if (ext.skip_ai_reply === true || String(ext.skip_ai_reply).toLowerCase() === 'true') return 'human'; "
         "return String(row.mode || 'ai').toLowerCase(); "
         "})() }}"
     )
@@ -43,6 +45,119 @@ def _patch_check_ai_mode(workflow: dict[str, Any]) -> None:
     conditions[1]["rightValue"] = ""
     conditions[1]["operator"] = {"type": "string", "operation": "equals"}
     params.setdefault("conditions", {})["combinator"] = "or"
+
+
+def _patch_extract_phone_number(workflow: dict[str, Any]) -> None:
+    node = _node_by_name(workflow, "Extract Phone Number")
+    if not node:
+        raise SystemExit("Extract Phone Number node not found")
+
+    node.setdefault("parameters", {})["jsCode"] = f"""const staticData = $getWorkflowStaticData('global');
+staticData._waDedupe = staticData._waDedupe || {{}};
+const NOW = Date.now();
+for (const k of Object.keys(staticData._waDedupe)) {{
+  if (NOW - staticData._waDedupe[k] > 300000) delete staticData._waDedupe[k];
+}}
+
+function extractMid(rec) {{
+  if (!rec || typeof rec !== 'object') return '';
+  const b = rec.body !== undefined ? rec.body : rec;
+  if (b.whatsapp_message_id) return String(b.whatsapp_message_id).trim();
+  if (b.message_id) return String(b.message_id).trim();
+  try {{
+    const entry = b.entry?.[0];
+    const ch = entry?.changes?.[0];
+    const m = ch?.value?.messages?.[0];
+    if (m?.id) return String(m.id).trim();
+  }} catch (e) {{}}
+  return '';
+}}
+
+function payloadMessage(rec) {{
+  if (!rec || typeof rec !== 'object') return null;
+  const b = rec.body !== undefined ? rec.body : rec;
+  try {{
+    const m = b.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+    if (m) return m;
+  }} catch (e) {{}}
+  return null;
+}}
+
+function extractText(rec) {{
+  const b = rec.body !== undefined ? rec.body : rec;
+  const m = payloadMessage(rec);
+  if (m) {{
+    const type = String(m.type || '').toLowerCase();
+    if (type === 'text') return m.text?.body || '';
+    if (type === 'button') return m.button?.text || m.button?.payload || '';
+    if (type === 'interactive') {{
+      return m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+    }}
+    return '';
+  }}
+  return b.message ?? b.text ?? b.message_body ?? b.Body ?? itemTextFallback(b);
+}}
+
+function itemTextFallback(b) {{
+  if (!b || typeof b !== 'object') return '';
+  return typeof b.body === 'string' ? b.body : '';
+}}
+
+function cleanInboundText(v) {{
+  let s = String(v == null ? '' : v).trim();
+  if (/^(none|null|undefined)$/i.test(s)) s = '';
+  return s;
+}}
+
+const items = $input.all();
+if (items.length) {{
+  const mid = extractMid(items[0].json) || extractMid(items[0].json.body);
+  if (mid) {{
+    staticData._waDedupe[mid] = NOW;
+  }}
+}}
+
+const results = [];
+for (const item of items) {{
+  const b = item.json.body || item.json;
+  let phone = b.mobile || b.from || b.From || b.senderId || b.SenderId
+    || b.phone || item.json.phone || item.json.senderId || '';
+  let msg = cleanInboundText(extractText(item.json));
+  if (!msg) msg = cleanInboundText(item.json.text || item.json.message_body || '');
+  const channel = b.channel
+    || item.json.channel || 'whatsapp';
+  const instaPsid = b.instagram_psid
+    || item.json.instagram_psid || '';
+  const fbPsid = b.facebook_psid
+    || item.json.facebook_psid || '';
+  const commentId = b.extra?.comment_id
+    || item.json.comment_id || '';
+  const clientId = b.client_id
+    || item.json.client_id || '';
+  const messageId = (b.whatsapp_message_id || b.message_id || item.json.whatsapp_message_id || item.json.message_id || extractMid(item.json) || '').toString().trim();
+  phone = String(phone).replace(/^whatsapp:/i, '')
+    .replace(/[\\s\\-\\(\\)\\[\\]]/g, '');
+  let digits = String(phone).replace(/\\D/g, '');
+  if (digits.length === 10 && /^[6-9]/.test(digits)) digits = '91' + digits;
+  const waTo = digits;
+  const clean_phone = digits.length ? ('+' + digits) : phone;
+  const skipAiReply = !msg;
+  results.push({{ json: {{
+    clean_phone: clean_phone,
+    phone: waTo,
+    message_body: msg,
+    message_id: messageId,
+    channel,
+    instagram_psid: instaPsid,
+    facebook_psid: fbPsid,
+    comment_id: commentId,
+    client_id: clientId,
+    skip_ai_reply: skipAiReply,
+    skip_reason: skipAiReply ? 'empty_or_non_text_inbound' : ''
+  }} }});
+}}
+return results;
+"""
 
 
 def _patch_log_inbound_message(workflow: dict[str, Any]) -> None:
@@ -126,6 +241,7 @@ def _patch_log_outbound_message(workflow: dict[str, Any]) -> None:
 
 
 def patch_incoming_reply_hardening(workflow: dict[str, Any]) -> dict[str, Any]:
+    _patch_extract_phone_number(workflow)
     _patch_check_ai_mode(workflow)
     _patch_log_inbound_message(workflow)
     _patch_log_outbound_message(workflow)

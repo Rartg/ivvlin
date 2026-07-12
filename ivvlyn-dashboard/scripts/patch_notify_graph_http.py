@@ -209,6 +209,11 @@ WELCOME_NOTIFY_JSON_BODY = (
     "  if (t.length === 10) t = '91' + t; "
     "  return t; "
     "} "
+    "function dispPhone(d) { "
+    "  var t = fmtPhone(d); "
+    "  if (t.length === 12 && t.startsWith('91')) return '+91' + t.slice(2); "
+    "  return t ? '+' + t : ''; "
+    "} "
     "var bm = $('Budget Matcher').first().json || {}; "
     "var lead = $('Normalize Lead Data').first().json || {}; "
     "var to = fmtPhone(bm.primary_salesperson_phone || bm.salesperson_phone || ''); "
@@ -227,7 +232,7 @@ WELCOME_NOTIFY_JSON_BODY = (
     "var tplName = String($env.SSP_WA_TPL_SALES_NEW_LEAD || 'ssp_sales_new_lead_9a').trim(); "
     "var tplLang = String($env.INTERAKT_TEMPLATE_LANG || $env.SSP_WA_TEMPLATE_LANG || 'en').trim(); "
     "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "
-    "var leadPhone = fmtPhone(lead.phone || ''); "
+    "var leadPhone = dispPhone(lead.phone || ''); "
     "var bodyVals = [proj, String(lead.name || 'Unknown'), leadPhone, leadId, src, msgSnippet].map(tplSanitize); "
     "if (useInterakt) { "
     "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
@@ -257,6 +262,54 @@ WELCOME_NOTIFY_JSON_BODY = (
     "var inner = {}; inner.body = String(body).substring(0, 4096); "
     "var o2 = {}; o2.messaging_product = 'whatsapp'; o2.to = to; o2.type = 'text'; o2.text = inner; "
     "return o2; "
+    "})() }}"
+)
+
+HANDOFF_NOTIFY_JSON_BODY = (
+    "={{ (function(){ "
+    f"var useInterakt = {USE_INTERAKT_JS}; "
+    "function fmtPhone(d) { "
+    "  var t = String(d || '').replace(/\\D/g, ''); "
+    "  if (t.length === 10) t = '91' + t; "
+    "  return t; "
+    "} "
+    "function dispPhone(d) { "
+    "  var t = fmtPhone(d); "
+    "  if (t.length === 12 && t.startsWith('91')) return '+91' + t.slice(2); "
+    "  return t ? '+' + t : ''; "
+    "} "
+    "function firstJson(name) { try { var j = $(name).first().json || {}; return Array.isArray(j) ? (j[0] || {}) : (j || {}); } catch (e) { return {}; } } "
+    "function tplSanitize(v){return String(v==null?'':v).replace(/[\\t\\r\\n]+/g,' ').replace(/ {3,}/g,'  ').trim().substring(0,1024);} "
+    "var lead = {}; try { lead = $('Route By Intent').item.json || {}; } catch (e) { lead = firstJson('Route By Intent'); } "
+    "var enrich = firstJson('Enrich Reply Salesperson'); "
+    "var client = firstJson('Fetch Client Config 1'); "
+    "var to = fmtPhone(lead.primary_salesperson_phone || enrich.primary_salesperson_phone || lead.salesperson_phone || lead.assigned_phone || client.salesperson_phone || ''); "
+    "if (!to) throw new Error('handoff_notify_missing_sales_phone'); "
+    "var project = String(lead.primary_project_name || lead.property_interest || lead.project_name || 'Project').trim(); "
+    "var leadName = String(lead.name || 'Unknown').trim(); "
+    "var leadPhone = dispPhone(lead.phone || ''); "
+    "var leadId = String(lead.lead_id || lead.id || '').trim(); "
+    "var intent = String(lead.intent || lead.suggested_action || '').replace(/_/g, ' ').trim(); "
+    "var reason = intent ? ('Handoff requested: ' + intent) : 'Handoff requested by Vaani'; "
+    "var msgSnippet = String(lead.message_body || lead.message || '').substring(0, 300); "
+    "var tplName = String($env.SSP_WA_TPL_SALES_HANDOFF || 'ssp_sales_lead_handoff').trim(); "
+    "var tplLang = String($env.INTERAKT_TEMPLATE_LANG || $env.SSP_WA_TEMPLATE_LANG || 'en').trim(); "
+    "var bodyVals = [project, leadName, leadPhone, leadId, reason, msgSnippet || 'See lead thread'].map(tplSanitize); "
+    "if (useInterakt) { "
+    "  var cc = String($env.INTERAKT_COUNTRY_CODE || '+91').trim(); "
+    "  var ccNorm = cc.startsWith('+') ? cc : '+' + cc.replace(/\\D/g, ''); "
+    "  var ccDigits = ccNorm.replace(/\\D/g, ''); "
+    "  var local = to; "
+    "  if (local.startsWith(ccDigits) && local.length > 10) local = local.slice(ccDigits.length); "
+    "  if (!tplName) throw new Error('wa_sales_handoff_template_missing'); "
+    "  return { countryCode: ccNorm, phoneNumber: local, type: 'Template', "
+    "    template: { name: tplName, languageCode: tplLang, bodyValues: bodyVals } }; "
+    "} "
+    "var params = bodyVals.map(function(p){ return { type: 'text', text: String(p || '').substring(0, 1024) }; }); "
+    "var langObj = {}; langObj.code = tplLang; "
+    "var tpl = {}; tpl.name = tplName; tpl.language = langObj; tpl.components = [{ type: 'body', parameters: params }]; "
+    "var o = {}; o.messaging_product = 'whatsapp'; o.to = to; o.type = 'template'; o.template = tpl; "
+    "return o; "
     "})() }}"
 )
 
@@ -339,6 +392,8 @@ def patch_notify_http_nodes(w: dict) -> dict:
         jb = p.get("jsonBody")
         if clean_name == "Notify Salesperson via WhatsApp":
             p["jsonBody"] = WELCOME_NOTIFY_JSON_BODY
+        elif clean_name == "Notify Salesperson - Connect Owner":
+            p["jsonBody"] = HANDOFF_NOTIFY_JSON_BODY
         elif clean_name in NOTIFY_BODY_INNER:
             if _notify_needs_repair(jb) or jb != _wrap(NOTIFY_BODY_INNER[clean_name]):
                 p["jsonBody"] = _wrap(NOTIFY_BODY_INNER[clean_name])

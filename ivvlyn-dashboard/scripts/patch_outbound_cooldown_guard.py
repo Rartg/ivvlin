@@ -321,8 +321,25 @@ def patch_rbse_clear_dnd_on_inbound(w: dict) -> None:
             continue
         code = n.get("parameters", {}).get("jsCode", "")
         already_marker = RBSE_DND_MARKER in code
+        legacy_simple = (
+            "  let dnd = lead.dnd || false;\n"
+            "  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n"
+            "  if (__inboundMsg && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
+            "    dnd = false;\n"
+            "  }\n"
+        )
         if RBSE_DND_OLD in code:
             code = code.replace(RBSE_DND_OLD, RBSE_DND_NEW, 1)
+            code = code.replace(
+                "  const __inboundMsg = String(lead.message_body || lead.text || '').trim();\n"
+                "  if (__inboundMsg && !(signals.remove_requested || signals.spam_or_abuse || lead.intent === 'remove_request')) {\n"
+                "    dnd = false;\n"
+                "  }\n",
+                "",
+                1,
+            )
+        elif legacy_simple in code:
+            code = code.replace(legacy_simple, RBSE_DND_NEW, 1)
         elif "__syntheticFirstTouchNoReply" not in code:
             code = re.sub(
                 r"let dnd = lead\.dnd \|\| false;",

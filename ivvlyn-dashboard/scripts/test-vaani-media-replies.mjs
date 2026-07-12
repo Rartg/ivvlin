@@ -298,7 +298,7 @@ test("buildBrochureResendReply uses clean Riyasat link on own line", () => {
   assert.ok(!out.includes("viewIsme"));
 });
 
-test("repeat brochure ask does not resend same PDF link", () => {
+test("repeat explicit brochure ask resends same PDF link", () => {
   const lead = applyProjectAssetsToLead(
     {
       name: "Amit",
@@ -309,8 +309,8 @@ test("repeat brochure ask does not resend same PDF link", () => {
   );
   const thread = `Vaani: Yeh lo brochure\n${ONE_STREET_BROCHURE}`;
   const out = enforceProjectMedia("Bilkul, main brochure share kar rahi hoon.", lead, thread);
-  assert.ok(!out.includes(ONE_STREET_BROCHURE), `should not resend brochure:\n${out}`);
-  assert.match(out, /pehle hi bhej diya tha/i);
+  assert.ok(out.includes(ONE_STREET_BROCHURE), `should resend brochure:\n${out}`);
+  assert.doesNotMatch(out, /pehle hi bhej diya tha|upar wale messages/i);
 });
 
 test("brochure ask uses One Street from thread, not Miracle CRM default", () => {
@@ -348,6 +348,22 @@ test("explicit brochure ask appends brochure when draft forgot link", () => {
   assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
 });
 
+test("first-touch Miracle interest replaces brochure promise with catalog brochure", () => {
+  const lead = {
+    name: "Harshit Divekar",
+    primary_project_name: "Miracle",
+    property_interest: "Miracle",
+    primary_brochure_url: "",
+    message_body: "Hii interested in miracle",
+  };
+  const draft =
+    "Hi Harshit!\n\nSingapore Miracle hamare flagship mixed-use project hai Navlakha mein.\n\nBrochure abhi aapke liye ready kar rahi hoon — do sec mein share kar dungi.\n\nAap residential flat dekh rahe hain ya commercial space interested hain?";
+  const out = enforceProjectMedia(draft, lead, "");
+  assert.ok(out.includes(MIRACLE_BROCHURE), `Miracle brochure URL missing:\n${out}`);
+  assert.doesNotMatch(out, /ready kar rahi|do sec|share kar dungi/i);
+  assert.match(out, /Yeh lo Singapore Miracle ka brochure/i);
+});
+
 test("prior price ask does not override latest brochure request", () => {
   const lead = applyProjectAssetsToLead(
     {
@@ -371,6 +387,20 @@ test("prior price ask does not override latest brochure request", () => {
   );
   assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
   assert.doesNotMatch(out, /exact rates hum WhatsApp par share nahi/i);
+});
+
+test("repeat explicit brochure ask still resends brochure link", () => {
+  const lead = applyProjectAssetsToLead(
+    {
+      name: "Meghna",
+      primary_project_name: "Riyasat Mahal",
+      message_body: "Send brochure",
+    },
+    "the-grand-riyasat",
+  );
+  const out = buildBrochureResendReply(lead, "the-grand-riyasat", { alreadySent: true });
+  assert.ok(out.includes(RIYASAT_BROCHURE), `brochure URL missing:\n${out}`);
+  assert.doesNotMatch(out, /pehle hi bhej diya|upar wale messages/i);
 });
 
 test("threadContainsBrochureUrl detects prior send", () => {
