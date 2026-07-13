@@ -14,22 +14,30 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500&display=swap"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="shared.css" />
     <style>
       :root {
         --nav-bar-height: 112px;
         --logo-header-h: clamp(62px, 11.5vw, 88px);
         --logo-footer-h: clamp(50px, 8.5vw, 72px);
         --bg: #fafaf8;
-        --black: #0a0a0a;
-        --gray-1: #444444;
-        --gray-2: #888888;
-        --gray-3: #bbbbbb;
-        --gray-4: #e8e8e8;
-        --green: #16a34a;
-        --black-cta: #0a0a0a;
-        --section-pad-y: clamp(56px, 7vw, 88px);
-        --block-gap-y: clamp(36px, 5vw, 56px);
-        --label-size: clamp(16px, 2.1vw, 22px);
+        --black: #0d0d0f;
+        --gray-1: #3a3a3c;
+        --gray-2: #71717a;
+        --gray-3: #d4d4d8;
+        --gray-4: #f4f4f5;
+        --green: #059669;
+        --black-cta: #0d0d0f;
+        --section-pad-y: clamp(64px, 8vw, 96px);
+        --block-gap-y: clamp(40px, 6vw, 64px);
+        --label-size: clamp(15px, 2.0vw, 20px);
+        
+        --primary-gradient: linear-gradient(135deg, #18181b 0%, #4f46e5 50%, #7c3aed 100%);
+        --text-gradient: linear-gradient(135deg, #09090b 20%, #4338ca 60%, #7c3aed 100%);
+        --emerald-gradient: linear-gradient(135deg, #059669 0%, #10b981 100%);
+        --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.04);
+        --shadow-md: 0 8px 30px rgba(0, 0, 0, 0.06);
+        --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.08);
       }
 
       html {
@@ -503,6 +511,17 @@
         animation-delay: calc(0.3s + var(--w, 0) * 0.06s);
       }
 
+      .hero-word[style*="--w: 4"],
+      .hero-word[style*="--w: 5"],
+      .hero-word[style*="--w: 6"],
+      .hero-word[style*="--w: 7"] {
+        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #06b6d4 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        font-weight: 400;
+      }
+
       @keyframes wordIn {
         to {
           opacity: 1;
@@ -926,29 +945,47 @@
       .features-grid {
         margin-top: var(--block-gap-y);
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
         gap: 32px;
       }
 
+      .feature {
+        padding: 40px 32px;
+        background: var(--glass-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: 20px;
+        box-shadow: var(--shadow-sm);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.4s ease;
+      }
+
+      .feature:hover {
+        transform: translateY(-6px);
+        box-shadow: var(--shadow-md);
+        border-color: rgba(79, 70, 229, 0.3);
+      }
+
       .feature-icon {
-        width: 24px;
-        height: 24px;
+        width: 32px;
+        height: 32px;
+        stroke: var(--accent-indigo);
       }
 
       .feature-title {
         margin: 22px 0 0;
-        font-size: 19px;
-        font-weight: 400;
+        font-size: 20px;
+        font-weight: 500;
         letter-spacing: -0.02em;
         color: var(--black);
         line-height: 1.35;
       }
 
       .feature-desc {
-        margin: 10px 0 0;
+        margin: 12px 0 0;
         font-size: 15px;
         font-weight: 300;
-        color: #666666;
+        color: var(--gray-2);
         line-height: 1.8;
       }
 
@@ -984,49 +1021,55 @@
       .vaani-grid {
         margin-top: var(--block-gap-y);
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 1px;
-        background: #e8e8e8;
+        grid-template-columns: repeat(auto-fit, minmax(285px, 1fr));
+        gap: 24px;
+        background: transparent;
       }
 
       .vaani-cell {
         margin: 0;
-        padding: 40px 36px;
-        background: var(--bg);
-        border: none;
-        border-radius: 0;
+        padding: 40px 32px;
+        background: var(--glass-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: 20px;
+        box-shadow: var(--shadow-sm);
         cursor: pointer;
         text-align: left;
         font: inherit;
         color: inherit;
-        transition: background 0.25s ease;
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.4s ease;
       }
 
       .vaani-cell:hover,
       .vaani-cell:focus-visible {
-        background: #ffffff;
+        background: var(--glass-bg);
+        transform: translateY(-6px);
+        box-shadow: var(--shadow-md);
+        border-color: rgba(79, 70, 229, 0.3);
         outline: none;
       }
 
       .vaani-cell-num {
         display: block;
         margin-bottom: 20px;
-        font-size: 11px;
-        font-weight: 400;
+        font-size: 12px;
+        font-weight: 600;
         letter-spacing: 2px;
-        color: #bbbbbb;
+        color: var(--accent-violet);
         transition: color 0.25s ease;
       }
 
       .vaani-cell:hover .vaani-cell-num,
       .vaani-cell:focus-visible .vaani-cell-num {
-        color: var(--black);
+        color: var(--accent-cyan);
       }
 
       .vaani-cell-title {
-        margin: 0 0 10px;
-        font-size: 16px;
-        font-weight: 400;
+        margin: 0 0 12px;
+        font-size: 18px;
+        font-weight: 500;
         color: var(--black);
         border-bottom: 1px solid transparent;
         transition: border-color 0.25s ease;
@@ -1036,26 +1079,28 @@
 
       .vaani-cell:hover .vaani-cell-title,
       .vaani-cell:focus-visible .vaani-cell-title {
-        border-bottom-color: #e8e8e8;
+        border-bottom-color: rgba(79, 70, 229, 0.2);
       }
 
       .vaani-cell-desc {
         margin: 0;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 300;
-        color: #777777;
+        color: var(--gray-2);
         line-height: 1.7;
       }
 
       .vaani-cta-bar {
-        margin-top: 0;
+        margin-top: 32px;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: 24px;
         padding: 36px 48px;
-        background: var(--black);
+        background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+        border-radius: 20px;
+        box-shadow: var(--shadow-md);
       }
 
       .vaani-cta-copy {
@@ -1634,8 +1679,8 @@
         <div class="features-grid">
           <div class="feature fade-up">
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <circle cx="15" cy="12" r="6" stroke="#0A0A0A" stroke-width="1.2" fill="none" />
-              <path d="M3 12h9M10 9l3 3-3 3" stroke="#0A0A0A" stroke-width="1.2" fill="none" />
+              <circle cx="15" cy="12" r="6" stroke="currentColor" stroke-width="1.2" fill="none" />
+              <path d="M3 12h9M10 9l3 3-3 3" stroke="currentColor" stroke-width="1.2" fill="none" />
             </svg>
             <h3 class="feature-title">Captures every lead, instantly</h3>
             <p class="feature-desc">
@@ -1647,7 +1692,7 @@
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <path
                 d="M4 6h10v8H8l-4 4V6zM11 10h10v8h-6l-3 3v-11z"
-                stroke="#0A0A0A"
+                stroke="currentColor"
                 stroke-width="1.2"
                 fill="none"
               />
@@ -1660,9 +1705,9 @@
           </div>
           <div class="feature fade-up" style="transition-delay: 0.3s">
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <rect x="4" y="5" width="16" height="15" rx="2" stroke="#0A0A0A" stroke-width="1.2" fill="none" />
-              <path d="M4 9h16" stroke="#0A0A0A" stroke-width="1.2" />
-              <path d="M9 14l2 2 4-5" stroke="#0A0A0A" stroke-width="1.2" fill="none" />
+              <rect x="4" y="5" width="16" height="15" rx="2" stroke="currentColor" stroke-width="1.2" fill="none" />
+              <path d="M4 9h16" stroke="currentColor" stroke-width="1.2" />
+              <path d="M9 14l2 2 4-5" stroke="currentColor" stroke-width="1.2" fill="none" />
             </svg>
             <h3 class="feature-title">Books, reminds, and never forgets</h3>
             <p class="feature-desc">
