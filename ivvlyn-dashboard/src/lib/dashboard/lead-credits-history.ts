@@ -125,6 +125,32 @@ function leadIsHot(status: string | null, score: number | null): boolean {
   return typeof score === "number" && score >= 70;
 }
 
+const CREDIT_LEAD_SELECT =
+  "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, primary_project_name, property_interest, primary_source, sources";
+
+async function fetchAllCreditLeadRows(
+  db: SupabaseClient,
+  clientId: string,
+  subscriptionStartIso: string,
+) {
+  const pageSize = 1000;
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await db
+      .from("leads")
+      .select(CREDIT_LEAD_SELECT)
+      .eq("client_id", clientId)
+      .gte("created_at", subscriptionStartIso)
+      .order("created_at", { ascending: false })
+      .order("lead_id", { ascending: false })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = (data ?? []) as Record<string, unknown>[];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
 export async function fetchLeadCreditsReport(
   supabase: SupabaseClient,
   clientId: string,
@@ -150,16 +176,8 @@ export async function fetchLeadCreditsReport(
   const monthlyLimit = resolveLeadCreditLimit(client?.lead_credit_limit);
   const planName = "Premium Plan";
 
-  const [{ data: leadRows }, { data: visitRows }] = await Promise.all([
-    db
-      .from("leads")
-      .select(
-        "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, primary_project_name, property_interest, primary_source, sources",
-      )
-      .eq("client_id", clientId)
-      .gte("created_at", subscriptionStartIso)
-      .order("created_at", { ascending: false })
-      .limit(10000),
+  const [leadRows, { data: visitRows }] = await Promise.all([
+    fetchAllCreditLeadRows(db, clientId, subscriptionStartIso),
     db.from("site_visits").select("lead_id").eq("client_id", clientId).limit(10000),
   ]);
 

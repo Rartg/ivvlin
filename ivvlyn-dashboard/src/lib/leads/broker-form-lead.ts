@@ -69,12 +69,22 @@ export async function countBillableLeads(
   opts?: BillableLeadCountOpts,
 ): Promise<number> {
   const select = `id, ${BROKER_FORM_LEAD_CLASSIFY_SELECT}`;
-  let q = supabase.from("leads").select(select).eq("client_id", clientId);
-  if (opts?.gte) q = q.gte("created_at", opts.gte);
-  if (opts?.lte) q = q.lte("created_at", opts.lte);
-  if (opts?.lt) q = q.lt("created_at", opts.lt);
-
-  const { data, error } = await q.limit(50000);
-  if (error) throw error;
-  return filterBillableLeads(data ?? []).length;
+  const pageSize = 1000;
+  let from = 0;
+  let total = 0;
+  for (;;) {
+    let q = supabase.from("leads").select(select).eq("client_id", clientId);
+    if (opts?.gte) q = q.gte("created_at", opts.gte);
+    if (opts?.lte) q = q.lte("created_at", opts.lte);
+    if (opts?.lt) q = q.lt("created_at", opts.lt);
+    const { data, error } = await q
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const rows = data ?? [];
+    total += filterBillableLeads(rows).length;
+    if (rows.length < pageSize) return total;
+    from += pageSize;
+  }
 }
