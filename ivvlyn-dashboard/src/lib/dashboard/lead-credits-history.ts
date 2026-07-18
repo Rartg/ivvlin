@@ -7,7 +7,7 @@ import {
   billingPeriodKey,
 } from "@/lib/dashboard/billing-cycle";
 import { resolveLeadUsagePeriod } from "@/lib/dashboard/lead-usage-period";
-import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
+import { filterCreditEligibleLeads } from "@/lib/leads/broker-form-lead";
 import { istMonthKey, istMonthKeysBetween, istMonthLabel, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 
 export const MONTHLY_LEAD_CREDIT_LIMIT = 200;
@@ -126,7 +126,7 @@ function leadIsHot(status: string | null, score: number | null): boolean {
 }
 
 const CREDIT_LEAD_SELECT =
-  "lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, primary_project_name, property_interest, primary_source, sources";
+  "id, lead_id, name, phone, score, stage, status, channel, created_at, next_follow_up, primary_project_name, property_interest, primary_source, sources";
 
 async function fetchAllCreditLeadRows(
   db: SupabaseClient,
@@ -188,6 +188,7 @@ export async function fetchLeadCreditsReport(
   }
 
   type RawLead = {
+    id: string;
     lead_id: string;
     name: string | null;
     phone: string | null;
@@ -204,7 +205,7 @@ export async function fetchLeadCreditsReport(
   let totalQualifiedAllTime = 0;
   let totalHotAllTime = 0;
 
-  const billableLeads = filterBillableLeads((leadRows ?? []) as RawLead[]);
+  const billableLeads = await filterCreditEligibleLeads(db, (leadRows ?? []) as RawLead[]);
 
   for (const raw of billableLeads) {
     const visitDate = raw.next_follow_up ? raw.next_follow_up.slice(0, 10) : null;

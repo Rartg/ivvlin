@@ -56,6 +56,28 @@ export function filterBillableLeads<T>(rows: T[]): T[] {
   return rows.filter((row) => !isBrokerFormLead(row as BrokerFormLeadFields));
 }
 
+type CreditEligibleLead = BrokerFormLeadFields & { id?: string | null };
+
+export async function filterCreditEligibleLeads<T extends CreditEligibleLead>(
+  supabase: SupabaseClient,
+  rows: T[],
+): Promise<T[]> {
+  const normal = rows.filter((row) => !isBrokerFormLead(row));
+  const brokerIds = rows.filter((row) => isBrokerFormLead(row)).map((row) => String(row.id ?? "").trim()).filter(Boolean);
+  if (brokerIds.length === 0) return normal;
+  const engaged = new Set<string>();
+  for (let i = 0; i < brokerIds.length; i += 100) {
+    const { data, error } = await supabase.from("messages").select("lead_id")
+      .in("lead_id", brokerIds.slice(i, i + 100)).eq("direction", "outbound").eq("sender_type", "vaani_ai");
+    if (error) throw error;
+    for (const message of data ?? []) {
+      const leadId = String((message as { lead_id?: string | null }).lead_id ?? "").trim();
+      if (leadId) engaged.add(leadId);
+    }
+  }
+  return [...normal, ...rows.filter((row) => isBrokerFormLead(row) && engaged.has(String(row.id ?? "")))];
+}
+
 export type BillableLeadCountOpts = {
   gte?: string;
   lte?: string;
@@ -82,8 +104,8 @@ export async function countBillableLeads(
       .order("id", { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw error;
-    const rows = data ?? [];
-    total += filterBillableLeads(rows).length;
+    const rows = (data ?? []) as CreditEligibleLead[];
+    total += (await filterCreditEligibleLeads(supabase, rows)).length;
     if (rows.length < pageSize) return total;
     from += pageSize;
   }
