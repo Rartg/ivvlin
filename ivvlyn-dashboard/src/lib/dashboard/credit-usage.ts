@@ -1,12 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { countBillableLeads } from "@/lib/leads/broker-form-lead";
 import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
-import {
-  billingAnchorDay,
-  billingPeriodEndUtcIso,
-  billingPeriodKey,
-  billingPeriodStartUtcIso,
-} from "@/lib/dashboard/billing-cycle";
+import { resolveLeadUsagePeriod } from "@/lib/dashboard/lead-usage-period";
 
 export type ClientCreditUsage = {
   used: number;
@@ -52,18 +47,16 @@ export async function fetchClientCreditUsage(
     billing_cycle_start?: string | null;
   } | null;
 
-  const anchorDay = billingAnchorDay(client?.billing_cycle_start);
-  const periodKey = billingPeriodKey(now, anchorDay);
-  const monthStartIso = billingPeriodStartUtcIso(periodKey, anchorDay);
-  const monthEndIso = billingPeriodEndUtcIso(periodKey, anchorDay);
+  const period = resolveLeadUsagePeriod(now);
   const planName = planLabel(null);
 
-  const [usedThisMonth, totalLeads] = await Promise.all([
-    countBillableLeads(supabase, clientId, { gte: monthStartIso, lte: monthEndIso }),
+  const [usedThisMonth, overageWindowLeads, totalLeads] = await Promise.all([
+    countBillableLeads(supabase, clientId, { gte: period.startIso, lte: period.includedEndIso }),
+    countBillableLeads(supabase, clientId, { gte: period.startIso, lte: period.overageEndIso }),
     countBillableLeads(supabase, clientId),
   ]);
   const limit = resolveLeadCreditLimit(client?.lead_credit_limit);
-  const extraThisMonth = Math.max(usedThisMonth - limit, 0);
+  const extraThisMonth = Math.max(overageWindowLeads - limit, 0);
   const used = usedThisMonth;
   const pctUsed = formatPct(usedThisMonth, limit);
   const alertLevel: ClientCreditUsage["alertLevel"] =

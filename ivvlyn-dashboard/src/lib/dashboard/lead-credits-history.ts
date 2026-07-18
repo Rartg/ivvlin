@@ -5,8 +5,8 @@ import { resolveLeadCreditLimit } from "@/lib/dashboard/credit-limit";
 import {
   billingAnchorDay,
   billingPeriodKey,
-  billingPeriodLabel,
 } from "@/lib/dashboard/billing-cycle";
+import { resolveLeadUsagePeriod } from "@/lib/dashboard/lead-usage-period";
 import { filterBillableLeads } from "@/lib/leads/broker-form-lead";
 import { istMonthKey, istMonthKeysBetween, istMonthLabel, istMonthStartUtcIso } from "@/lib/site-visits/ist-time";
 
@@ -200,7 +200,6 @@ export async function fetchLeadCreditsReport(
   };
 
   const leadsByMonth = new Map<string, LeadCreditLeadRow[]>();
-  const leadsByBilling = new Map<string, LeadCreditLeadRow[]>();
   let totalSiteVisitsAllTime = 0;
   let totalQualifiedAllTime = 0;
   let totalHotAllTime = 0;
@@ -236,10 +235,6 @@ export async function fetchLeadCreditsReport(
     calBucket.push(row);
     leadsByMonth.set(calKey, calBucket);
 
-    const billKey = billingPeriodKey(raw.created_at, anchorDay);
-    const billBucket = leadsByBilling.get(billKey) ?? [];
-    billBucket.push(row);
-    leadsByBilling.set(billKey, billBucket);
   }
 
   const currentCalendarKey = istMonthKey(now);
@@ -286,13 +281,25 @@ export async function fetchLeadCreditsReport(
     )
     .sort((a, b) => new Date(istMonthStartUtcIso(b.monthKey)).getTime() - new Date(istMonthStartUtcIso(a.monthKey)).getTime());
 
+  const usagePeriod = resolveLeadUsagePeriod(now);
   const currentBillingKey = billingPeriodKey(now, anchorDay);
-  const billingLeads = leadsByBilling.get(currentBillingKey) ?? [];
+  const billingLeads = billableLeads
+    .filter((lead) => {
+      const at = new Date(lead.created_at).getTime();
+      return at >= new Date(usagePeriod.startIso).getTime() && at <= new Date(usagePeriod.includedEndIso).getTime();
+    })
+    .map((raw) => {
+      const visitDate = raw.next_follow_up ? raw.next_follow_up.slice(0, 10) : null;
+      return { lead_id: raw.lead_id, name: raw.name, phone: raw.phone, score: raw.score, stage: raw.stage, status: raw.status,
+        channel: raw.channel, created_at: raw.created_at, visit_date: visitDate,
+        site_visit_booked: leadHasSiteVisit(raw.stage, visitDate, raw.lead_id, siteVisitLeadIds),
+        vaani_qualified: leadIsVaaniQualified(raw.stage, raw.score), display_status: leadDisplayStatus(raw.status, raw.stage, raw.score) };
+    });
   const billingPeriod = buildMonthBucket(
     currentBillingKey,
     billingLeads,
     true,
-    billingPeriodLabel(currentBillingKey, anchorDay),
+    usagePeriod.label,
     monthlyLimit,
   );
 
