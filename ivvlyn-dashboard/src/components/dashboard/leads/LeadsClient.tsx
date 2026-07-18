@@ -177,6 +177,7 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const phoneDigits = q.replace(/\D/g, "");
     let list = leads.filter((l) => filterMatches(l, filter, siteVisitSet));
 
     if (channelFilter !== "all") {
@@ -186,8 +187,8 @@ export default function LeadsClient({ leads, siteVisitLeadIds, initialBucket, co
     if (q.length) {
       list = list.filter((l) => {
         const n = (l.name ?? "").toLowerCase();
-        const p = (l.phone ?? "").toLowerCase();
-        return n.includes(q) || p.includes(q);
+        const p = String(l.phone ?? "").replace(/\D/g, "");
+        return n.includes(q) || (phoneDigits.length >= 3 ? p.includes(phoneDigits) : p.includes(q));
       });
     }
 

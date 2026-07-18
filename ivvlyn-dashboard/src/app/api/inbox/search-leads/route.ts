@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getClientProfileForUser } from "@/lib/inbox/assert-client-lead";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { filterBillableLeads, isBrokerFormLead } from "@/lib/leads/broker-form-lead";
+import { isBrokerFormLead } from "@/lib/leads/broker-form-lead";
 
 /**
  * Deep inbox search over historical conversation text + lead identity fields.
@@ -27,6 +27,9 @@ export async function GET(req: Request) {
   if (q.length < 2) return NextResponse.json({ ok: true, lead_ids: [] });
 
   const like = `%${q}%`;
+  // Leads are stored as digits (for example 919871356626), while users often
+  // paste WhatsApp-formatted numbers such as +91 98713 56626.
+  const phoneDigits = q.replace(/\D/g, "");
   const out = new Set<string>();
 
   const { data: convRows } = await svc
@@ -41,11 +44,15 @@ export async function GET(req: Request) {
     if (typeof id === "string" && id.trim()) out.add(id);
   }
 
+  const identityFilters = [`name.ilike.${like}`, `email.ilike.${like}`];
+  if (phoneDigits.length >= 3) identityFilters.push(`phone.ilike.%${phoneDigits}%`);
+  else identityFilters.push(`phone.ilike.${like}`);
+
   const { data: leadRows } = await svc
     .from("leads")
     .select("lead_id")
     .eq("client_id", prof.clientId)
-    .or(`name.ilike.${like},phone.ilike.${like},email.ilike.${like}`)
+    .or(identityFilters.join(","))
     .limit(250);
   for (const r of leadRows ?? []) {
     const id = (r as { lead_id?: string | null }).lead_id;

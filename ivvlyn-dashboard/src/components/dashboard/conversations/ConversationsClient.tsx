@@ -480,6 +480,7 @@ export default function ConversationsClient({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const phoneDigits = q.replace(/\D/g, "");
     let list = listItems;
     if (channelTab !== "all") list = list.filter((i) => i.channel === channelTab);
     if (queueFilter === "pinned") list = list.filter((i) => i.inbox_starred);
@@ -489,7 +490,10 @@ export default function ConversationsClient({
     if (queueFilter === "site_visit") list = list.filter((i) => i.has_site_visit);
     if (!q.length) return list;
     return list.filter((i) => {
-      const basic = (i.lead_name ?? "").toLowerCase().includes(q) || (i.preview ?? "").toLowerCase().includes(q);
+      const basic =
+        (i.lead_name ?? "").toLowerCase().includes(q) ||
+        (i.preview ?? "").toLowerCase().includes(q) ||
+        (phoneDigits.length >= 3 && String(i.phone ?? "").replace(/\D/g, "").includes(phoneDigits));
       if (basic) return true;
       if (!deepSearchLeadIds) return false;
       return deepSearchLeadIds.has(i.lead_id);
