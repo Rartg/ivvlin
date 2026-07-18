@@ -287,7 +287,7 @@ export async function fetchLeadCreditsReport(
   const billingLeads = billableLeads
     .filter((lead) => {
       const at = new Date(lead.created_at).getTime();
-      return at >= new Date(usagePeriod.startIso).getTime() && at <= new Date(usagePeriod.includedEndIso).getTime();
+      return at >= new Date(usagePeriod.startIso).getTime() && at <= new Date(usagePeriod.overageEndIso).getTime();
     })
     .map((raw) => {
       const visitDate = raw.next_follow_up ? raw.next_follow_up.slice(0, 10) : null;

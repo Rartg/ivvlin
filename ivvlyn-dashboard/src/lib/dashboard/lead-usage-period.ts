@@ -4,11 +4,11 @@ export type LeadUsagePeriod = { label: string; startIso: string; includedEndIso:
 
 const JULY_TRANSITION_START = "2026-06-21T18:30:00.000Z";
 const JULY_INCLUDED_END = "2026-07-22T18:29:59.999Z";
-const JULY_OVERAGE_END = "2026-07-31T18:29:59.999Z";
+const JULY_OVERAGE_END = "2026-07-30T18:29:59.999Z";
 
 export function resolveLeadUsagePeriod(now = new Date()): LeadUsagePeriod {
   if (now >= new Date(JULY_TRANSITION_START) && now <= new Date(JULY_OVERAGE_END)) {
-    return { label: "22 Jun – 22 Jul 2026", startIso: JULY_TRANSITION_START, includedEndIso: JULY_INCLUDED_END, overageEndIso: JULY_OVERAGE_END };
+    return { label: "22 Jun – 30 Jul 2026", startIso: JULY_TRANSITION_START, includedEndIso: JULY_INCLUDED_END, overageEndIso: JULY_OVERAGE_END };
   }
   const { year, month } = istDateParts(now);
   const nextYear = month === 12 ? year + 1 : year;

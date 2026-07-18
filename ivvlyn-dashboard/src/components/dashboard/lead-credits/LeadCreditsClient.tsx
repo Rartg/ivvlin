@@ -178,41 +178,13 @@ export default function LeadCreditsClient({ report }: Props) {
           <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{billing.siteVisitsFromLeads}</p>
           <p className="mt-1 text-[11px] text-[#888]">From leads in current billing period</p>
         </div>
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">All-time leads</p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{report.totalLeadsAllTime}</p>
-          <p className="mt-1 text-[11px] text-[#888]">Since {report.subscriptionLabel}</p>
-        </div>
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">Sales-ready (all time)</p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{report.totalQualifiedAllTime}</p>
-          <p className="mt-1 text-[11px] text-[#888]">
-            {report.totalHotAllTime} high-intent · {report.planName}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-[#666]">All-time site visits</p>
-          <p className="mt-2 text-[22px] font-semibold tabular-nums text-white">{report.totalSiteVisitsAllTime}</p>
-          {billing.extraBillable > 0 ? (
-            <p className="mt-1 text-[11px] text-amber-300">{billing.extraBillable} extra billable this period</p>
-          ) : (
-            <p className="mt-1 text-[11px] text-[#888]">Visits booked across subscription</p>
-          )}
-        </div>
       </div>
 
       <div className="rounded-2xl border border-violet-500/20 bg-violet-500/[0.06] px-4 py-3 text-[12px] leading-relaxed text-[#c4b5fd]">
-        Billing resets on the <strong className="font-medium text-violet-100">23rd</strong> each month. Monthly history below
-        shows calendar months — click any month to see all leads.{" "}
+        This transition view contains only credit-eligible leads from 22 Jun through 30 Jul. Brokers Form leads are included only after Vaani sends a message.{" "}
         <a href="/dashboard/reports" className="underline">Download PDF reports</a>
       </div>
 
-      <div className="space-y-3">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#666]">Monthly history</h2>
-        {report.months.map((month) => (
-          <MonthPanel key={month.monthKey} month={month} defaultOpen={month.isCurrentMonth} />
-        ))}
-      </div>
     </div>
   );
 }

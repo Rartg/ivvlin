@@ -50,13 +50,12 @@ export async function fetchClientCreditUsage(
   const period = resolveLeadUsagePeriod(now);
   const planName = planLabel(null);
 
-  const [usedThisMonth, overageWindowLeads, totalLeads] = await Promise.all([
-    countBillableLeads(supabase, clientId, { gte: period.startIso, lte: period.includedEndIso }),
+  const [usedThisMonth, totalLeads] = await Promise.all([
     countBillableLeads(supabase, clientId, { gte: period.startIso, lte: period.overageEndIso }),
     countBillableLeads(supabase, clientId),
   ]);
   const limit = resolveLeadCreditLimit(client?.lead_credit_limit);
-  const extraThisMonth = Math.max(overageWindowLeads - limit, 0);
+  const extraThisMonth = Math.max(usedThisMonth - limit, 0);
   const used = usedThisMonth;
   const pctUsed = formatPct(usedThisMonth, limit);
   const alertLevel: ClientCreditUsage["alertLevel"] =
