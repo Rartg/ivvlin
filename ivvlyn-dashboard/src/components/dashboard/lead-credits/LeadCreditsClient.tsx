@@ -185,6 +185,13 @@ export default function LeadCreditsClient({ report }: Props) {
         <a href="/dashboard/reports" className="underline">Download PDF reports</a>
       </div>
 
+      <div className="space-y-3">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#666]">Monthly lead detail</h2>
+        {report.months.map((month) => (
+          <MonthPanel key={month.monthKey} month={month} defaultOpen={month.isCurrentMonth} />
+        ))}
+      </div>
+
     </div>
   );
 }
