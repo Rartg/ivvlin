@@ -45,7 +45,9 @@ export type InboxListItem = {
 const LEAD_SELECT =
   "id, lead_id, name, phone, email, score, mode, channel, assigned_to_user_id, inbox_status, first_response_due_at, sla_breached_at, last_customer_message_at, last_agent_response_at, stage, status, message, follow_up_step, follow_up_paused, created_at, primary_project_name, property_interest, primary_source, sources";
 
-const MAX_INBOX_LEADS = 500;
+// Keep the opened Inbox aligned with its badge. The badge evaluates up to 2,000
+// rows, while the old 500-row cap could hide hundreds of valid conversations.
+const MAX_INBOX_LEADS = 2000;
 const INBOX_PAGE_SIZE = 500;
 
 async function fetchAllInboxLeadRows(
