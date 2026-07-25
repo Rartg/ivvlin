@@ -39,6 +39,13 @@ function okStatus(s: string | null | undefined) {
   return x === "success" || x === "ok" || x === "completed";
 }
 
+/** Skipped acknowledgements / broker routes are not failed CRM deliveries. */
+function ignoredSyncLog(row: Pick<CrmSyncLogRow, "status" | "error_message">) {
+  if (String(row.status ?? "").toLowerCase() === "skipped") return true;
+  const error = String(row.error_message ?? "").toLowerCase();
+  return /"skipped"\s*:\s*true|"reason"\s*:\s*"(?:ack_only|broker_form_lead)"/.test(error);
+}
+
 type LeadRow = {
   id: string;
   lead_id: string | null;
@@ -81,9 +88,12 @@ export async function loadCrmSyncState(
       .from("sync_logs")
       .select("id, lead_id, integration, event_type, status, error_message, created_at, zoho_lead_id")
       .in("lead_id", leadKeys)
+      // This card is specifically CRM health. Other delivery journals (for
+      // example WhatsApp sends) must never reduce its Zoho success rate.
+      .ilike("integration", "%zoho%")
       .gte("created_at", since.toISOString())
       .order("created_at", { ascending: false })
-      .limit(500);
+      .limit(5000);
 
     const logs = (logRows ?? []) as Array<{
       id: string;
@@ -96,8 +106,20 @@ export async function loadCrmSyncState(
       zoho_lead_id?: string | null;
     }>;
 
-    total30d = logs.length;
-    ok30d = logs.filter((l) => okStatus(l.status)).length;
+    // A transient failure followed by a successful retry must not keep lowering
+    // health for 30 days. Assess each lead's latest meaningful CRM outcome only.
+    const latestByLead = new Map<string, (typeof logs)[number]>();
+    for (const log of logs) {
+      if (!latestByLead.has(log.lead_id)) latestByLead.set(log.lead_id, log);
+    }
+    const current = [...latestByLead.values()].filter((l) => !ignoredSyncLog(l));
+    total30d = current.length;
+    // A persisted Zoho ID is the authoritative current-state confirmation.
+    // Older auth/transport logs can remain failed even though a later replay
+    // (or a direct upsert) linked the lead successfully.
+    ok30d = current.filter((l) =>
+      okStatus(l.status) || Boolean(leadById.get(l.lead_id)?.zoho_lead_id),
+    ).length;
     recent = logs.slice(0, 80).map((l) => {
       const lead = leadById.get(l.lead_id);
       return {
